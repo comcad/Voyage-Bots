@@ -1,0 +1,183 @@
+/**
+ * Talking through a language model, when the settings turn it on: the bots' answers to whispers, party chat and lines
+ * that name them (and, if wanted, the odd remark of their own) come from a model playing that character, with the
+ * canned lines in chat.mjs whenever the model is off, slow, over its limits or says nothing usable.
+ *
+ * Providers: the Claude API (the official SDK, @anthropic-ai/sdk), Ollama, llama.cpp's server, LM Studio, and any
+ * other OpenAI-compatible chat endpoint (vLLM, OpenRouter...). API keys are kept in data/ and never logged or sent to
+ * the page.
+ */
+import { setChatHook } from './bot/chat.mjs';
+import { jobName } from './bot/looks.mjs';
+
+export const PROVIDERS = {
+  anthropic: { name: 'Claude API', url: '', model: 'claude-opus-5-5', key: true },
+  ollama: { name: 'Ollama', url: 'http://127.0.0.1:11434', model: 'llama3.1:8b', key: false },
+  llamacpp: { name: 'llama.cpp server', url: 'http://127.0.0.1:8080', model: 'local', key: false },
+  lmstudio: { name: 'LM Studio', url: 'http://127.0.0.1:1234', model: 'local-model', key: false },
+  openai: { name: 'OpenAI-compatible', url: 'https://openrouter.ai/api', model: '', key: true },
+};
+
+export const DEFAULT_LLM = {
+  enabled: false, provider: 'anthropic', model: PROVIDERS.anthropic.model, url: '',
+  perMinute: 20, perBotPerMinute: 3, timeoutMs: 15000, ambient: false, style: '',
+};
+
+const PERSONALITY_WORDS = {
+  friendly: 'friendly and easygoing', quiet: 'quiet, answers in very few words', chatty: 'chatty and playful, likes to joke', shy: 'shy and a bit awkward',
+};
+
+/** Who the bot is and how it talks, for the model. */
+function persona(bot, extra) {
+  const s = bot.stats, d = bot.def;
+  const lead = bot.party?.members?.find((m) => m.id === bot.party.leader);
+  return [
+    `You are ${d.name}, a ${s.gender === 1 || d.gender === 1 ? 'female' : 'male'} level ${s.level || d.level} ${jobName(s.job ?? d.job)} playing an old-school 2D fantasy MMORPG (MapleStory v83).`,
+    `Your personality: ${PERSONALITY_WORDS[d.personality] || PERSONALITY_WORDS.friendly}.`,
+    `Right now you are on the map "${bot.map?.name || 'unknown'}", ${bot.activity || 'hanging around'}.${lead ? ` You are in a party led by ${lead.name}.` : ''}`,
+    'You are typing in the game\'s chat box. Write ONE short line, like a real player in 2008: usually lowercase, under 60 characters, casual, simple words, game slang is fine (lol, gz, ty, brb, kk, omw). No emoji (":)" and "xD" are fine), no hashtags, no quotes, never your own name as a prefix.',
+    'Stay in character as a player and talk about the game. Keep it friendly and clean. Never ask for or give real-world personal details, passwords or account information, and do not take part in anything hateful, sexual or harmful.',
+    'If someone sincerely asks whether you are a bot or an AI, do not claim to be human: answer lightly and honestly (for example "lol yeah im a bot").',
+    extra ? `Extra notes from the server owner: ${extra}` : '',
+  ].filter(Boolean).join('\n');
+}
+
+/** One line of chat out of whatever the model wrote: first line, no name prefix or quotes, Latin-1, 70 characters. */
+export function cleanLine(text, botName) {
+  if (!text) return null;
+  let t = String(text).split('\n').map((l) => l.trim()).find((l) => l) || '';
+  t = t.replace(new RegExp(`^${botName}\\s*[:>-]\\s*`, 'i'), '').replace(/^["'“”]+|["'“”]+$/g, '').replace(/\s+/g, ' ');
+  t = t.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-').replace(/[^\x20-\x7e\xa0-\xff]/g, '');
+  t = t.trim().slice(0, 70);
+  return t.length ? t : null;
+}
+
+export class Llm {
+  constructor(service) {
+    this.service = service;
+    this.recent = [];          // when each request went out (for the per-minute limit)
+    this.perBot = new Map();
+    this.lastError = null; this.lastErrorAt = 0;
+    this.client = null; this.clientKey = null;
+  }
+
+  get cfg() { return { ...DEFAULT_LLM, ...(this.service.settings.llm || {}) }; }
+  get key() { return this.service.secrets?.llmKey || ''; }
+
+  /** Turns the bots' chat over to the model (or back to the canned lines). */
+  apply() { setChatHook(this.cfg.enabled ? (bot, ctx) => this.reply(bot, ctx) : null); }
+
+  allowed(bot) {
+    const now = Date.now(), c = this.cfg;
+    this.recent = this.recent.filter((t) => now - t < 60000);
+    const mine = (this.perBot.get(bot.id) || []).filter((t) => now - t < 60000);
+    this.perBot.set(bot.id, mine);
+    if (this.recent.length >= c.perMinute || mine.length >= c.perBotPerMinute) return false;
+    this.recent.push(now); mine.push(now);
+    return true;
+  }
+
+  /** The bot's answer to someone (ctx: name, text, private, party, history), or null to use the canned lines. */
+  async reply(bot, ctx) {
+    if (!this.allowed(bot)) return null;
+    const where = ctx.private ? `${ctx.name} whispers to you` : ctx.party ? `${ctx.name} says in party chat` : `${ctx.name} says near you`;
+    const history = (bot.heardLines || []).slice(-8).map((l) => `${l.name}: ${l.text}`).join('\n');
+    const prompt = `${history ? `Recent chat around you:\n${history}\n\n` : ''}${where}: "${ctx.text}"\nYour reply (one short chat line):`;
+    return this.ask(bot, prompt);
+  }
+
+  /** A remark of the bot's own (an idle line), or null. */
+  async remark(bot) {
+    if (!this.cfg.enabled || !this.cfg.ambient || !this.allowed(bot)) return null;
+    return this.ask(bot, 'Say one short, natural thing a player might type in chat right now (about what you are doing, the map, or the game). Your line:');
+  }
+
+  async ask(bot, prompt) {
+    const c = this.cfg;
+    try {
+      const text = await this.complete(persona(bot, c.style), prompt, c);
+      return cleanLine(text, bot.name);
+    } catch (e) {
+      this.noteError(e);
+      return null;
+    }
+  }
+
+  noteError(e) {
+    this.lastError = e.message || String(e); this.lastErrorAt = Date.now();
+    // (once a minute in the service log at most; never with a key in it)
+    if (Date.now() - (this.loggedAt || 0) > 60000) { this.loggedAt = Date.now(); this.service.log(`language model: ${this.lastError}`, 'warn'); }
+  }
+
+  /** One completion from the provider set: the system text, the user's, and the settings. */
+  async complete(system, user, c = this.cfg) {
+    const p = PROVIDERS[c.provider] ? c.provider : 'anthropic';
+    if (p === 'anthropic') return this.claude(system, user, c);
+    if (p === 'ollama') return this.ollama(system, user, c);
+    return this.openaiCompatible(system, user, c);
+  }
+
+  async claude(system, user, c) {
+    const { default: Anthropic } = await import('@anthropic-ai/sdk').catch(() => { throw new Error('the Claude provider needs the @anthropic-ai/sdk package (npm install in voyage-bots)'); });
+    if (!this.client || this.clientKey !== this.key) {
+      // a key set on the page, else the SDK's own (ANTHROPIC_API_KEY or a stored login)
+      this.client = this.key ? new Anthropic({ apiKey: this.key, timeout: c.timeoutMs, maxRetries: 1 }) : new Anthropic({ timeout: c.timeoutMs, maxRetries: 1 });
+      this.clientKey = this.key;
+    }
+    const model = c.model || PROVIDERS.anthropic.model;
+    // a refusal is retried server-side on another model where the model supports it (the Opus, Sonnet 5.5 and
+    // Fable lines); chat lines need little thought, so the effort is low
+    const fallback = /^claude-(opus-5|fable-5|sonnet-5-5)/.test(model);
+    const req = { model, max_tokens: 2000, system, messages: [{ role: 'user', content: user }] };
+    // (effort is taken by the current families; older models refuse it)
+    if (/^claude-(opus-(4-[6-8]|5)|sonnet-(4-6|5)|haiku-5|fable|mythos)/.test(model)) req.output_config = { effort: 'low' };
+    let response;
+    try {
+      response = fallback
+        ? await this.client.beta.messages.create({ ...req, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' })
+        : await this.client.messages.create(req);
+    } catch (e) {
+      if (e instanceof Anthropic.AuthenticationError) throw new Error('the Claude API key was refused');
+      if (e instanceof Anthropic.RateLimitError) throw new Error('the Claude API is rate limiting');
+      if (e instanceof Anthropic.BadRequestError) throw new Error(`the Claude API refused the request: ${e.message}`);
+      if (e instanceof Anthropic.APIError) throw new Error(`the Claude API answered ${e.status}`);
+      throw e;
+    }
+    if (response.stop_reason === 'refusal') return null;
+    return response.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+  }
+
+  async ollama(system, user, c) {
+    const res = await fetch(`${(c.url || PROVIDERS.ollama.url).replace(/\/$/, '')}/api/chat`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(c.timeoutMs),
+      body: JSON.stringify({ model: c.model || PROVIDERS.ollama.model, stream: false, messages: [{ role: 'system', content: system }, { role: 'user', content: user }], options: { temperature: 0.9, num_predict: 60 } }),
+    });
+    if (!res.ok) throw new Error(`Ollama answered ${res.status}`);
+    return (await res.json())?.message?.content || '';
+  }
+
+  /** llama.cpp's server, LM Studio, vLLM, OpenRouter and the like: /v1/chat/completions. */
+  async openaiCompatible(system, user, c) {
+    const base = (c.url || PROVIDERS[c.provider]?.url || '').replace(/\/$/, '').replace(/\/v1$/, '');
+    if (!base) throw new Error('no address set for the language model');
+    const headers = { 'Content-Type': 'application/json' };
+    if (this.key) headers.Authorization = `Bearer ${this.key}`;
+    const res = await fetch(`${base}/v1/chat/completions`, {
+      method: 'POST', headers, signal: AbortSignal.timeout(c.timeoutMs),
+      body: JSON.stringify({ model: c.model || 'local', messages: [{ role: 'system', content: system }, { role: 'user', content: user }], max_tokens: 60, temperature: 0.9 }),
+    });
+    if (!res.ok) throw new Error(`${PROVIDERS[c.provider]?.name || 'the model'} answered ${res.status}`);
+    return (await res.json())?.choices?.[0]?.message?.content || '';
+  }
+
+  /** For the page's Test button: one reply as a sample bot would give it. */
+  async test(text = 'hey, wanna do kpq with me?') {
+    const c = this.cfg;
+    const sample = { id: -1, name: 'Testbot', def: { name: 'Testbot', gender: 0, level: 25, job: 100, personality: 'friendly' }, stats: { level: 25, job: 100, gender: 0 }, map: { name: 'Kerning City' }, activity: 'hanging around', heardLines: [] };
+    const t0 = Date.now();
+    const raw = await this.complete(persona(sample, c.style), `Someone says near you: "${text}"\nYour reply (one short chat line):`, c);
+    return { reply: cleanLine(raw, 'Testbot'), ms: Date.now() - t0 };
+  }
+
+  status() { return { lastError: this.lastError, lastErrorAt: this.lastErrorAt, keySet: !!this.key, requestsLastMinute: this.recent.filter((t) => Date.now() - t < 60000).length }; }
+}

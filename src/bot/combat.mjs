@@ -1,0 +1,267 @@
+/**
+ * Fighting and staying alive, as a player's game does it: the plain attack with the weapon worn (its pose, its attack
+ * speed, the monster in reach in front, damage rolled under the game's own maximum for the stats and weapon, so the
+ * server never takes it for a hack), monsters' touches (TAKE_DAMAGE), potions when low, natural recovery while still,
+ * picking up drops, and going back to town after dying.
+ */
+import { readAsset } from '../world/maps.mjs';
+
+/** Body action ids the attack packet carries (the game's action list). */
+const ACTION_ID = { magic1: 49, swingO1: 5, swingO2: 6, swingO3: 7, swingOF: 8, swingT1: 9, swingT2: 10, swingT3: 11, swingTF: 12, swingP1: 13, swingP2: 14, swingPF: 15,
+  stabO1: 16, stabO2: 17, stabOF: 18, stabT1: 19, stabT2: 20, stabTF: 21, shoot1: 22, shoot2: 23, proneStab: 32 };
+/** A weapon's attack poses by its info/attack type, and its shooting poses. */
+const ATTACK_POSES = { 1: ['swingO1', 'swingO2', 'swingO3', 'stabO1', 'stabO2'], 2: ['swingT2', 'swingP1', 'swingP2', 'stabT1', 'stabT2'], 3: ['swingT1', 'swingT3'],
+  4: ['swingT1', 'stabT1'], 5: ['swingT1', 'swingT2', 'swingT3', 'stabO1', 'stabO2'], 6: ['swingO2'], 7: ['stabO1', 'stabO2'], 8: ['stabO1', 'stabO2'], 9: ['swingT1', 'swingT2'] };
+const SHOOT_POSES = { 3: ['shoot1'], 4: ['shoot2'], 7: ['swingO1', 'swingO2', 'swingO3'], 9: ['shoot1'] };
+/** How long each pose plays at normal speed (ms): the body's frames. */
+const POSE_MS = { swingO1: 800, swingO2: 800, swingO3: 800, stabO1: 800, stabO2: 800, swingT1: 800, swingT2: 800, swingT3: 800, stabT1: 750, stabT2: 750, swingP1: 800, swingP2: 800, shoot1: 800, shoot2: 820 };
+/** Damage multipliers by weapon kind (the game's weapon types); [swing, stab] where they differ. */
+const MULT = { 30: 4.0, 31: 4.4, 32: 4.4, 33: 4.0, 37: 3.6, 38: 3.6, 40: 4.6, 41: 4.8, 42: 4.8, 43: 5.0, 44: 5.0, 45: 3.4, 46: 3.6, 47: 3.6, 48: 4.8, 49: 3.6 };
+const POSE_MULT = { 31: [4.4, 3.2], 32: [4.4, 3.2], 41: [4.8, 3.4], 42: [4.8, 3.4], 43: [3.0, 5.0], 44: [5.0, 3.0] };
+const RANGED = new Set([45, 46, 47, 49]);
+const AMMO = { 45: 206, 46: 206, 47: 207, 49: 233 };   // bows and crossbows take arrows, claws stars, guns bullets
+const pad8 = (n) => String(n).padStart(8, '0');
+const HP_POTIONS = new Set([2000000, 2000001, 2000002, 2000004, 2000005, 2001000, 2001001, 2001002, 2002000, 2022000, 2022003]);
+const MP_POTIONS = new Set([2000003, 2000004, 2000005, 2000006, 2001000, 2001001, 2001002]);
+
+let standard = null;
+/** The standard weapon defence for a class (0 beginner .. 5 pirate) at a level, from Base/StandardPDD.img (gaps take the last value). */
+function standardPdd(cls, lv) {
+  if (!standard) {
+    const j = readAsset('Base/StandardPDD.img.json') || {};
+    standard = [];
+    for (let c = 0; c < 6; c++) { let last = 0; standard[c] = []; for (let l = 0; l <= 200; l++) { const v = Number(j?.[c]?.[l]) || 0; if (v > 0) last = v; standard[c][l] = last; } }
+  }
+  return standard[cls]?.[Math.min(200, lv)] || 0;
+}
+
+const skillData = new Map();
+/** An attack skill's numbers at a level, from Skill/<book>.img: damage %, magic attack, lines, monsters, MP. */
+function skillLevel(id, lv) {
+  const key = `${id}:${lv}`;
+  if (!skillData.has(key)) {
+    const book = Math.floor(id / 10000);
+    const node = readAsset(`Skill/${String(book).padStart(3, '0')}.img.json`)?.skill?.[String(id)]?.level?.[String(lv)];
+    skillData.set(key, node ? { damage: Number(node.damage) || 100, mad: Number(node.mad) || 0, lines: Number(node.attackCount || node.bulletCount) || 1,
+      mobs: Number(node.mobCount) || 1, mp: Number(node.mpCon) || 0, hp: Number(node.hpCon) || 0, range: Number(node.range) || 0 } : null);
+  }
+  return skillData.get(key);
+}
+/** Which attack skills go with which weapons, and how they are sent. */
+const SKILLS = [
+  { id: 1001005, kind: 'melee', weapons: [130, 131, 132, 140, 141, 142, 143, 144], many: true },   // Slash Blast
+  { id: 1001004, kind: 'melee', weapons: [130, 131, 132, 140, 141, 142, 143, 144] },               // Power Strike
+  { id: 3001005, kind: 'ranged', weapons: [145, 146] },                                            // Double Shot
+  { id: 3001004, kind: 'ranged', weapons: [145, 146] },                                            // Arrow Blow
+  { id: 4001344, kind: 'ranged', weapons: [147], luck: true },                                      // Lucky Seven
+  { id: 4001334, kind: 'melee', weapons: [133] },                                                  // Double Stab
+  { id: 2001005, kind: 'magic', weapons: [137, 138] },                                             // Magic Claw
+  { id: 2001004, kind: 'magic', weapons: [137, 138] },                                             // Energy Bolt
+  { id: 5001002, kind: 'melee', weapons: [148], many: true },                                      // Somersault Kick
+  { id: 5001001, kind: 'melee', weapons: [148] },                                                  // Flash Fist
+  { id: 5001003, kind: 'ranged', weapons: [149] },                                                 // Double Shot (gun)
+];
+
+const weapons = new Map();
+function weaponInfo(id) {
+  if (!weapons.has(id)) weapons.set(id, readAsset(`Character/Weapon/${pad8(id)}.img.json`)?.info || {});
+  return weapons.get(id);
+}
+
+export class Combat {
+  constructor(bot) {
+    this.bot = bot;
+    this.busyUntil = 0;       // an attack's pose playing
+    this.hitUntil = 0;        // the blink after a blow: no other touch hurts
+    this.potionAt = 0; this.regenAt = 0; this.regenX = null; this.deadAt = 0;
+  }
+
+  get inv() { return this.bot.inventory; }
+  get weapon() { return this.inv?.equipped?.[-11]; }
+  /** The sum of a stat over what is worn. */
+  worn(k) { let s = 0; for (const it of Object.values(this.inv?.equipped || {})) s += it[k] || 0; return s; }
+  stat(k) { return (this.bot.stats[k] || 0) + this.worn(k); }
+
+  /** The item and slot of the first stack in a tab whose id matches. */
+  find(tab, test) { for (const [slot, it] of Object.entries(this.inv?.[tab] || {})) if (it && test(it.id) && (it.qty ?? 1) > 0) return { slot: Number(slot), ...it }; return null; }
+
+  /** How the bot attacks now: { kind, pose, speed, cat } (ranged needs ammunition, else it swings). */
+  style() {
+    const w = this.weapon;
+    if (!w) return null;
+    const cat = Math.floor(w.id / 10000) % 100, info = weaponInfo(w.id), type = Number(info.attack) || 1;
+    const ammo = AMMO[cat] && this.find(2, (id) => Math.floor(id / 10000) === AMMO[cat]);
+    const ranged = RANGED.has(cat) && !!ammo;
+    const poses = (ranged ? SHOOT_POSES[type] : ATTACK_POSES[type]) || ATTACK_POSES[1];
+    const pose = poses[Math.floor(Math.random() * poses.length)];
+    const style = { kind: ranged ? 'ranged' : 'melee', pose, speed: Number(info.attackSpeed) || 6, cat, ammo };
+    // an attack skill it has, fits its weapon and has the MP for (most of the time: players don't use one every swing)
+    const skills = this.bot.skills || {}, mp = this.bot.stats.mp || 0;
+    if (Math.random() < 0.85) {
+      for (const sk of SKILLS) {
+        const lv = skills[sk.id];
+        if (!lv || !sk.weapons.includes(Math.floor(w.id / 10000))) continue;
+        if (sk.kind === 'ranged' && !ammo) continue;
+        const d = skillLevel(sk.id, lv);
+        if (!d || d.mp > mp || (d.hp && (this.bot.stats.hp || 0) <= d.hp * 3)) continue;
+        if (sk.many && Math.random() < 0.5) continue;   // the wide one now and then
+        return { ...style, kind: sk.kind, skill: sk.id, level: lv, data: d, luck: sk.luck, pose: sk.kind === 'magic' ? 'magic1' : style.pose };
+      }
+    }
+    return style;
+  }
+
+  /** The game's maximum damage for the plain attack with this weapon and pose. */
+  maxDamage(cat, pose) {
+    const job = this.bot.stats.job || 0, thiefDagger = cat === 33 && Math.floor(job / 100) === 4;
+    const both = POSE_MULT[cat];
+    const mult = thiefDagger ? 3.6 : both && /^swing/.test(pose) ? both[0] : both && /^stab/.test(pose) ? both[1] : MULT[cat] || 0;
+    if (!mult) return 1;
+    const str = this.stat('str'), dex = this.stat('dex'), luk = this.stat('luk');
+    let main = str, sec = dex;
+    if (cat === 45 || cat === 46 || cat === 49) { main = dex; sec = str; }
+    else if (cat === 47 || thiefDagger) { main = luk; sec = dex + str; }
+    return Math.max(1, Math.ceil(((mult * main + sec) / 100) * this.worn('watk')));
+  }
+
+  /** The box the attack reaches: a swing about 70px in front (a skill's own range when it has one), a shot or spell 400px. */
+  reach(kind, range = 0) {
+    const b = this.bot.body, dir = b.facingRight ? 1 : -1, far = kind === 'ranged' || kind === 'magic' ? 400 : Math.max(70, range);
+    const x1 = dir > 0 ? b.x - 10 : b.x - far, x2 = dir > 0 ? b.x + far : b.x + 10;
+    return { x1, x2, top: b.y - 70, bottom: b.y + 10 };
+  }
+
+  /** The monsters in reach in front, nearest first (`count` at most). */
+  targets(kind, count = 1, range = 0) {
+    const box = this.reach(kind, range), b = this.bot.body, out = [];
+    for (const m of this.bot.mobs.values()) {
+      const mb = m.box();
+      if (Math.max(mb.left, box.x1) < Math.min(mb.right, box.x2) && Math.max(mb.top, box.top) < Math.min(mb.bottom, box.bottom)) out.push(m);
+    }
+    return out.sort((p, q) => Math.abs(p.x - b.x) - Math.abs(q.x - b.x)).slice(0, count);
+  }
+  target(kind) { return this.targets(kind, 1)[0] || null; }
+
+  /** The game's maximum for a magic attack: the magic over itself, the INT, times the spell's magic attack. */
+  magicMax(mad) {
+    const int = this.stat('int'), tm = Math.min(2000, int + this.worn('matk'));
+    return Math.max(1, Math.floor((((tm * tm) / 1000 + tm) / 30 + int / 200) * (mad || 1)));
+  }
+
+  get ready() { return this.bot.body.now >= this.busyUntil && !this.bot.body.dead && !this.bot.body.ladder && !!this.bot.body.fh; }
+
+  /** One plain attack at what is in reach (sent even at nothing, as a swing is); the pose's length, or 0 if it can't. */
+  swing() {
+    const bot = this.bot, b = bot.body, s = this.style();
+    if (!s || !this.ready) return 0;
+    const d = s.data, lines = d ? d.lines : 1;
+    const hit = this.targets(s.kind, d ? d.mobs : 1, d?.range || 0), t = hit[0];
+    // each line's maximum, by the game's rule for the attack (a skill's damage % over the plain maximum, Lucky Seven's
+    // LUK, a spell's magic)
+    let max = this.maxDamage(s.cat, s.pose);
+    if (s.kind === 'magic') max = this.magicMax(d?.mad);
+    else if (s.luck) max = Math.max(1, Math.floor(this.stat('luk') * 5 * Math.ceil(this.worn('watk') / 100) * (d?.damage || 100) / 100));
+    else if (d) max = Math.max(1, Math.floor((max * d.damage) / 100));
+    const roll = () => Math.max(1, Math.round(max * (0.5 + Math.random() * 0.5)));
+    const targets = hit.map((m) => ({ oid: m.oid, x: Math.round(m.x), y: Math.round(m.y), delay: 0, dmg: Array.from({ length: lines }, roll) }));
+    bot.ch?.attack(s.kind, { targets, lines, skill: s.skill || 0, stance: ACTION_ID[s.pose] ?? 5, facingLeft: !b.facingRight, speed: s.speed, pos: b.pos });
+    if (d) bot.stats.mp = Math.max(0, (bot.stats.mp || 0) - d.mp);
+    if (process.env.VB_DEBUG) { this.swings = (this.swings || 0) + 1; if (t) this.hits = (this.hits || 0) + 1; if (this.swings % 10 === 0) bot.log(`debug: ${this.swings} swings, ${this.hits || 0} on a monster, last ${targets[0]?.dmg?.[0] ?? '-'} of max ${max} (${s.kind} ${s.pose})`); }
+    b.alert();
+    const ms = Math.round((POSE_MS[s.pose] || 800) * (10 + s.speed) / 16);
+    this.busyUntil = b.now + ms;
+    if (s.kind === 'ranged' && s.ammo) { const it = this.inv[2][s.ammo.slot]; if (it) it.qty = Math.max(0, (it.qty || 1) - lines); }
+    return ms;
+  }
+
+  /** A monster's body against ours, as the game checks each step: TAKE_DAMAGE, then 2s when nothing touches us. */
+  touches() {
+    const bot = this.bot, b = bot.body;
+    if (b.dead || b.now < this.hitUntil) return;
+    const me = { left: b.x - 12, right: b.x + 12, top: b.y - 60, bottom: b.y };
+    for (const m of bot.mobs.values()) {
+      if (!m.kind.bodyAttack) continue;
+      const mb = m.box();
+      if (Math.max(mb.left, me.left) >= Math.min(mb.right, me.right) || Math.max(mb.top, me.top) >= Math.min(mb.bottom, me.bottom)) continue;
+      const damage = this.damageTaken(m);
+      bot.ch?.takeDamage({ damage, mobId: m.id, oid: m.oid, direction: m.x > b.x ? 1 : 0 });
+      this.hitUntil = b.now + 1500;
+      b.alert();
+      return;
+    }
+  }
+
+  /**
+   * A monster's touch, by the game's rule: missed at avoid / (its accuracy x 4.5) (2-80%, a thief's 5-95%; avoid is
+   * DEX / 4 + LUK / 2 and the gear's, less half a point a level the monster has over you), else its attack x 0.80-0.85
+   * x attack / 100, less a share of your defence and of how far it is from the standard for your class and level.
+   * 0 is a miss.
+   */
+  damageTaken(m) {
+    const s = this.bot.stats, lv = s.level || 1, cls = Math.floor(((s.job || 0) % 1000) / 100);
+    const rand = (lo, hi) => lo + Math.random() * (hi - lo), clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const acc = clamp(m.kind.acc || 0, 0, 999), mobLv = m.kind.level || 0;
+    let avoid = clamp(Math.trunc(this.stat('dex') / 4 + this.stat('luk') / 2) + this.worn('avoid'), 0, 999);
+    if (mobLv > lv) avoid = Math.max(0, avoid - Math.trunc((mobLv - lv) / 2));
+    const chance = acc ? (avoid / (acc * 4.5)) * 100 : 0;
+    if (Math.random() * 100 < (cls === 4 ? clamp(chance, 5, 95) : clamp(chance, 2, 80))) return 0;
+    const pad = clamp(m.kind.pad, 0, 1999), pdd = clamp(this.worn('wdef'), 0, 1999), std = standardPdd(cls, lv);
+    const T = (k) => this.stat(k);
+    const k = Math.trunc(cls === 1 ? (T('luk') + T('dex')) * 0.25 + T('int') / 9 + (T('str') * 2) / 7 : T('luk') * 0.25 + T('int') / 9 + (T('dex') * 2) / 7 + T('str') * 0.4);
+    let d = rand(pad * 0.8, pad * 0.85) * pad * 0.01 - (k * 0.00125 + 0.28) * pdd;
+    if (pdd >= std) d -= (pdd - std) * (k / 900 + lv / 1300 + 0.28) * 0.7;
+    else if (mobLv <= lv) d -= ((pdd - std) * (lv / 550 + k * 0.00125 + 0.28) * 13) / (lv - mobLv + 13);
+    else d -= (pdd - std) * (lv / 550 + k * 0.00125 + 0.28) * 1.3;
+    return Math.trunc(clamp(d, 1, 199999));
+  }
+
+  /** Potions when HP or MP run low (a moment between them), natural recovery while standing still. */
+  care() {
+    const bot = this.bot, s = bot.stats, b = bot.body, now = b.now;
+    if (b.dead) return;
+    if (now - this.potionAt > 900) {
+      // (a party-quest helper drinks sooner: its dying can end the quest for everyone)
+      if (s.maxHp && s.hp < s.maxHp * (this.bot.def.role === 'helper' ? 0.6 : 0.45)) {
+        const pot = this.find(2, (id) => HP_POTIONS.has(id));
+        if (pot) { bot.ch?.useItem(pot.slot, pot.id); this.potionAt = now; this.usedOne(pot); return; }
+      }
+      if (s.maxMp && s.mp < s.maxMp * 0.25) {
+        const pot = this.find(2, (id) => MP_POTIONS.has(id));
+        if (pot) { bot.ch?.useItem(pot.slot, pot.id); this.potionAt = now; this.usedOne(pot); return; }
+      }
+    }
+    const still = b.fh && !b.vx && this.regenX === Math.round(b.x) && /^(stand|sit)/.test(b.action);
+    this.regenX = Math.round(b.x);
+    if (!still) { this.regenAt = now; return; }
+    if (now - this.regenAt >= 10000 && (s.hp < s.maxHp || s.mp < s.maxMp)) {
+      this.regenAt = now;
+      bot.ch?.healOverTime(s.hp < s.maxHp ? 10 : 0, s.mp < s.maxMp ? 3 : 0);
+    }
+  }
+  usedOne(pot) { const it = this.inv[2][pot.slot]; if (it) it.qty = Math.max(0, (it.qty || 1) - 1); }
+
+  /** How many potions are left. */
+  potionCount() { let n = 0; for (const it of Object.values(this.inv?.[2] || {})) if (it && HP_POTIONS.has(it.id)) n += it.qty || 0; return n; }
+
+  /** A drop we may take, near enough to walk to: ours, our party's, anyone's, or anyone's after a while. */
+  drops(range = 400) {
+    const bot = this.bot, b = bot.body, now = Date.now();
+    const partyIds = new Set(bot.party?.members?.map((m) => m.id) || []);
+    const out = [];
+    for (const d of bot.drops.values()) {
+      if (Math.abs(d.x - b.x) > range || Math.abs(d.y - b.y) > 120) continue;
+      const mine = d.owner === bot.charId || d.type >= 2 || (d.type === 1 && (partyIds.has(d.owner) || d.owner === bot.party?.id)) || now - d.seen > 15000;
+      if (mine) out.push(d);
+    }
+    return out.sort((a, c) => Math.abs(a.x - b.x) - Math.abs(c.x - b.x));
+  }
+
+  /** Picks up a drop standing at it. */
+  pickup(d) {
+    const b = this.bot.body;
+    if (process.env.VB_DEBUG && d.id === 4001007) this.bot.log(`debug: pickup ${d.oid} at ${d.x},${d.y} from ${Math.round(b.x)},${Math.round(b.y)}`);
+    if (Math.abs(d.x - b.x) < 30 && Math.abs(d.y - b.y) < 40) { this.bot.ch?.pickup(d.oid, b.pos); d.tried = (d.tried || 0) + 1; return true; }
+    d.tried = (d.tried || 0) + 1;
+    return false;
+  }
+}

@@ -1,0 +1,22 @@
+# voyage-bots. Run from this folder:  docker compose up --build -d
+# Settings for this machine (the bot key, the page's password) go in .env beside this file: copy .env.example to .env.
+services:
+  bots:
+    build: .
+    image: voyage-bots:latest
+    container_name: voyage-bots
+    # uid 1000, so what it writes (data/) is yours, not root's
+    user: "1000:1000"
+    # host networking: it reaches the game server on 127.0.0.1 (login, channels, the admin port's bot routes) and
+    # binds its page's port directly
+    network_mode: host
+    env_file: .env
+    environment:
+      VOYAGE_ASSETS: /voyage-assets
+      VOYAGE_BOTS_DATA: /app/data
+    volumes:
+      # The assets folder the extractor made, shared with Voyage-Server: read only
+      - ${VOYAGE_ASSETS:-../voyage-assets}:/voyage-assets:ro
+      # The bots, their settings, and caches built from the assets (never committed)
+      - ./data:/app/data
+    restart: unless-stopped

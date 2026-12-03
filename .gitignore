@@ -1,0 +1,7 @@
+# This machine's settings (the bot key, the page's password): never committed
+.env
+# The bots, their state and settings, and the logs
+/data/
+node_modules/
+**/*.log
+.DS_Store

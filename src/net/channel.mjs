@@ -1,0 +1,225 @@
+/**
+ * A channel server session for one bot: entering with the character, the server's packets the bots care about turned
+ * into calls on a handler (handler[name](...args), all optional), and what a player's game sends, packet by packet.
+ */
+import { Connection } from './connection.mjs';
+import { Writer } from './packet.mjs';
+import { C, S } from './opcodes.mjs';
+import { readCharacterInfo, readSpawnPlayer, readMovement, writeMovement, readMob, readItem, readPartyStatus, hasSpTable } from './decode.mjs';
+
+/** STAT_CHANGED's bits, smallest first, as the server writes them. */
+const STAT_KEYS = { 0x1: 'skin', 0x2: 'face', 0x4: 'hair', 0x10: 'level', 0x20: 'job', 0x40: 'str', 0x80: 'dex', 0x100: 'int', 0x200: 'luk',
+  0x400: 'hp', 0x800: 'maxHp', 0x1000: 'mp', 0x2000: 'maxMp', 0x4000: 'ap', 0x8000: 'sp', 0x10000: 'exp', 0x20000: 'fame', 0x40000: 'meso', 0x200000: 'gachaExp' };
+
+export class ChannelSession {
+  constructor(port, handler = {}) {
+    this.conn = new Connection(port);
+    this.h = handler;
+    this.mobMoveIds = new Map();
+    this.conn.onClose = () => this.h.disconnected?.();
+    this.conn.onError = (op, e) => this.h.packetError?.(op, e);
+    this.register();
+  }
+  ready() { return this.conn.ready; }
+  close() { this.conn.close(); }
+  send(w) { this.conn.send(w); }
+  emit(name, ...a) { if (this.buffering) this.buffer.push([name, a]); else this.h[name]?.(...a); }
+  /** What arrived between entering and the bot setting its map up, handed on now. */
+  flush() { this.buffering = false; const b = this.buffer || []; this.buffer = []; for (const [name, a] of b) this.h[name]?.(...a); }
+
+  /** PLAYER_LOGGEDIN, and the first SET_FIELD with the whole character. */
+  async enter(charId) {
+    this.charId = charId;
+    this.buffering = true; this.buffer = [];
+    const p = this.conn.expect(S.SET_FIELD, 20000);
+    this.send(new Writer(C.PLAYER_LOGGEDIN).int(charId).zero(2));
+    return this.setField(await p, true);
+  }
+
+  setField(r, first = false) {
+    const channel = r.int();
+    r.ubyte();
+    const charData = r.ubyte();
+    if (charData) {
+      r.short(); r.skip(12);
+      const info = readCharacterInfo(r);
+      this.job = info.stats.job;
+      const out = { channel, charData: true, info, mapId: info.stats.mapId, portal: info.stats.spawnPoint, hp: info.stats.hp };
+      if (!first) this.emit('setField', out);
+      return out;
+    }
+    r.skip(3);
+    const out = { channel, charData: false, mapId: r.int(), portal: r.ubyte(), hp: r.short() };
+    if (r.bool()) out.pos = { x: r.int(), y: r.int() };
+    this.emit('setField', out);
+    return out;
+  }
+
+  register() {
+    const on = (op, fn) => this.conn.on(op, fn);
+    on(S.SET_FIELD, (r) => this.setField(r));
+    on(S.CHANGE_CHANNEL, (r) => { r.ubyte(); r.skip(4); this.emit('changeChannel', { port: r.ushort() }); });
+    // players
+    on(S.SPAWN_PLAYER, (r) => this.emit('spawnPlayer', readSpawnPlayer(r)));
+    on(S.REMOVE_PLAYER_FROM_MAP, (r) => this.emit('removePlayer', r.int()));
+    on(S.MOVE_PLAYER, (r) => { const id = r.int(); const start = r.pos2(); this.emit('movePlayer', id, readMovement(r), start); });
+    on(S.CHATTEXT, (r) => this.emit('chat', { id: r.int(), gm: r.bool(), text: r.string() }));
+    on(S.CANCEL_CHAIR, (r) => this.emit('cancelChair', r.ubyte() ? r.short() : -1));
+    on(S.SHOW_FOREIGN_EFFECT, (r) => { const id = r.int(); this.emit('foreignEffect', id, r.ubyte()); });
+    on(S.FACIAL_EXPRESSION, (r) => { const id = r.int(); this.emit('expression', id, r.int()); });
+    // ourselves
+    on(S.STAT_CHANGED, (r) => {
+      const enable = r.bool(), mask = r.uint(), stats = {};
+      for (let bit = 1; bit <= 0x200000; bit *= 2) {
+        if (!(mask & bit)) continue;
+        if (bit === 0x8 || bit === 0x80000 || bit === 0x100000) continue;   // pets (bots have none)
+        if (bit === 0x1) stats.skin = r.ubyte();
+        else if (bit <= 0x4) stats[STAT_KEYS[bit]] = r.int();
+        else if (bit < 0x20) stats[STAT_KEYS[bit]] = r.ubyte();
+        else if (bit === 0x8000) { if (hasSpTable(this.job || 0)) { for (let n = r.ubyte(); n > 0; n--) r.skip(2); stats.sp = 0; } else stats.sp = r.short(); }
+        else if (bit < 0xffff) { stats[STAT_KEYS[bit]] = r.short(); if (bit === 0x20) this.job = stats.job; }
+        else if (bit === 0x20000) stats.fame = r.short();
+        else stats[STAT_KEYS[bit]] = r.int();
+      }
+      this.emit('stats', stats, enable);
+    });
+    on(S.INVENTORY_OPERATION, (r) => {
+      r.bool();
+      const ops = [];
+      for (let n = r.ubyte(); n > 0; n--) {
+        const mode = r.ubyte(), tab = r.ubyte(), pos = r.short();
+        if (mode === 0) ops.push({ mode, tab, pos, item: readItem(r, false) });
+        else if (mode === 1) ops.push({ mode, tab, pos, qty: r.short() });
+        else if (mode === 2) ops.push({ mode, tab, pos, to: r.short() });
+        else ops.push({ mode, tab, pos });
+      }
+      this.emit('inventory', ops);
+    });
+    on(S.DAMAGE_PLAYER, (r) => { const id = r.int(), from = r.byte(), damage = r.int(); this.emit('playerDamaged', { id, from, damage }); });
+    // social
+    on(S.WHISPER, (r) => { const flag = r.ubyte(); if (flag === 0x12) this.emit('whisper', { from: r.string(), channel: r.ubyte(), gm: r.bool(), text: r.string() }); });
+    on(S.MULTICHAT, (r) => this.emit('groupChat', { mode: r.ubyte(), name: r.string(), text: r.string() }));
+    on(S.PARTY_OPERATION, (r) => {
+      const op = r.ubyte();
+      if (op === 8) this.emit('party', { kind: 'created', id: r.int() });
+      else if (op === 4) { const id = r.int(); this.emit('partyInvite', { id, name: r.string() }); }
+      else if (op === 7) { const id = r.int(); this.emit('party', { kind: 'update', id, ...readPartyStatus(r) }); }
+      else if (op === 0x0f) { const id = r.int(), name = r.string(); this.emit('party', { kind: 'join', id, name, ...readPartyStatus(r) }); }
+      else if (op === 0x0c) {
+        const id = r.int(), target = r.int();
+        if (r.ubyte() === 0) this.emit('party', { kind: 'disband', id, target });
+        else { const expel = r.ubyte() === 1, name = r.string(); this.emit('party', { kind: expel ? 'expel' : 'leave', id, target, name, ...readPartyStatus(r) }); }
+      } else if (op === 0x1b) this.emit('party', { kind: 'leader', leader: r.int() });
+      else this.emit('partyMessage', op);
+    });
+    // monsters
+    on(S.SPAWN_MONSTER, (r) => this.emit('spawnMob', readMob(r)));
+    on(S.SPAWN_MONSTER_CONTROL, (r) => {
+      const mode = r.ubyte();
+      if (mode === 0) { this.emit('stopControl', r.int()); return; }
+      this.emit('controlMob', readMob(r), mode === 2);
+    });
+    on(S.MOVE_MONSTER, (r) => { const oid = r.int(); r.skip(1 + 1 + 1 + 1 + 1 + 2); const start = r.pos2(); this.emit('moveMob', oid, start, readMovement(r)); });
+    on(S.MOVE_MONSTER_RESPONSE, (r) => { const oid = r.int(); r.short(); const aggro = r.bool(), mp = r.short(); this.emit('mobMoveResponse', oid, { aggro, mp }); });
+    on(S.KILL_MONSTER, (r) => this.emit('killMob', r.int(), r.ubyte()));
+    on(S.SHOW_MONSTER_HP, (r) => this.emit('mobHp', r.int(), r.ubyte()));
+    // drops
+    on(S.DROP_ITEM_FROM_MAPOBJECT, (r) => {
+      const mod = r.ubyte(), oid = r.int(), meso = r.bool(), id = r.int(), owner = r.int(), type = r.ubyte(), to = r.pos2();
+      this.emit('drop', { oid, meso, id, owner, type, x: to.x, y: to.y, mod });
+    });
+    on(S.REMOVE_ITEM_FROM_MAP, (r) => { const anim = r.ubyte(), oid = r.int(); this.emit('removeDrop', oid, anim, anim >= 2 && r.available >= 4 ? r.int() : 0); });
+    // NPCs
+    const npc = (r) => ({ oid: r.int(), id: r.int(), x: r.short(), y: r.short(), facingRight: r.bool(), fh: r.short(), rx0: r.short(), rx1: r.short() });
+    on(S.SPAWN_NPC, (r) => this.emit('spawnNpc', npc(r)));
+    on(S.REMOVE_NPC, (r) => this.emit('removeNpc', r.int()));
+    on(S.SPAWN_NPC_REQUEST_CONTROLLER, (r) => { if (r.ubyte() === 0) { this.emit('controlNpc', false, { oid: r.int() }); return; } this.emit('controlNpc', true, npc(r)); });
+    on(S.NPC_TALK, (r) => {
+      r.ubyte();
+      let id = r.int();
+      const type = r.ubyte(), speaker = r.ubyte();
+      if (type === 0 && speaker & 4) id = r.int();
+      const d = { npc: id, type, speaker, text: r.string() };
+      if (type === 0 && r.available >= 2) { d.prev = r.ubyte() === 1; d.next = r.ubyte() === 1; }
+      this.emit('npcTalk', d);
+    });
+    // the field
+    on(S.FIELD_EFFECT, (r) => { const mode = r.ubyte(); this.emit('fieldEffect', mode, mode >= 2 && mode <= 6 && r.available >= 2 ? r.string() : ''); });
+    on(S.SERVERMESSAGE, (r) => { const type = r.ubyte(); if (type === 4) r.ubyte(); this.emit('notice', type, r.available >= 2 ? r.string() : ''); });
+  }
+
+  // ------------------------------------------------------------------ what a player's game sends
+  /** The server ignores portals until the field has finished loading. */
+  mapLoaded() { this.send(new Writer(C.PLAYER_MAP_TRANSFER)); }
+  move(start, moves) { const w = new Writer(C.MOVE_PLAYER).byte(0).int(0).pos(start); writeMovement(w, moves); this.send(w.byte(0)); }
+  enterPortal(name) { this.send(new Writer(C.CHANGE_MAP).byte(0).int(-1).string(name).byte(0).byte(0).byte(0)); }
+  scriptPortal(name, pos) { this.send(new Writer(C.CHANGE_MAP_SPECIAL).byte(0).string(name).pos(pos)); }
+  innerPortal(name, from, to) { this.send(new Writer(C.USE_INNER_PORTAL).byte(0).string(name).pos(from).pos(to)); }
+  /** Back to town after dying (the death notice's OK). */
+  respawn() { this.send(new Writer(C.CHANGE_MAP).byte(1).int(0).string('').byte(0).byte(0).byte(0)); }
+  changeChannel(ch) { this.send(new Writer(C.CHANGE_CHANNEL).byte(ch).int(Date.now() | 0)); }
+  chat(text) { this.send(new Writer(C.GENERAL_CHAT).string(text).byte(0)); }
+  whisper(name, text) { this.send(new Writer(C.WHISPER).byte(0x06).string(name).string(text)); }
+  /** Party chat (type 1) to the other members. */
+  groupChat(type, text, recipients = []) { const w = new Writer(C.MULTI_CHAT).byte(type).byte(recipients.length); for (const id of recipients) w.int(id); this.send(w.string(text)); }
+  partyCreate() { this.send(new Writer(C.PARTY_OPERATION).byte(1)); }
+  partyLeave() { this.send(new Writer(C.PARTY_OPERATION).byte(2).byte(0)); }
+  partyJoin(partyId) { this.send(new Writer(C.PARTY_OPERATION).byte(3).int(partyId).byte(0)); }
+  partyInvite(name) { this.send(new Writer(C.PARTY_OPERATION).byte(4).string(name)); }
+  partyDeny(inviter, me, why) { this.send(new Writer(C.DENY_PARTY_REQUEST).byte(why).string(inviter).string(me)); }
+  faceExpression(n) { this.send(new Writer(C.FACE_EXPRESSION).int(n)); }
+  /** Sit on the map's seat `id`, or -1 to stand up. */
+  cancelChair(id) { this.send(new Writer(C.CANCEL_CHAIR).short(id)); }
+  useChair(itemId) { this.send(new Writer(C.USE_CHAIR).int(itemId)); }
+  useItem(slot, itemId) { this.send(new Writer(C.USE_ITEM).int(Date.now() | 0).short(slot).int(itemId)); }
+  /** Moves an item within its tab; to 0 drops it (qty of it). */
+  moveItem(tab, from, to, qty = 1) { this.send(new Writer(C.ITEM_MOVE).int(Date.now() | 0).byte(tab).short(from).short(to).short(qty)); }
+  pickup(oid, pos) { this.send(new Writer(C.ITEM_PICKUP).byte(0).int(Date.now() | 0).pos(pos).int(oid).int(0)); }
+  healOverTime(hp, mp) { this.send(new Writer(C.HEAL_OVER_TIME).zero(8).short(hp).short(mp).byte(0)); }
+  npcTalk(oid, pos) { this.send(new Writer(C.NPC_TALK).int(oid).pos(pos)); }
+  /** Answering an NPC: its page's type, 1 on / yes / OK (0 back or no, -1 end), a menu's choice. */
+  npcReply(lastType, action, selection) {
+    const w = new Writer(C.NPC_TALK_MORE).byte(lastType).byte(action);
+    if (typeof selection === 'string') w.string(selection); else if (selection !== undefined && selection !== null) w.int(selection);
+    this.send(w);
+  }
+  /** TAKE_DAMAGE: a touch (-1) from a monster: the damage, the monster's id and object id, the way it threw you. */
+  takeDamage({ damage, mobId, oid, direction = 0, from = -1 }) {
+    this.send(new Writer(C.TAKE_DAMAGE).int(Date.now() | 0).byte(from).byte(0).int(damage).int(mobId).int(oid).byte(direction).byte(0).byte(0).byte(0));
+  }
+  /**
+   * An attack (close range, ranged or magic) with a skill (0: the plain one): the monsters struck with each line's
+   * damage, the action and facing, the speed; a close-range one ends with where you stand.
+   */
+  attack(kind, { targets, lines = 1, display = 0, stance, facingLeft, speed = 4, skill = 0, pos, attackType = 0 }) {
+    const op = kind === 'ranged' ? C.RANGED_ATTACK : kind === 'magic' ? C.MAGIC_ATTACK : C.CLOSE_RANGE_ATTACK;
+    const w = new Writer(op).byte(0).byte((targets.length << 4) | lines).int(skill);
+    w.zero(8).byte(display).short((stance & 0x7fff) | (facingLeft ? 0x8000 : 0));
+    if (kind === 'ranged') w.byte(0).byte(speed).byte(0).byte(((stance >> 8) & 0x7f) | (facingLeft ? 0x80 : 0)).zero(7);
+    else if (kind === 'melee') w.byte(attackType).byte(speed).int(Date.now() | 0);
+    else w.byte(0).byte(speed).zero(4);
+    for (const t of targets) {
+      w.int(t.oid).zero(4).pos(t).pos(t).short(Math.max(0, Math.min(0x7fff, Math.round(t.delay || 0))));
+      for (const d of t.dmg) w.int(d);
+      w.int(0);
+    }
+    if (kind === 'melee' && pos) w.pos(pos);
+    this.send(w);
+  }
+  /**
+   * MOVE_LIFE for a monster we control: its own move count, the first-move and aggro bits, activity (-1: just moving),
+   * skill, the path and the box round it.
+   */
+  moveMob(oid, start, moves, { activity = -1, nibbles = 0, flying = false } = {}) {
+    const id = ((this.mobMoveIds.get(oid) ?? 0) + 1) & 0x7fff;
+    this.mobMoveIds.set(oid, id);
+    const w = new Writer(C.MOVE_LIFE).int(oid).short(id).byte(nibbles).byte(activity).byte(0).byte(0).short(0).byte(0)
+      .int(flying ? 0 : 1).int(0xffddcc).int(0xffddcc).pos(start);
+    writeMovement(w, moves);
+    let px = start.x, py = start.y, l = px, t = py, r = px, b = py;
+    for (const m of moves) { if (m.x !== undefined) { px = m.x; py = m.y; } l = Math.min(l, px); t = Math.min(t, py); r = Math.max(r, px); b = Math.max(b, py); }
+    this.send(w.byte(0).short(l).short(t).short(r).short(b));
+  }
+  /** NPC_ACTION for an NPC we control: an action (-1: none) and a line (-1: none). */
+  npcAction(oid, action, chat) { this.send(new Writer(C.NPC_ACTION).int(oid).byte(action).byte(chat)); }
+}

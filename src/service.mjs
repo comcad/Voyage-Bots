@@ -1,0 +1,216 @@
+/**
+ * All the bots in one process: making them (a bot account on the server and a definition here), sending them in and
+ * out, one scheduler that steps every bot in the game (quickly where a real player can see it, slowly where no one
+ * can), orders from the page, and the daily life that logs bots in and out by themselves.
+ */
+import crypto from 'node:crypto';
+import { Store } from './store.mjs';
+import { serverApi } from './serverapi.mjs';
+import { Bot } from './bot/bot.mjs';
+import { makeName, nameAllowed, starterLook, makeSetup, jobFor, PERSONALITIES } from './bot/looks.mjs';
+import { brainFor } from './bot/roles.mjs';
+import { getMap } from './world/maps.mjs';
+import { Llm } from './llm.mjs';
+
+/** How often a bot steps (ms): where a real player is, as smoothly as a game's frames; elsewhere, slower. */
+const WATCHED_MS = 30, ALONE_MS = 80;
+const SERVICE_LOG = 500;
+
+export class BotService {
+  constructor() {
+    this.store = new Store();
+    this.bots = new Map();
+    for (const def of this.store.bots) this.bots.set(def.id, new Bot(def, this));
+    this.logs = [];
+    this.listeners = new Set();
+    this.timer = null;
+    this.llm = new Llm(this);
+    this.llm.apply();
+  }
+
+  get settings() { return this.store.settings; }
+  get secrets() { return this.store.secrets; }
+
+  log(text, level = 'info') {
+    const line = { t: Date.now(), level, text };
+    this.logs.push(line);
+    if (this.logs.length > SERVICE_LOG) this.logs.shift();
+    console.log(`[${level}] ${text}`);
+    this.emit('log', line);
+  }
+  emit(kind, data) { for (const fn of this.listeners) { try { fn(kind, data); } catch { /* a closed page */ } } }
+  onBotLog(bot, line) { this.emit('botLog', { id: bot.id, ...line }); }
+  onBotChange(bot) { this.changed ??= new Set(); this.changed.add(bot.id); }
+
+  /** Whether a character (by id or name) is one of these bots. */
+  isBot(charId) { for (const b of this.bots.values()) if (b.charId === charId) return true; return false; }
+  isBotName(name) { const n = String(name).toLowerCase(); for (const b of this.bots.values()) if (b.name.toLowerCase() === n) return true; return false; }
+  online() { return [...this.bots.values()].filter((b) => b.state !== 'offline'); }
+
+  // ---------------------------------------------------------------- the beat
+  start() {
+    let last = 0;
+    this.timer = setInterval(() => {
+      const now = performance.now();
+      for (const b of this.bots.values()) {
+        if (b.state !== 'online') continue;
+        const every = b.watched ? WATCHED_MS : ALONE_MS;
+        if (now - b.lastTick >= every) {
+          try { b.tick(now); } catch (e) { b.log(`step failed: ${e.stack || e.message}`, 'error'); b.lastTick = now; }
+        }
+      }
+      // what changed goes to the page twice a second
+      if (now - last > 500) {
+        last = now;
+        if (this.changed?.size) { const ids = [...this.changed]; this.changed.clear(); this.emit('bots', ids.map((id) => this.bots.get(id)?.summary()).filter(Boolean)); }
+      }
+    }, 10);
+    this.lifeTimer = setInterval(() => this.dailyLife(), 30000);
+  }
+  /**
+   * Logs everyone out, a moment apart as people leave (the server copes badly with many on one map leaving in the
+   * same instant). Returns how long that takes (ms).
+   */
+  stop() {
+    clearInterval(this.lifeTimer);
+    const online = this.online();
+    online.forEach((b, i) => setTimeout(() => b.stop('the service stopped'), i * 150));
+    setTimeout(() => { clearInterval(this.timer); this.store.saveNow(); }, online.length * 150 + 200);
+    this.store.saveNow();
+    return online.length * 150 + 400;
+  }
+
+  // ---------------------------------------------------------------- making and removing
+  /**
+   * Makes a bot: spec { name?, gender (0, 1, or 'random'), cls, level, job?, look (creation choices), personality, role,
+   * homeMap, channel }. The account is made on the server at once; the character the first time it logs in.
+   */
+  async create(spec) {
+    const gender = spec.gender === 'random' || spec.gender === undefined ? Math.round(Math.random()) : Number(spec.gender);
+    let name = (spec.name || '').trim() || makeName();
+    if (!nameAllowed(name)) throw new Error(`"${name}" can't be a character name: 4-12 letters and digits, and none of the words the server blocks`);
+    if (this.isBotName(name)) throw new Error(`there is already a bot called ${name}`);
+    const cls = spec.cls || 'beginner', level = Math.max(1, Math.min(200, Number(spec.level) || 1));
+    const job = spec.job !== undefined && spec.job !== '' && spec.job !== null ? Number(spec.job) : jobFor(cls, level);
+    const homeMap = Number(spec.homeMap) || 100000000;
+    if (!getMap(homeMap)) throw new Error(`there is no map ${homeMap}`);
+    const accountName = 'vb' + crypto.randomBytes(5).toString('hex');
+    const acc = await serverApi.newAccount(accountName, gender);
+    const def = {
+      name, gender, cls, level, job, accountName, accountId: acc.id,
+      starter: starterLook(gender, spec.look || {}),
+      personality: PERSONALITIES[spec.personality] ? spec.personality : 'friendly',
+      role: ['townsperson', 'grinder', 'helper'].includes(spec.role) ? spec.role : 'townsperson',
+      homeMap, channel: Math.max(0, Number(spec.channel) || 0),
+      helpWith: spec.helpWith || 'anyone',
+    };
+    def.setup = makeSetup({ cls, level, job, map: homeMap });
+    // its look as chosen goes on as its own gear's first layer: the creation clothes stay in the bag
+    const added = this.store.add(def);
+    const bot = new Bot(added, this);
+    this.bots.set(added.id, bot);
+    this.log(`made the bot ${name} (${cls}, level ${level}, ${def.role})`);
+    this.onBotChange(bot);
+    return bot;
+  }
+
+  /** Several like this one, each with its own name, look and a level near it. */
+  async createMany(spec, n) {
+    const out = [], errors = [];
+    for (let i = 0; i < Math.min(50, n); i++) {
+      const s = { ...spec, name: '', look: {}, level: Math.max(1, Math.round((Number(spec.level) || 1) + (Math.random() * 6 - 3))) };
+      if (spec.gender === 'random' || spec.gender === undefined) s.gender = 'random';
+      try { out.push(await this.create(s)); } catch (e) { errors.push(e.message); }
+    }
+    return { made: out, errors };
+  }
+
+  async remove(id) {
+    const bot = this.bots.get(id);
+    if (!bot) throw new Error('no such bot');
+    bot.stop('removed');
+    for (let i = 0; i < 10; i++) {
+      try { await serverApi.deleteAccount(bot.def.accountId); break; } catch (e) {
+        if (/no bot account/.test(e.message)) break;
+        if (!/logged in|in the game/.test(e.message) || i === 9) throw e;
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+    }
+    this.bots.delete(id);
+    this.store.remove(id);
+    this.log(`removed the bot ${bot.name}`);
+    this.emit('removed', { id });
+  }
+
+  // ---------------------------------------------------------------- in and out
+  /** Sends a bot in: { channel (1-based), map (to start on, set while it is logged out) }. */
+  async login(id, opts = {}) {
+    const bot = this.bots.get(id);
+    if (!bot) throw new Error('no such bot');
+    if (bot.state !== 'offline') return bot;
+    if (this.online().length >= this.settings.maxOnline) throw new Error(`already ${this.settings.maxOnline} bots in the game (the most the settings allow)`);
+    const channel = opts.channel ? Number(opts.channel) - 1 : bot.def.channel ?? 0;
+    // a start map for a bot that already exists: set while it is logged out, as an admin would
+    if (opts.map && bot.def.charId) {
+      if (Number(opts.map) === 104040000) throw new Error('bots are kept out of Henesys Hunting Ground I');
+      try { await serverApi.setup(bot.def.charId, { map: Number(opts.map) }); bot.def.map = Number(opts.map); } catch (e) { bot.log(`could not set the start map: ${e.message}`, 'warn'); }
+    } else if (opts.map && !bot.def.charId) bot.def.setup.map = Number(opts.map);
+    // potions running out (the bots don't shop yet): topped up while it is logged out, as its setup gave them
+    if (bot.def.charId && bot.def.setup && (bot.def.potions ?? 99) < 25) {
+      const items = (bot.def.setup.items || []).filter((i) => Math.floor(i.id / 1000000) === 2 || Math.floor(i.id / 1000000) === 3);
+      try { await serverApi.setup(bot.def.charId, { items }); bot.def.potions = 99; bot.log('potions topped up'); } catch (e) { bot.log(`could not top up potions: ${e.message}`, 'warn'); }
+    }
+    bot.brain = brainFor(bot);
+    await bot.start(channel);
+    this.store.save();
+    return bot;
+  }
+  logout(id) { const bot = this.bots.get(id); bot?.stop('logged out'); this.store.save(); }
+
+  /** Orders from the page: go (to a map), follow (a player), party (join a player's: ask them for an invite), role, stop. */
+  command(id, order) {
+    const bot = this.bots.get(id);
+    if (!bot) throw new Error('no such bot');
+    if (order.role) { bot.def.role = order.role; this.store.save(); if (bot.state === 'online') bot.brain = brainFor(bot); }
+    if (bot.state !== 'online') { if (!order.role) throw new Error(`${bot.name} is not in the game`); return; }
+    const brain = bot.brain;
+    switch (order.do) {
+      case 'go': brain.orderGo?.(Number(order.map)); break;
+      case 'follow': brain.orderFollow?.(String(order.player)); break;
+      case 'party': brain.orderParty?.(String(order.player)); break;
+      case 'say': bot.say(String(order.text || '')); break;
+      case 'stop': bot.brain = brainFor(bot); break;
+      case 'channel': bot.changeChannel(Number(order.channel) - 1); break;
+      default: if (!order.role) throw new Error('what should it do?');
+    }
+  }
+
+  // ---------------------------------------------------------------- daily life
+  /**
+   * With daily life on, bots come and go by themselves: each has play sessions of 20-120 minutes with breaks between,
+   * never more than the settings allow at once, and everyone leaves in the quiet hours.
+   */
+  dailyLife() {
+    const s = this.settings;
+    if (!s.dailyLife) return;
+    const hour = new Date().getHours(), q = s.quietHours;
+    const quiet = q.on && (q.from <= q.to ? hour >= q.from && hour < q.to : hour >= q.from || hour < q.to);
+    const now = Date.now();
+    for (const bot of this.bots.values()) {
+      const d = bot.def;
+      if (d.manual) continue;   // sent in by hand: stays until sent out
+      if (bot.state === 'online') {
+        if (quiet || now > (d.sessionEnd || 0)) {
+          if (bot.watched && Math.random() < 0.5) bot.say(['bye', 'cya', 'gtg', 'bye all', 'gn'][Math.floor(Math.random() * 5)]);
+          setTimeout(() => bot.stop('logged off for now'), 2000 + Math.random() * 4000);
+          d.nextSession = now + (20 + Math.random() * 160) * 60000;
+        }
+      } else if (bot.state === 'offline' && !quiet && now > (d.nextSession || 0) && this.online().length < s.maxOnline) {
+        if (Math.random() < 0.15) {
+          d.sessionEnd = now + (20 + Math.random() * 100) * 60000;
+          this.login(d.id).catch((e) => this.log(`${bot.name} could not log in: ${e.message}`, 'warn'));
+        }
+      }
+    }
+  }
+}

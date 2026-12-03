@@ -1,0 +1,245 @@
+/**
+ * Finding the way round a map. The map's floors are split into platforms (floors you can walk between without
+ * leaving the ground); the ways between platforms are found by trying them with the same physics the bots move by:
+ * jumps (standing, running, straight up) from points along each platform, walking off its ends, down-jumps, and
+ * every ladder and rope both ways. A route is then the quickest chain of those, walking along platforms between them.
+ * Built once per map and kept.
+ */
+import { PHYS } from './physics.mjs';
+import { Body } from './body.mjs';
+
+const STEP = 1 / 30;            // the physics step used to try the moves (s)
+const SAMPLE = 30;              // how far apart takeoff points are tried along a platform (px)
+const WALK = PHYS.walk;         // walking speed at 100% (px/s)
+
+/** The platform id of every floor: floors chained by prev/next that you walk between without leaving the ground. */
+function platforms(fh) {
+  const of = new Map();
+  const list = [];
+  const walkable = (a, b) => b && b.x1 < b.x2;   // the next one is a floor, not a wall or an underside
+  for (const f of fh.floors) {
+    if (of.has(f.id)) continue;
+    const id = list.length, floors = [];
+    // go to the left end of the chain first
+    let start = f, guard = 0;
+    while (guard++ < 2000) { const p = fh.get(start.prev); if (!walkable(start, p) || of.has(p.id) || p === f) break; start = p; }
+    let cur = start; guard = 0;
+    while (cur && guard++ < 2000 && !of.has(cur.id)) { of.set(cur.id, id); floors.push(cur); const n = fh.get(cur.next); cur = walkable(cur, n) ? n : null; }
+    const x1 = Math.min(...floors.map((q) => q.x1)), x2 = Math.max(...floors.map((q) => q.x2));
+    list.push({ id, floors, x1, x2, len: x2 - x1 });
+  }
+  return { of, list };
+}
+
+export class NavGraph {
+  constructor(map) {
+    this.map = map;
+    const p = platforms(map.fh);
+    this.platformOf = p.of;
+    this.platforms = p.list;
+    this.edges = [];      // { from, fx, to, tx, kind, dir, cost, ladder? }
+    this.build();
+    this.out = this.platforms.map(() => []);
+    for (const e of this.edges) this.out[e.from].push(e);
+  }
+
+  platformAt(f) { return f ? this.platformOf.get(f.id) : undefined; }
+
+  /** A silent body (nothing is sent) standing on the floor at x of platform p. */
+  body() { const b = new Body(this.map, () => {}); b.silent = true; return b; }
+
+  /** Runs a body from its state with these keys (the first step's extras once) until it lands; null if it never does. */
+  fly(b, first, held, most = 4) {
+    let t = 0, inp = { ...held, ...first };
+    for (; t < most; t += STEP) {
+      b.step(STEP, inp);
+      inp = held;
+      if (b.ladder || b.respawned) return null;
+      if (b.fh && t > 0) return { f: b.fh, x: b.x, y: b.y, t: t + STEP };
+    }
+    return null;
+  }
+
+  add(from, fx, land, kind, dir, cost, extra = {}) {
+    if (!land) return;
+    const to = this.platformAt(land.f);
+    if (to === undefined || to === from) return;
+    // a takeoff that only works on its exact pixel is no use to something that walks there: tried again 5px either
+    // side, it must land on the same platform
+    if (extra.again && !extra.again(-5, to)) return;
+    if (extra.again && !extra.again(5, to)) return;
+    delete extra.again;
+    this.edges.push({ from, fx: Math.round(fx), to, tx: Math.round(land.x), kind, dir, cost, ...extra });
+  }
+
+  build() {
+    const map = this.map, fh = map.fh;
+    for (const p of this.platforms) {
+      // takeoff points along the platform
+      const xs = [];
+      for (let x = p.x1 + 4; x <= p.x2 - 4; x += SAMPLE) xs.push(x);
+      if (p.x2 - 4 > (xs[xs.length - 1] ?? -Infinity)) xs.push(p.x2 - 4);
+      for (const x of xs) {
+        const f = p.floors.find((q) => x >= q.x1 && x <= q.x2);
+        if (!f) continue;
+        const at = (vx, dx = 0) => {
+          const bx = x + dx, bf = p.floors.find((q) => bx >= q.x1 && bx <= q.x2) || f;
+          const b = this.body(); b.placeAt(bx, fh.constructor.yAt(bf, bx)); b.fh = bf; b.vx = vx; return b;
+        };
+        const same = (vx, first, held) => (dx, to) => { const l = this.fly(at(vx, dx), first, held); return !!l && this.platformAt(l.f) === to; };
+        // straight up, and standing and running jumps either way
+        this.add(p.id, x, this.fly(at(0), { jump: true }, {}), 'jump', 0, 0.1, { again: same(0, { jump: true }, {}) });
+        for (const dir of [-1, 1]) {
+          this.add(p.id, x, this.fly(at(0), { jump: true, dir }, { dir }), 'jump', dir, 0.1, { again: same(0, { jump: true, dir }, { dir }) });
+          // (only with room behind for a run-up)
+          const back = x - dir * 30;
+          if (back >= p.x1 + 2 && back <= p.x2 - 2) {
+            const run = this.fly(at(dir * WALK), { jump: true, dir }, { dir });
+            if (run) this.add(p.id, x, run, 'run', dir, 0.15, { again: same(dir * WALK, { jump: true, dir }, { dir }) });
+          }
+        }
+        // a down-jump
+        const b = at(0);
+        const downAgain = (dx, to) => { const c = at(0, dx); if (!c.downJumpAllowed()) return false; const l = this.fly(c, { down: true, jump: true }, {}); return !!l && this.platformAt(l.f) === to; };
+        if (b.downJumpAllowed()) this.add(p.id, x, this.fly(b, { down: true, jump: true }, {}), 'down', 0, 0.2, { again: downAgain });
+      }
+      // walking off either end (where it ends in a drop, not a wall)
+      for (const dir of [-1, 1]) {
+        const endX = dir < 0 ? p.x1 + 2 : p.x2 - 2;
+        const f = p.floors.find((q) => endX >= q.x1 && endX <= q.x2);
+        if (!f) continue;
+        const b = this.body(); b.placeAt(endX, fh.constructor.yAt(f, endX)); b.fh = f; b.vx = dir * WALK;
+        // walk until off, then keep holding the way
+        let left = 0.5;
+        while (left > 0 && b.fh) { b.step(STEP, { dir }); left -= STEP; }
+        if (!b.fh && !b.ladder) this.add(p.id, endX, this.fly(b, {}, { dir }), 'walkoff', dir, 0.2);
+      }
+    }
+    // ladders and ropes, both ways
+    for (const l of map.ladders) {
+      // from below: the floor its bottom is at most 20px above (up grabs it), or one further down that a jump
+      // holding up reaches (it is caught on the way down)
+      const below = fh.below(l.x, l.y2 - 19, 200);
+      if (below) {
+        const from = this.platformAt(below);
+        const b = this.body(); b.placeAt(l.x, fh.constructor.yAt(below, l.x)); b.fh = below;
+        const reach = b.y - l.y2 <= 20;
+        let t = 0, inp = reach ? { up: true } : { up: true, jump: true };
+        for (; t < 2 && !b.ladder; t += STEP) { b.step(STEP, inp); inp = { up: true }; if (b.fh && t > 0.05) break; }
+        if (b.ladder) {
+          while (b.ladder && t < 20) { b.step(STEP, { up: true }); t += STEP; }
+          if (!b.ladder && !b.respawned) {
+            const land = b.fh ? { f: b.fh, x: b.x, y: b.y, t } : this.fly(b, {}, {});
+            this.add(from, l.x, land, reach ? 'ladderUp' : 'jumpLadder', 0, t + (land?.t || 0), { ladder: l.id });
+          }
+        }
+      }
+      // from above: the floor its top is at most 10px below
+      const above = fh.below(l.x, l.y1 - 10, 10);
+      if (above) {
+        const from = this.platformAt(above);
+        const b = this.body(); b.placeAt(l.x, fh.constructor.yAt(above, l.x)); b.fh = above;
+        let t = 0;
+        b.step(STEP, { down: true });
+        if (b.ladder) {
+          while (b.ladder && t < 20) { b.step(STEP, { down: true }); t += STEP; }
+          if (!b.ladder) {
+            const land = b.fh ? { f: b.fh, x: b.x, y: b.y, t } : this.fly(b, {}, {});
+            this.add(from, l.x, land, 'ladderDown', 0, t + (land?.t || 0), { ladder: l.id });
+          }
+        }
+      }
+    }
+    // off a rope or ladder part way up: on it from below (up, or a jump holding up) or from above (down), climbed to a
+    // height, then a jump to the left or right, as players get onto the platforms beside a long rope
+    for (const l of map.ladders) {
+      const entries = [];
+      const below = fh.below(l.x, l.y2 - 19, 200);
+      if (below) entries.push({ f: below, how: fh.constructor.yAt(below, l.x) - l.y2 <= 20 ? 'up' : 'jump' });
+      const above = fh.below(l.x, l.y1 - 10, 10);
+      if (above) entries.push({ f: above, how: 'down' });
+      for (const en of entries) {
+        // can it get on at all?
+        const g = this.body(); g.placeAt(l.x, fh.constructor.yAt(en.f, l.x)); g.fh = en.f;
+        let t = 0, inp = en.how === 'down' ? { down: true } : en.how === 'up' ? { up: true } : { up: true, jump: true };
+        for (; t < 2 && !g.ladder; t += STEP) { g.step(STEP, inp); inp = en.how === 'down' ? { down: true } : { up: true }; if (g.fh && t > 0.05 && en.how !== 'up') break; }
+        if (!g.ladder) continue;
+        const from = this.platformAt(en.f), entryY = g.y;
+        for (let h = l.y1 + 12; h <= l.y2 - 8; h += 36) {
+          for (const dir of [-1, 1]) {
+            const b = this.body(); b.ladder = l; b.fh = null; b.x = l.x; b.y = h; b.zMass = 0; b.facingRight = dir > 0;
+            const land = this.fly(b, { jump: true, dir }, { dir });
+            if (land) this.add(from, l.x, land, 'ropeJump', dir, Math.abs(h - entryY) / PHYS.climb + land.t + 0.5, { ladder: l.id, h, entry: en.how });
+          }
+        }
+      }
+    }
+    // a map's portals into itself: stand in one, press up, and you are at the one it names
+    for (const p of map.portals) {
+      if (p.tm !== map.id || !p.tn || p.pt === 0 || p.pt === 6) continue;
+      const to = map.portalByName(p.tn);
+      const a = fh.below(p.x, p.y - 5, 120), b = to && fh.below(to.x, to.y - 15, 400);
+      if (!a || !b) continue;
+      this.add(this.platformAt(a), p.x, { f: b, x: to.x, y: fh.constructor.yAt(b, to.x) }, 'portal', 0, 1, { portal: p.pn });
+    }
+    // keep the edges few: between two platforms, the quickest per 90px of takeoff
+    const best = new Map();
+    for (const e of this.edges) {
+      const k = `${e.from}>${e.to}:${Math.floor(e.fx / 90)}:${e.ladder !== undefined ? e.ladder : ''}:${e.portal || ''}:${e.kind === 'ropeJump' ? e.kind : ''}`;
+      const o = best.get(k);
+      if (!o || e.cost < o.cost) best.set(k, e);
+    }
+    this.edges = [...best.values()];
+    this.edges.forEach((e, i) => { e.idx = i; });
+  }
+
+  /**
+   * The quickest way from where a body stands (platform `from`, x) to (platform `to`, x): a list of edges to take, in
+   * order, each reached by walking along the platform; [] when already on it; null when there is no way.
+   */
+  route(from, fx, to, tx) {
+    if (from === undefined || to === undefined) return null;
+    if (from === to) return [];
+    // Dijkstra over (edge landing points); walking costs distance over speed
+    const dist = new Map(), prev = new Map();
+    const startKey = `s`;
+    const heap = [[0, startKey, from, fx, null]];
+    dist.set(startKey, 0);
+    let goal = null;
+    while (heap.length) {
+      heap.sort((a, b) => a[0] - b[0]);
+      const [d, key, p, x] = heap.shift();
+      if (d > (dist.get(key) ?? Infinity)) continue;
+      if (p === to) { goal = key; break; }
+      for (const e of this.out[p]) {
+        if ((e.fails || 0) >= 3) continue;   // tried and failed too often: left out
+        const nd = d + Math.abs(e.fx - x) / WALK + e.cost + (e.fails || 0) * 5;
+        const nk = `e${e.idx}`;
+        if (nd < (dist.get(nk) ?? Infinity)) { dist.set(nk, nd); prev.set(nk, [key, e]); heap.push([nd, nk, e.to, e.tx]); }
+      }
+      if (heap.length > 20000) break;
+    }
+    if (!goal) return null;
+    const path = [];
+    for (let k = goal; prev.has(k); k = prev.get(k)[0]) path.unshift(prev.get(k)[1]);
+    return path;
+  }
+
+  /** A way taken that didn't land where it should: it costs more from now on, and after three it is left out. */
+  failed(e) { e.fails = (e.fails || 0) + 1; }
+  /** One that worked takes a failure back. */
+  worked(e) { if (e.fails) e.fails--; }
+
+  /** Every platform you can get to from this one. */
+  reachable(from) {
+    const seen = new Set([from]), todo = [from];
+    while (todo.length) { const p = todo.pop(); for (const e of this.out[p]) if (!seen.has(e.to)) { seen.add(e.to); todo.push(e.to); } }
+    return seen;
+  }
+}
+
+const graphs = new Map();
+export function navFor(map) {
+  if (!graphs.has(map.id)) graphs.set(map.id, new NavGraph(map));
+  return graphs.get(map.id);
+}

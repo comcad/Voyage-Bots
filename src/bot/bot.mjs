@@ -1,0 +1,312 @@
+/**
+ * One bot: its connection to the game (src/net), the map it is on, its body and walker,
+ * what it knows of the players, monsters and drops around it, and its behaviour. The scheduler calls tick(); the
+ * channel session calls the event methods below as the server's packets arrive.
+ */
+import { getMap, mapName } from '../world/maps.mjs';
+import { Body } from '../world/body.mjs';
+import { Walker } from '../world/walker.mjs';
+import { openLogin, characterList, createCharacter, enterGame, enterChannel, LoginError } from '../net/session.mjs';
+import { serverApi } from '../serverapi.mjs';
+import { MobField } from '../world/mobs.mjs';
+import { Combat } from './combat.mjs';
+
+const LOG_KEEP = 200;
+
+export class Bot {
+  /** def: the bot as the store keeps it; service: the bots' manager (scheduler, store, settings, other bots). */
+  constructor(def, service) {
+    this.def = def;
+    this.service = service;
+    this.state = 'offline';      // offline, connecting, online, leaving
+    this.ch = null; this.map = null; this.body = null; this.walker = null;
+    this.charId = def.charId || 0;
+    this.stats = {}; this.inventory = null; this.meso = 0; this.skills = [];
+    this.channel = 0;
+    this.others = new Map();     // character id -> { id, name, level, job, x, y, bot }
+    this.mobs = new MobField(this);   // the monsters on the map (some controlled by this bot)
+    this.combat = new Combat(this);
+    this.drops = new Map();      // oid -> { oid, id, meso, x, y, owner }
+    this.npcs = new Map();       // oid -> { oid, id, x, y }
+    this.party = null;
+    this.logs = [];
+    this.activity = 'offline';
+    this.brain = null;
+    this.lastTick = 0; this.interval = 100;
+    this.handler = new Proxy({}, { get: (_, ev) => (...a) => this.event(String(ev), a) });
+  }
+
+  get name() { return this.def.name; }
+  get id() { return this.def.id; }
+
+  log(text, level = 'info') {
+    const line = { t: Date.now(), level, text };
+    this.logs.push(line);
+    if (this.logs.length > LOG_KEEP) this.logs.shift();
+    this.service?.onBotLog?.(this, line);
+  }
+
+  setActivity(a) { if (a !== this.activity) { this.activity = a; this.service?.onBotChange?.(this); } }
+
+  // ------------------------------------------------------------------ getting in and out
+  /** Logs in and enters the game on `channel` (0-based), making the character the first time. */
+  async start(channel = this.def.channel ?? 0) {
+    if (this.state !== 'offline') return;
+    this.state = 'connecting'; this.setActivity('logging in');
+    const pause = (ms) => new Promise((r) => setTimeout(r, ms * (0.6 + Math.random())));
+    try {
+      let { ls, world } = await openLogin(this.def, pause);
+      const list = await characterList(ls, world.id, channel);
+      let me = list.chars.find((c) => c.stats.name === this.def.name);
+      if (!me) {
+        await pause(1500);
+        me = await createCharacter(ls, { name: this.def.name, gender: this.def.gender, ...this.def.starter });
+        this.log(`made the character ${me.stats.name}`);
+        this.charId = me.stats.id; this.def.charId = me.stats.id;
+        this.service?.store?.save();
+      }
+      // its level, job and gear come from the server's bot setup, which wants the bot logged out
+      if (this.def.setup && !this.def.setupDone) {
+        this.charId = me.stats.id;
+        ls.close();
+        await this.applySetup();
+        ({ ls, world } = await openLogin(this.def, pause));
+        await characterList(ls, world.id, channel);
+      }
+      this.charId = me.stats.id; this.def.charId = me.stats.id;
+      await pause(800);
+      const { ch, entered } = await enterGame(ls, this.charId, this.handler);
+      this.ch = ch;
+      this.entered(entered);
+      this.state = 'online';
+      this.log(`in the game on channel ${entered.channel + 1}, ${this.map?.name}`);
+      this.service?.onBotChange?.(this);
+    } catch (e) {
+      this.state = 'offline'; this.setActivity('offline');
+      this.log(`could not log in: ${e.message}`, 'error');
+      throw e;
+    }
+  }
+
+  /** The server's bot setup (level, job, gear, map): only while logged out; retried while the server still has it in. */
+  async applySetup() {
+    for (let i = 0; i < 15; i++) {
+      try { await serverApi.setup(this.charId, this.def.setup); this.def.setupDone = true; this.service?.store?.save(); this.log('set up its level and gear'); return; } catch (e) {
+        if (!/logged in/.test(e.message) || i === 14) { this.log(`setup failed: ${e.message}`, 'error'); return; }
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+    }
+  }
+
+  /** Logs out the way a player does: closing the game (the server saves and logs the character out). */
+  stop(why = 'logged out') {
+    if (this.state === 'offline') return;
+    if (this.inventory) this.def.potions = this.combat.potionCount();
+    this.state = 'offline';
+    try { this.body?.flush(); } catch { /* closed */ }
+    const ch = this.ch; this.ch = null;
+    if (ch) { ch.h = {}; ch.close(); }
+    this.map = null; this.body = null; this.walker = null;
+    this.others.clear(); this.mobs.clear(); this.drops.clear(); this.npcs.clear();
+    this.setActivity('offline');
+    this.log(why);
+    this.service?.onBotChange?.(this);
+  }
+
+  /** The first SET_FIELD: who we are, what we carry, where we are. */
+  entered(e) {
+    if (e.info) {
+      Object.assign(this.stats, e.info.stats);
+      this.inventory = e.info.inventory; this.meso = e.info.meso; this.skills = e.info.skills || [];
+      this.def.level = this.stats.level; this.def.job = this.stats.job;
+    }
+    this.channel = e.channel;
+    this.fieldChanged(e);
+    this.ch.flush();
+    // in the game dead (it died and logged off): the death notice's OK, back on its feet in town
+    if ((this.stats.hp ?? 1) <= 0 && this.body) {
+      this.body.dead = true;
+      this.setActivity('dead');
+      setTimeout(() => { if (this.state === 'online' && this.body?.dead) this.ch?.respawn(); }, 2000 + Math.random() * 3000);
+    }
+    this.def.potions = this.combat.potionCount();
+  }
+
+  /** On a new map (the first, or after a portal, death or warp): loaded, placed, and the server told. */
+  fieldChanged(f) {
+    const map = getMap(f.mapId);
+    this.others.clear(); this.mobs.clear(); this.drops.clear(); this.npcs.clear();
+    if (!map) { this.log(`no map data for ${f.mapId}`, 'error'); return; }
+    this.map = map;
+    if (!this.body) this.body = new Body(map, (start, moves) => this.ch?.move(start, moves));
+    else this.body.map = map;
+    if (f.pos) this.body.placeAt(f.pos.x, f.pos.y);
+    else this.body.placeAtPortal(map.portalById(f.portal ?? 0));
+    this.walker = new Walker(this.body);
+    if (f.hp !== undefined) this.stats.hp = f.hp;
+    this.def.map = map.id;
+    // a person takes a moment to load the map; the server ignores portals until it hears this
+    setTimeout(() => { if (this.map === map) this.ch?.mapLoaded(); }, 300 + Math.random() * 700);
+    this.brain?.mapChanged?.(map);
+    this.service?.onBotChange?.(this);
+  }
+
+  // ------------------------------------------------------------------ what the server tells us
+  event(name, a) {
+    const fn = this['on_' + name];
+    if (fn) { try { fn.apply(this, a); } catch (e) { this.log(`event ${name} failed: ${e.message}`, 'error'); } }
+    this.brain?.event?.(name, a);
+  }
+
+  on_setField(f) { if (f.charData && f.info) { Object.assign(this.stats, f.info.stats); this.inventory = f.info.inventory; this.meso = f.info.meso; } this.fieldChanged(f); }
+  /** A packet that couldn't be read (logged once a minute per kind, so a layout mistake shows). */
+  on_packetError(op, e) {
+    const k = `pe${op}`, now = Date.now();
+    if (now - (this[k] || 0) < 60000) return;
+    this[k] = now;
+    this.log(`could not read packet 0x${op.toString(16)}: ${e.message}`, 'warn');
+  }
+  on_disconnected() { if (this.state !== 'offline') { this.ch = null; this.stop('the server closed the connection'); } }
+  on_changeChannel(addr) { this.pendingChannel?.(addr); }
+  on_spawnPlayer(p) { this.others.set(p.id, { id: p.id, name: p.name, level: p.level, job: p.job, x: p.x, y: p.y, fh: p.fh, bot: this.service?.isBot?.(p.id) ?? false, seen: Date.now() }); }
+  on_removePlayer(id) { this.others.delete(id); }
+  on_movePlayer(id, moves) {
+    const o = this.others.get(id);
+    if (!o) return;
+    for (let i = moves.length - 1; i >= 0; i--) if (moves[i].x !== undefined) { o.x = moves[i].x; o.y = moves[i].y; break; }
+    o.seen = Date.now();
+  }
+  on_stats(s) {
+    const wasAlive = (this.stats.hp ?? 1) > 0;
+    Object.assign(this.stats, s);
+    // dead: the death notice's OK after a person's moment, back to town
+    if (s.hp === 0 && wasAlive && this.body) {
+      this.body.dead = true;
+      this.log('died', 'warn');
+      this.setActivity('dead');
+      setTimeout(() => { if (this.state === 'online' && this.body?.dead) this.ch?.respawn(); }, 3000 + Math.random() * 4000);
+    }
+    if (s.hp > 0 && this.body?.dead) this.body.dead = false;
+    if (s.level !== undefined && s.level > (this.def.level || 0)) this.log(`reached level ${s.level}`);
+    if (s.level !== undefined) this.def.level = s.level;
+    if (s.job !== undefined) this.def.job = s.job;
+    if (s.meso !== undefined) this.meso = s.meso;
+  }
+  /** The server's answer to sitting on a map seat (its id) or standing up (-1), as the client takes it. */
+  on_cancelChair(seat) {
+    const b = this.body;
+    if (!b) return;
+    if (seat < 0) { b.seat = null; return; }
+    const s = this.map.seats.find((q) => q.id === seat);
+    if (s && b.x >= s.x - 10 && b.x < s.x + 10 && b.y >= s.y - 30 && b.y < s.y + 30) { b.seat = seat; b.x = s.x; b.y = s.y; b.vx = 0; return; }
+    b.seat = null;
+    this.ch?.cancelChair(-1);
+  }
+  on_spawnMob(d) { this.mobs.spawn(d); }
+  on_controlMob(d) { this.mobs.control(d); }
+  on_stopControl(oid) { this.mobs.stopControl(oid); }
+  on_moveMob(oid, start, moves) { this.mobs.moved(oid, start, moves); }
+  on_mobMoveResponse(oid) { this.mobs.answered(oid); }
+  on_killMob(oid) { this.mobs.killed(oid); if (process.env.VB_DEBUG) { this.kills = (this.kills || 0) + 1; if (this.kills % 5 === 0) this.log(`debug: ${this.kills} monsters died on the map`); } }
+  on_mobHp(oid, pct) { const m = this.mobs.get(oid); if (m) m.hpPct = pct; }
+  on_drop(d) { this.drops.set(d.oid, { ...d, seen: Date.now() }); if (process.env.VB_DEBUG && d.id === 4001007) this.log(`debug: coupon drop ${d.oid} owner ${d.owner} type ${d.type} at ${d.x},${d.y}; me ${Math.round(this.body?.x)},${Math.round(this.body?.y)} party ${this.party?.id}`); }
+  on_removeDrop(oid, anim, by) { const d = this.drops.get(oid); if (process.env.VB_DEBUG && d?.id === 4001007) this.log(`debug: coupon ${oid} gone (anim ${anim}, by ${by}${by === this.charId ? ' = me' : ''})`); this.drops.delete(oid); }
+  /** INVENTORY_OPERATION: items added, counted, moved or gone (worn ones at negative slots). */
+  on_inventory(ops) {
+    const inv = this.inventory;
+    if (!inv) return;
+    const at = (tab, pos) => (pos < 0 ? inv.equipped : (inv[tab] ??= {}));
+    for (const o of ops) {
+      if (o.mode === 0) at(o.tab, o.pos)[o.pos] = { ...o.item, pos: o.pos };
+      else if (o.mode === 1) { const it = at(o.tab, o.pos)[o.pos]; if (it) it.qty = o.qty; }
+      else if (o.mode === 2) { const from = at(o.tab, o.pos), it = from[o.pos]; delete from[o.pos]; if (it) at(o.tab, o.to)[o.to] = { ...it, pos: o.to }; }
+      else if (o.mode === 3) delete at(o.tab, o.pos)[o.pos];
+    }
+  }
+  /** How many of an item the bot carries. */
+  count(id) { let n = 0; const tab = Math.floor(id / 1000000); for (const it of Object.values(this.inventory?.[tab] || {})) if (it?.id === id) n += it.qty ?? 1; return n; }
+  on_spawnNpc(n) { this.npcs.set(n.oid, n); }
+  on_removeNpc(oid) { this.npcs.delete(oid); }
+
+  // ------------------------------------------------------------------ the scheduler's beat
+  /** Whether a real player (not one of this service's bots) is on this map with us. */
+  get watched() { for (const o of this.others.values()) if (!o.bot) return true; return false; }
+
+  tick(now) {
+    if (this.state !== 'online' || !this.body || !this.map) return;
+    const dt = Math.min(0.25, (now - (this.lastTick || now)) / 1000) || 0.03;
+    this.lastTick = now;
+    if (this.body.dead && this.stats.hp > 0) this.body.dead = false;
+    // in steps no longer than a game frame's (1/30 s), whatever the beat: the bot decides (and the physics runs) as
+    // often as a player's game does, so a takeoff point is hit where it was planned
+    let left = dt;
+    while (left > 1e-6 && this.body) {
+      const s = Math.min(left, 1 / 30);
+      left -= s;
+      const inp = this.brain?.tick?.(s) || {};
+      if (inp.portal) { this.useInnerPortal(inp.portal); continue; }
+      this.body.step(s, inp);
+    }
+    if (!this.body) return;
+    this.mobs.tick(now);
+    this.combat.touches();
+    this.combat.care();
+  }
+
+  /** Where the bot is, for the page. */
+  summary() {
+    return {
+      id: this.def.id, name: this.def.name, state: this.state, activity: this.activity, role: this.def.role,
+      level: this.stats.level ?? this.def.level ?? 1, job: this.stats.job ?? this.def.job ?? 0,
+      hp: this.stats.hp ?? 0, maxHp: this.stats.maxHp ?? 0, mp: this.stats.mp ?? 0, maxMp: this.stats.maxMp ?? 0,
+      map: this.map?.id ?? this.def.map ?? 0, mapName: this.map?.name ?? (this.def.map ? mapName(this.def.map) : ''), channel: this.state === 'online' ? this.channel + 1 : 0,
+      party: this.party ? { id: this.party.id, members: this.party.members?.map((m) => m.name) } : null,
+      x: this.body ? Math.round(this.body.x) : null, y: this.body ? Math.round(this.body.y) : null,
+    };
+  }
+
+  // ------------------------------------------------------------------ doing things
+  say(text) { if (this.ch && text) { this.ch.chat(text.slice(0, 70)); this.log(`said: ${text}`); } }
+  whisper(to, text) { if (this.ch && text) { this.ch.whisper(to, text.slice(0, 70)); this.log(`whispered to ${to}: ${text}`); } }
+  emote(n) { this.ch?.faceExpression(n); }
+
+  /** Takes a portal by name (as Up in it does), once standing in it. */
+  usePortal(p) {
+    if (!this.ch || !p) return;
+    this.body.flush();
+    if (p.script && p.tm === 999999999) this.ch.scriptPortal(p.pn, this.body.pos);
+    else if (p.tm === this.map.id) this.ch.innerPortal(p.pn, this.body.pos, this.map.portalByName(p.tn) || this.body.pos);
+    else this.ch.enterPortal(p.pn);
+  }
+
+  /** A portal into this same map (Up in it): the game moves you to the one it names and tells the server. */
+  useInnerPortal(name) {
+    const p = this.map?.portalByName(name), to = p && this.map.portalByName(p.tn);
+    if (!p || !to || !this.ch) return;
+    this.body.flush();
+    const from = this.body.pos;
+    this.ch.innerPortal(p.pn, from, { x: to.x, y: to.y });
+    this.body.placeAtPortal(to);
+  }
+
+  /** Changes channel (0-based) as the game does: the server hands over the new channel's address. */
+  async changeChannel(index) {
+    if (!this.ch || index === this.channel) return;
+    this.body.flush();
+    const addr = await new Promise((res) => { this.pendingChannel = res; this.ch.changeChannel(index); setTimeout(() => res(null), 8000); });
+    this.pendingChannel = null;
+    if (!addr) { this.log('the channel change was refused', 'warn'); return; }
+    const old = this.ch; old.h = {}; old.close();
+    try {
+      const { ch, entered } = await enterChannel(addr.port, this.charId, this.handler);
+      this.ch = ch;
+      this.entered(entered);
+      this.log(`changed to channel ${entered.channel + 1}`);
+    } catch (e) {
+      this.ch = null;
+      this.stop(`lost the connection changing channel: ${e.message}`);
+    }
+  }
+}
+
+export { LoginError };

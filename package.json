@@ -1,0 +1,16 @@
+{
+  "name": "voyage-bots",
+  "version": "0.1.0",
+  "description": "Bots that play on a Voyage server like real players: they log in with the server's bot key, walk, talk (optionally through a language model), party and help with party quests, and are run from a web page",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node src/main.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.16.0"
+  }
+}

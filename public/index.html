@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Voyage Bots</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="signin" class="signin" hidden>
+    <form id="signin-form" class="card">
+      <h1>Voyage Bots</h1>
+      <label>Password <input type="password" id="password" autocomplete="current-password" required></label>
+      <button type="submit">Sign in</button>
+      <p id="signin-error" class="error"></p>
+    </form>
+  </div>
+
+  <div id="app" hidden>
+    <header>
+      <h1>Voyage Bots</h1>
+      <span id="counts" class="muted"></span>
+      <span class="grow"></span>
+      <button type="button" id="open-settings" class="quiet">Settings</button>
+      <button type="button" id="signout" class="quiet">Sign out</button>
+    </header>
+
+    <main>
+      <section class="card create">
+        <h2>Create bots</h2>
+        <form id="create-form">
+          <div class="create-grid">
+            <div class="fields">
+              <label>Name <span class="row"><input id="c-name" maxlength="12" placeholder="(made up)"><button type="button" id="c-name-roll" class="quiet" title="Another name">↻</button></span></label>
+              <label>Gender <select id="c-gender"><option value="0">Male</option><option value="1">Female</option><option value="random">Either</option></select></label>
+              <label>Class <select id="c-cls"></select></label>
+              <label>Level <input id="c-level" type="number" min="1" max="200" value="25"></label>
+              <label>Job <select id="c-job"></select></label>
+              <label>Role <select id="c-role"></select></label>
+              <label>Personality <select id="c-personality"></select></label>
+              <label>Home map <select id="c-home"></select></label>
+              <label>Helps <input id="c-helpwith" placeholder="anyone, or names"></label>
+            </div>
+            <div class="look">
+              <canvas id="c-preview" width="140" height="170"></canvas>
+              <div class="look-pickers">
+                <label>Face <select id="c-face"></select></label>
+                <label>Hair <select id="c-hair"></select></label>
+                <label>Colour <select id="c-haircolor"></select></label>
+                <label>Skin <select id="c-skin"></select></label>
+                <label>Top <select id="c-top"></select></label>
+                <label>Bottom <select id="c-bottom"></select></label>
+                <label>Shoes <select id="c-shoes"></select></label>
+                <label>Weapon <select id="c-weapon"></select></label>
+              </div>
+              <button type="button" id="c-look-roll" class="quiet">Random look</button>
+              <p class="muted small">The look it is made with. On its first login it also gets gear that fits its level.</p>
+            </div>
+          </div>
+          <div class="row actions">
+            <button type="submit" id="c-make">Make this bot</button>
+            <label class="inline">Make <input id="c-count" type="number" min="2" max="50" value="10"> like this</label>
+            <button type="button" id="c-make-many" class="quiet">Make them</button>
+            <span id="create-status" class="muted"></span>
+          </div>
+        </form>
+      </section>
+
+      <section class="card list">
+        <div class="row">
+          <h2>Bots</h2>
+          <span class="grow"></span>
+          <input id="filter" placeholder="Filter by name, map, role">
+        </div>
+        <div class="row group">
+          <label class="inline"><input type="checkbox" id="select-all"> All</label>
+          <span id="selected-count" class="muted">0 selected</span>
+          <label class="inline">Channel <select id="g-channel"><option value="">its own</option><option>1</option><option>2</option><option>3</option></select></label>
+          <label class="inline">Map <input id="g-map" placeholder="its own" size="11"></label>
+          <button type="button" data-group="login">Send in</button>
+          <button type="button" data-group="logout" class="quiet">Log out</button>
+          <button type="button" data-group="remove" class="danger">Remove</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th></th><th>Bot</th><th>State</th><th>Lv</th><th>Job</th><th>Role</th><th>Map</th><th>Ch</th><th>HP / MP</th><th>Doing</th><th>Party</th></tr></thead>
+            <tbody id="bots"></tbody>
+          </table>
+        </div>
+        <p id="empty" class="muted" hidden>No bots yet. Make some above.</p>
+      </section>
+
+      <section class="card detail" id="detail" hidden>
+        <div class="row">
+          <canvas id="d-preview" width="90" height="110"></canvas>
+          <div class="grow">
+            <h2 id="d-name"></h2>
+            <p id="d-facts" class="muted"></p>
+          </div>
+          <button type="button" id="d-close" class="quiet">Close</button>
+        </div>
+        <div class="orders">
+          <div class="row">
+            <button type="button" id="d-login">Send in</button>
+            <button type="button" id="d-logout" class="quiet">Log out</button>
+            <label class="inline">Role <select id="d-role"></select></label>
+            <label class="inline">Personality <select id="d-personality"></select></label>
+            <label class="inline">Helps <input id="d-helpwith" size="14"></label>
+            <button type="button" id="d-save" class="quiet">Save</button>
+          </div>
+          <div class="row">
+            <label class="inline">Go to map <input id="d-map" size="11"></label><button type="button" id="d-go">Go</button>
+            <label class="inline">Player <input id="d-player" size="12"></label>
+            <button type="button" id="d-follow">Follow</button>
+            <button type="button" id="d-party">Ask to join party</button>
+            <label class="inline">Channel <select id="d-channel"><option>1</option><option>2</option><option>3</option></select></label><button type="button" id="d-cc" class="quiet">Change</button>
+            <button type="button" id="d-stop" class="quiet">Back to its role</button>
+          </div>
+          <div class="row">
+            <input id="d-say" class="grow" maxlength="70" placeholder="Say something as this bot"><button type="button" id="d-say-btn">Say</button>
+          </div>
+        </div>
+        <h3>Log</h3>
+        <div id="d-log" class="log"></div>
+      </section>
+
+      <section class="card">
+        <h2>Service log</h2>
+        <div id="service-log" class="log"></div>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="settings">
+    <form method="dialog" id="settings-form">
+      <h2>Settings</h2>
+      <label>Bots in the game at most <input id="s-max" type="number" min="0" max="500"></label>
+      <label>How busy they are <input id="s-busy" type="range" min="0.2" max="2" step="0.1"> <span id="s-busy-v"></span></label>
+      <label class="inline"><input type="checkbox" id="s-daily"> Daily life: bots log in and out by themselves</label>
+      <label class="inline"><input type="checkbox" id="s-quiet"> Quiet hours from <input id="s-from" type="number" min="0" max="23" size="3"> to <input id="s-to" type="number" min="0" max="23" size="3"> (everyone logs out)</label>
+      <h3>Language model</h3>
+      <p class="muted small">Answers to whispers, party chat and lines that name a bot come from a model playing that bot; the built-in lines stand in whenever it is off, slow or over its limits.</p>
+      <label class="inline"><input type="checkbox" id="l-on"> Bots talk through a language model</label>
+      <div class="row">
+        <label>Provider <select id="l-provider"></select></label>
+        <label class="grow">Model <input id="l-model" placeholder="model name"></label>
+      </div>
+      <label>Address <input id="l-url" placeholder="(the provider's usual one)"></label>
+      <label>API key <input id="l-key" type="password" autocomplete="off" placeholder="unchanged"> <span id="l-key-state" class="muted small"></span></label>
+      <div class="row">
+        <label>Requests a minute, all bots <input id="l-pm" type="number" min="1" max="600"></label>
+        <label>Per bot <input id="l-pb" type="number" min="1" max="30"></label>
+      </div>
+      <label class="inline"><input type="checkbox" id="l-ambient"> Their own remarks too (not only answers)</label>
+      <label>Notes for every bot's character <textarea id="l-style" rows="2" maxlength="500" placeholder="e.g. the server is called Voyage; nobody talks about other games"></textarea></label>
+      <div class="row"><button type="button" id="l-test" class="quiet">Test</button><span id="l-test-out" class="muted small"></span></div>
+      <p id="l-status" class="muted small"></p>
+      <div class="row"><button value="save" id="s-save">Save</button><button value="cancel" class="quiet">Cancel</button></div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" hidden></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

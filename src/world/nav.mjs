@@ -75,15 +75,17 @@ export class NavGraph {
   build() {
     const map = this.map, fh = map.fh;
     for (const p of this.platforms) {
-      // takeoff points along the platform
+      // takeoff points along the platform (inside the map's side walls: nobody stands beyond them)
+      const lo = Math.max(p.x1, fh.wallL), hi = Math.min(p.x2, fh.wallR);
       const xs = [];
-      for (let x = p.x1 + 4; x <= p.x2 - 4; x += SAMPLE) xs.push(x);
-      if (p.x2 - 4 > (xs[xs.length - 1] ?? -Infinity)) xs.push(p.x2 - 4);
+      for (let x = lo + 4; x <= hi - 4; x += SAMPLE) xs.push(x);
+      if (hi - 4 > (xs[xs.length - 1] ?? -Infinity) && hi - 4 >= lo + 4) xs.push(hi - 4);
       for (const x of xs) {
         const f = p.floors.find((q) => x >= q.x1 && x <= q.x2);
         if (!f) continue;
         const at = (vx, dx = 0) => {
-          const bx = x + dx, bf = p.floors.find((q) => bx >= q.x1 && bx <= q.x2) || f;
+          // (tried again a few pixels either side, but never past the platform's end: walking there stops before it)
+          const bx = Math.max(lo + 1, Math.min(hi - 1, x + dx)), bf = p.floors.find((q) => bx >= q.x1 && bx <= q.x2) || f;
           const b = this.body(); b.placeAt(bx, fh.constructor.yAt(bf, bx)); b.fh = bf; b.vx = vx; return b;
         };
         const same = (vx, first, held) => (dx, to) => { const l = this.fly(at(vx, dx), first, held); return !!l && this.platformAt(l.f) === to; };
@@ -107,7 +109,7 @@ export class NavGraph {
       for (const dir of [-1, 1]) {
         const endX = dir < 0 ? p.x1 + 2 : p.x2 - 2;
         const f = p.floors.find((q) => endX >= q.x1 && endX <= q.x2);
-        if (!f) continue;
+        if (!f || endX < fh.wallL || endX > fh.wallR) continue;
         const b = this.body(); b.placeAt(endX, fh.constructor.yAt(f, endX)); b.fh = f; b.vx = dir * WALK;
         // walk until off, then keep holding the way
         let left = 0.5;

@@ -50,11 +50,13 @@ const kpq = {
 
   *run(brain, lead, s) {
     const bot = brain.bot;
+    // (on stage 1 the passes come from Cloto and lie on the floor only on their way to the leader: nobody else takes them)
+    brain.noLoot = s.stage === 1 ? new Set([PASS]) : null;
     bot.setActivity(`Kerning PQ stage ${s.stage}`);
     if (s.stage === 1) yield* this.stage1(brain, lead);
     else if (s.stage === 2 || s.stage === 3 || s.stage === 4) yield* this.spots(brain, lead, s.stage);
     else if (s.stage === 5) yield* this.stage5(brain, lead);
-    else if (s.stage === 'bonus') yield* this.bonus(brain);
+    else if (s.stage === 'bonus') yield* this.bonus(brain, lead);
     else yield* this.leave(brain);
   },
 
@@ -98,7 +100,7 @@ const kpq = {
         if (page) {
           if (/hand the pass to your party leader/i.test(page.text)) { passed = true; break; }
           const q = QUESTIONS.find(([re]) => re.test(page.text));
-          if (q) { answer = q[1]; bot.log(`Cloto wants ${answer} coupons`); brain.speak(`i need ${answer}`, { party: true }); }
+          if (q) { answer = q[1]; brain.kpqNeed = answer; bot.log(`Cloto wants ${answer} coupons`); brain.speak(`i need ${answer}`, { party: true }); }
           yield* brain.answer(page, 1);
         }
         if (answer === null) { yield* brain.wait(3); continue; }
@@ -107,12 +109,22 @@ const kpq = {
       if (have < answer) {
         bot.setActivity(`KPQ: coupons ${have}/${answer}`);
         if (bot.combat.drops(400).length) { yield* brain.loot(400); continue; }
+        // the coupons the others brought it: left where it was, and it may have moved on since
+        const gift = this.giftTest(brain);
+        if (gift && bot.combat.drops(2000, 2000).some(gift)) { yield* brain.loot(2000, 60, 2000, gift); continue; }
         // a spawn cluster of its own (the party spreads over the best ones, by name), fought at for a while
         const spots = brain.campSpots();
         if (spots.length) {
           const bots = membersHere(brain).filter((m) => m.id !== lead.id).map((m) => m.name);
-          const mine = spots[Math.max(0, bots.indexOf(bot.name)) % Math.min(spots.length, Math.max(1, bots.length))];
-          yield* brain.camp(mine, 20);
+          // (a spot it can't get to is given up for the next one along)
+          brain.campShift ??= 0;
+          const mine = spots[(Math.max(0, bots.indexOf(bot.name)) + brain.campShift) % Math.min(spots.length, Math.max(1, bots.length) + brain.campShift)];
+          if (!(yield* brain.camp(mine, 20))) {
+            brain.campShift++;
+            bot.log('could not reach its spot; trying another');
+            // (every spot tried: hunting whatever is nearest instead, for a while)
+            if (brain.campShift > spots.length) { for (let i = 0; i < 6; i++) { const m = brain.pickMob(); if (m) { yield* brain.fight(m, 15); yield* brain.loot(300); } } brain.campShift = 0; }
+          }
         } else { const m = brain.pickMob(); if (m) { yield* brain.fight(m, 20); yield* brain.loot(300); } else yield* brain.wait(1.5); }
         continue;
       }
@@ -126,22 +138,66 @@ const kpq = {
       const page = yield* brain.talkTo(CLOTO);
       if (page) yield* brain.answer(page, 1);
       yield* brain.wait(1.5);
-      if (bot.count(PASS) > 0) { passed = true; bot.log('got a pass from Cloto'); }
+      if (bot.count(PASS) > 0) { passed = true; brain.kpqNeed = 0; bot.log('got a pass from Cloto'); }
       else if (page && /not the right answer/i.test(page.text)) { answer = null; }
     }
     if (bot.count(PASS) > 0) yield* this.givePasses(brain, lead);
-    // then help with the leader's wait: stay close until the stage clears and they move on
-    yield* brain.follow(lead.name, { leader: true, close: 120, until: () => brain.map.id !== 103000800 });
+    brain.kpqNeed = 0;
+    // then, as players do, help whoever is still short of coupons: hunt, and bring them what drops; with nobody
+    // short, stay with the leader until the stage clears and they move on
+    while (brain.map.id === 103000800) {
+      const short = this.shortOfCoupons(brain);
+      if (!short) { yield* brain.follow(lead.name, { leader: true, close: 120, until: () => brain.map.id !== 103000800 || !!this.shortOfCoupons(brain) }); continue; }
+      bot.setActivity(`KPQ: getting coupons for ${short.name}`);
+      if (bot.count(COUPON) >= 3 || (bot.count(COUPON) > 0 && !bot.combat.drops(400).length && !brain.pickMob())) {
+        const o = [...bot.others.values()].find((p) => p.id === short.charId);
+        if (o) {
+          const spot = brain.spotNear(o.x, o.y, 25) || { x: o.x, y: o.y };
+          yield* brain.walk(spot.x, spot.y, 20, 25);
+          const it = bot.combat.find(4, (id) => id === COUPON);
+          if (it && Math.abs(brain.body.x - o.x) < 90 && Math.abs(brain.body.y - o.y) < 60) {
+            bot.ch?.moveItem(4, it.slot, 0, it.qty || 1);
+            brain.leftFor = { x: brain.body.x, y: brain.body.y, until: Date.now() + 60000, to: short.charId };
+            bot.log(`dropped ${it.qty || 1} coupons for ${short.name}`);
+            if (chance(0.5)) brain.speak(`${short.name} coupons here`, { party: true });
+            yield* brain.wait(rand(1, 2));
+          }
+          continue;
+        }
+      }
+      if (bot.combat.drops(400).length) { yield* brain.loot(400); continue; }
+      const m = brain.pickMob();
+      if (m) { yield* brain.fight(m, 15); yield* brain.loot(300); } else yield* brain.wait(1.5);
+    }
+  },
+
+  /** A test for the coupons another bot of the party left for this one a moment ago (null when there are none). */
+  giftTest(brain) {
+    const bot = brain.bot, now = Date.now(), spots = [];
+    for (const b of bot.service?.bots?.values?.() || []) { const l = b.brain?.leftFor; if (b !== bot && l && l.to === bot.charId && now < l.until) spots.push(l); }
+    if (!spots.length) return null;
+    return (d) => d.id === COUPON && spots.some((l) => Math.abs(d.x - l.x) < 150 && Math.abs(d.y - l.y) < 80);
+  },
+
+  /** A party member on this stage still short of coupons (one of these bots, whose needs it knows), or null. */
+  shortOfCoupons(brain) {
+    const bot = brain.bot, p = bot.party;
+    if (!p) return null;
+    for (const b of bot.service?.bots?.values?.() || []) {
+      if (b === bot || b.party?.id !== p.id || b.map?.id !== 103000800 || !b.brain?.kpqNeed) continue;
+      if (b.count(PASS) === 0 && b.count(COUPON) < b.brain.kpqNeed) return b;
+    }
+    return null;
   },
 
   /** Stages 2-4: the next combination on the shared list, each bot on its spot, and the leader told to check. */
   *spots(brain, lead, stage) {
     const bot = brain.bot, spots = SPOTS[stage], list = combos(spots.length);
-    const startedAt = Date.now();
+    const startedAt = Date.now(), wrongsBefore = brain.wrongCount || 0;
     let tried = -1;
     yield* brain.wait(rand(1.5, 3));
     while (brain.map.id === 103000800 + stage - 1) {
-      const wrongs = (brain.effects || []).filter((e) => e.at >= startedAt && /wrong/i.test(e.name)).length;
+      const wrongs = (brain.wrongCount || 0) - wrongsBefore;
       const cleared = (brain.effects || []).some((e) => e.at >= startedAt && /clear/i.test(e.name));
       if (cleared) { if (chance(0.5)) brain.speak(line('pqStage', {}, bot.name), { party: true, now: true }); break; }
       const k = wrongs % list.length;
@@ -167,8 +223,8 @@ const kpq = {
       if (firstBot?.id === bot.charId) { yield* brain.wait(rand(4, 6)); brain.speak(chance(0.5) ? 'ok check' : `${lead.name} talk to cloto`, { party: true, now: true }); }
       // wait for the stage's answer
       let t = 0;
-      const before = (brain.effects || []).length;
-      while (t < 60 && (brain.effects || []).length === before && brain.map.id === 103000800 + stage - 1) {
+      const before = brain.effectCount || 0;
+      while (t < 60 && (brain.effectCount || 0) === before && brain.map.id === 103000800 + stage - 1) {
         // (on a rope: hold on; standing: stay put)
         t += yield {};
       }
@@ -198,10 +254,12 @@ const kpq = {
   },
 
   *stage5(brain, lead) {
-    const bot = brain.bot;
+    const bot = brain.bot, since = Date.now();
+    // (only this stage's clear counts: the last stage's is still in the list)
+    const clearedNow = () => (brain.effects || []).some((e) => e.at >= since && /clear/i.test(e.name));
     yield* brain.wait(rand(1, 2));
     while (brain.map.id === 103000804) {
-      const cleared = (brain.effects || []).some((e) => /clear/i.test(e.name) && Date.now() - e.at < 600000);
+      const cleared = clearedNow();
       if (cleared) {
         // Cloto's prize, then the bonus stage
         bot.setActivity('KPQ: collecting the prize');
@@ -213,14 +271,28 @@ const kpq = {
       if (bot.count(PASS) > 0 && chance(0.3)) { yield* this.givePasses(brain, lead); continue; }
       const m = brain.pickMob();
       if (m) { bot.setActivity('KPQ: fighting for passes'); yield* brain.fight(m, 25); yield* brain.loot(350); }
-      else { yield* this.givePasses(brain, lead); yield* brain.follow(lead.name, { leader: true, close: 150, until: () => !!brain.pickMob() || brain.map.id !== 103000804 || (brain.effects || []).some((e) => /clear/i.test(e.name)) }); }
+      else { yield* this.givePasses(brain, lead); yield* brain.follow(lead.name, { leader: true, close: 150, until: () => !!brain.pickMob() || brain.map.id !== 103000804 || clearedNow() }); }
     }
   },
 
-  *bonus(brain) {
-    const bot = brain.bot;
+  /**
+   * The bonus stage: it has no clock here (the clear stopped it), so the party hunts a few minutes, or until the leader
+   * has gone, and leaves through Nella as players do.
+   */
+  *bonus(brain, lead) {
+    const bot = brain.bot, until = Date.now() + rand(150, 330) * 1000, patience = rand(4, 9) * 1000;
+    let goneSince = 0;
     if (chance(0.6)) brain.speak(line('pqDone', {}, bot.name), { party: true });
     while (brain.map.id === 103000805) {
+      const here = [...bot.others.values()].some((o) => o.id === lead.id);
+      goneSince = here ? 0 : goneSince || Date.now();
+      if (Date.now() > until || (goneSince && Date.now() - goneSince > patience)) {
+        bot.setActivity('KPQ: leaving the bonus stage');
+        const page = yield* brain.talkTo(NELLA, 60);
+        if (page) yield* brain.answer(page, 1);
+        yield* brain.wait(3);
+        continue;
+      }
       const m = brain.pickMob();
       if (m) { bot.setActivity('KPQ: bonus stage'); yield* brain.fight(m, 20); yield* brain.loot(300); } else yield* brain.wait(2);
     }

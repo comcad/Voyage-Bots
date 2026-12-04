@@ -10,7 +10,7 @@ import { Bot } from '../src/bot/bot.mjs';
 import { Brain, rand } from '../src/bot/brain.mjs';
 import { Fighting } from '../src/bot/grind.mjs';
 import { serverApi } from '../src/serverapi.mjs';
-import { makeSetup, starterLook } from '../src/bot/looks.mjs';
+import { makeSetup, starterLook, isAmmo, weaponOf, ammoItems } from '../src/bot/looks.mjs';
 
 const minutes = Number(process.argv[2] || 25);
 const say = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
@@ -45,13 +45,21 @@ class LeaderBrain extends Fighting(Brain) {
   acceptsInvite() { return false; }
   *lootPasses(want, most = 300) {
     let t = 0;
-    while (this.bot.count(PASS) < want && t < most) {
+    const need = () => (typeof want === 'function' ? want() : want);
+    let shown = 0;
+    while (this.bot.count(PASS) < need() && t < most) {
       const d = [...this.bot.drops.values()].find((x) => x.id === PASS);
-      if (d) { const t0 = this.body.now; yield* this.walk(d.x, d.y, 6, 10); yield* this.wait(0.3); this.bot.combat.pickup(d); yield* this.wait(0.5); t += (this.body.now - t0) / 1000 + 0.8; }
-      else { t += yield* this.waitFor(1); }
+      if (process.env.VB_DEBUG && t - shown > 15) { shown = t; say(`[leader] debug: passes ${this.bot.count(PASS)}/${need()}, pass on the floor ${d ? `${d.oid} at ${d.x},${d.y} tried ${d.tried || 0}` : 'none'}, me ${Math.round(this.body.x)},${Math.round(this.body.y)}`); }
+      if (d) { const t0 = this.body.now; yield* this.walk(d.x, d.y, 6, 10); yield* this.wait(0.3); this.bot.combat.pickup(d); yield* this.wait(0.5); t += (this.body.now - t0) / 1000 + 0.8; continue; }
+      // meanwhile it fights near where it stands, as a leader does (its kills drop coupons for the others too)
+      const m = this.pickMob((q) => Math.abs(q.x - this.body.x) < 500 && Math.abs(q.y - this.body.y) < 200);
+      if (m) { const t0 = this.body.now; yield* this.fight(m, 10); t += (this.body.now - t0) / 1000 + 0.1; }
+      else t += yield* this.waitFor(1);
     }
-    return this.bot.count(PASS) >= want;
+    return this.bot.count(PASS) >= need();
   }
+  /** The party members on this map besides the leader (one who died or left no longer counts). */
+  othersHere() { const ids = new Set(this.bot.party?.members?.map((m) => m.id) || []); return [...this.bot.others.values()].filter((o) => ids.has(o.id)).length; }
   *waitFor(s) { let t = 0; while (t < s) t += yield {}; return t; }
   *main() {
     if (this.started) return;   // (one run: a new map doesn't start it over)
@@ -83,7 +91,7 @@ class LeaderBrain extends Fighting(Brain) {
       while (this.map.id !== 103000800 + stage - 1) { if (this.map.id < 103000800 || this.map.id > 103000805) return; t = yield* this.waitFor(1); }
       say(`[leader] stage ${stage}`);
       if (stage === 1) {
-        const ok = yield* this.lootPasses(names.length, 600);
+        const ok = yield* this.lootPasses(() => this.othersHere(), 900);
         say('[leader] passes', bot.count(PASS), ok ? '' : '(not all)');
         let p = yield* this.talkTo(CLOTO, 120); say('[leader] Cloto:', p?.text?.slice(0, 90)); if (p) yield* this.answer(p, 1);
       } else if (stage <= 4) {
@@ -119,11 +127,25 @@ for (const h of helpers) {
   h.def.helpWith = def.name; h.def.homeMap = KERNING;
   // skills and ammunition as a fresh setup gives them, and full potions (they have been through earlier runs)
   if (h.def.charId) {
-    const fresh = makeSetup({ cls: h.def.cls, level: h.def.level, job: h.def.job, map: KERNING });
-    await serverApi.setup(h.def.charId, { skills: fresh.skills, items: fresh.items }).then(() => say(`[${h.name}] skills ${JSON.stringify(fresh.skills)}`)).catch((e) => say(h.name, 'setup failed:', e.message));
+    const fresh = makeSetup({ cls: h.def.cls, level: h.def.level, job: h.def.job, map: KERNING, potions: 150 });
+    // (the ammunition its own weapon shoots: a fresh setup's is for whatever weapon that setup picked)
+    const items = fresh.items.filter((i) => !isAmmo(i.id)).concat(ammoItems(weaponOf(h.def.setup?.equipped)));
+    await serverApi.setup(h.def.charId, { skills: fresh.skills, items }).then(() => say(`[${h.name}] skills ${JSON.stringify(fresh.skills)}`)).catch((e) => say(h.name, 'setup failed:', e.message));
     h.def.potions = 99;
   }
 }
+// the end (the time is up, or a stop from outside: SIGTERM, Ctrl-C): out one at a time, the leader last, as the server
+// copes badly with players leaving one map at the same instant
+let ending = false;
+function end() {
+  if (ending) return;
+  ending = true;
+  const ms = service.stop();
+  setTimeout(() => leader.stop('test over'), ms + 300);
+  setTimeout(() => process.exit(0), ms + 2000);
+}
+process.on('SIGTERM', end);
+process.on('SIGINT', end);
 await leader.start(0);
 say('[leader] in the game as', def.name, 'on', leader.map?.name);
 // (it is not one of the service's bots, so it gets a beat of its own, as smooth as a player's game)
@@ -131,6 +153,5 @@ const beat = setInterval(() => { try { leader.tick(performance.now()); } catch (
 for (const [i, h] of helpers.entries()) { await new Promise((r) => setTimeout(r, 1500 + i * 1500)); await service.login(h.id, { map: KERNING }).catch((e) => say(h.name, 'could not log in:', e.message)); }
 const status = setInterval(() => say('status:', [leader, ...helpers].map((b) => `${b.name}@${b.map?.id || '-'}:${b.activity} (${b.body ? Math.round(b.body.x) + ',' + Math.round(b.body.y) : '-'}${b.body?.ladder ? ' rope' : ''} mobs ${b.mobs.list.size} exp ${b.stats.exp} hp ${b.stats.hp} walk ${b.walker?.state})`).join(' | ')), 20000);
 await new Promise((r) => setTimeout(r, minutes * 60000));
-clearInterval(status); clearInterval(beat);
-leader.stop('test over');
-setTimeout(() => process.exit(0), service.stop() + 1500);
+clearInterval(status);
+end();

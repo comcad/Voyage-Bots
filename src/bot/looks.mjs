@@ -160,15 +160,25 @@ function gearFor(cls, job, level, stats) {
     out.push(e.id);
   }
   // what it shoots: by the weapon it got (a first job has no branch to say)
-  const AMMO_FOR = { 145: 2060000, 146: 2061000, 147: 2070000, 149: 2330000 };
   return { equipped: out, weapon, ammo: (weapon && AMMO_FOR[weapon.kind]) || b?.ammo || null };
 }
+
+/** What each ranged weapon kind shoots: bows arrows for bows, crossbows their own arrows, claws stars, guns bullets. */
+const AMMO_FOR = { 145: 2060000, 146: 2061000, 147: 2070000, 149: 2330000 };
+/** Is this item something a weapon shoots (arrows, stars, bullets)? */
+export const isAmmo = (id) => [206, 207, 233].includes(Math.floor(id / 10000));
+/** The worn weapon among item ids, or null. */
+export const weaponOf = (equipped = []) => equipped.find((id) => { const k = Math.floor(id / 10000); return k >= 130 && k < 170; }) || null;
+/** A bag's worth of this ammunition, as the setup gives it: two stacks of arrows or bullets, three of stars. */
+const ammoBag = (id) => (id ? Array.from({ length: id === 2070000 ? 3 : 2 }, () => ({ id, count: id === 2070000 ? 800 : 1000 })) : []);
+/** A bag's worth of what this weapon shoots ([] for a weapon that shoots nothing). */
+export const ammoItems = (weaponId) => ammoBag(weaponId && AMMO_FOR[Math.floor(weaponId / 10000)]);
 
 /**
  * Everything the server's bot setup sets for a new bot: its level, job, stats (spent the way that class spends them),
  * HP and MP, gear, potions (and stars, arrows or bullets), mesos, and the map it starts on.
  */
-export function makeSetup({ cls = 'beginner', level = 1, job = null, map = 100000000 }) {
+export function makeSetup({ cls = 'beginner', level = 1, job = null, map = 100000000, potions = 0 }) {
   level = Math.max(1, Math.min(200, Math.round(level)));
   job ??= jobFor(cls, level);
   const c = CLASSES[cls] || CLASSES.beginner;
@@ -184,8 +194,9 @@ export function makeSetup({ cls = 'beginner', level = 1, job = null, map = 10000
   const gear = gearFor(cls, job, level, stats);
   const items = [];
   const hpPot = level < 20 ? 2000000 : level < 40 ? 2000001 : 2000002, mpPot = level < 30 ? 2000003 : 2000006;
-  items.push({ id: hpPot, count: 30 + rnd(70) }, { id: mpPot, count: 20 + rnd(60) });
-  if (gear.ammo) for (let i = 0; i < (gear.ammo === 2070000 ? 3 : 2); i++) items.push({ id: gear.ammo, count: gear.ammo === 2070000 ? 800 : 1000 });
+  // (`potions`: at least that many HP potions, as a player brings to a party quest)
+  items.push({ id: hpPot, count: potions ? potions + rnd(50) : 30 + rnd(70) }, { id: mpPot, count: potions ? Math.round(potions / 2) + rnd(30) : 20 + rnd(60) });
+  items.push(...ammoBag(gear.ammo));
   if (chance(0.6)) items.push({ id: 3010000, count: 1 });   // the Relaxer chair
   return { level, job, ...stats, maxHp, maxMp, ap: 0, sp: 0, meso: 1000 * level + rnd(5000 * level), map, equipped: gear.equipped, items, skills: skillsFor(cls, job, level) };
 }

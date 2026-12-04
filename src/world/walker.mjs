@@ -41,10 +41,12 @@ export class Walker {
     return true;
   }
 
-  /** Keys to walk toward x on the current floor; null once there. */
-  walkTo(x, near = 3) {
+  /** Keys to walk toward x on the current floor; null once there. `careful`: the last stretch at a creep. */
+  walkTo(x, near = 3, careful = false) {
     // (how far it goes before the next look, at the beat it is stepped by, counts as there already)
     const b = this.body, dx = x - b.x, lead = Math.abs(b.vx) * (this.dt || 1 / 30);
+    // lining up for a jump, as a player taps the key at an edge: no faster than a creep over the last few steps
+    if (careful && Math.abs(dx) < 24 && Math.abs(dx) > near && Math.abs(b.vx) > 45 && Math.sign(b.vx) === Math.sign(dx)) return {};
     near = Math.max(near, lead * 0.6);
     const stopAt = Math.max(near, (b.vx * b.vx) / (2 * BRAKE) + lead * 0.5);
     if (Math.abs(dx) <= stopAt && Math.sign(b.vx) === Math.sign(dx)) return Math.abs(dx) <= near + 2 && Math.abs(b.vx) < 20 ? null : {};
@@ -60,15 +62,27 @@ export class Walker {
     // progress: the distance to the goal shrinking; without any for 4s, plan again (three times, then give up)
     const d = Math.hypot(b.x - this.goal.x, b.y - this.goal.y);
     if (d < this.best - 10) { this.best = d; this.lastProgress = b.now; }
+    // (while a way is under way, moving at all is progress: a climb to a rope's jumping height can take it further first)
+    if (this.phase === 'act' && this.path) {
+      if (!this.mark || Math.hypot(b.x - this.mark.x, b.y - this.mark.y) > 12) { this.mark = { x: b.x, y: b.y }; this.lastProgress = b.now; }
+    } else this.mark = null;
     if (b.now - this.lastProgress > 4000) {
       this.lastProgress = b.now; this.best = d;
+      // (a takeoff it can't walk up to, past a wall on the same floor, counts against that way: after a few, another)
+      const e = this.path?.[this.i];
+      if (e) this.nav.failed(e);
       if (++this.replans > 3) { this.state = 'stuck'; return {}; }
       this.path = null;
     }
     // in the air or on a ladder with nothing to do: let it settle
     if (!this.path) {
-      // on a rope with the plan to make again: on toward the goal's height (off the top or the bottom), then plan
-      if (b.ladder) return this.goal.y < b.y - 20 ? { up: true } : { down: true };
+      // on a rope with the plan to make again: up or down to the goal's height (or an end of it), then a jump off
+      // toward the goal, as a player lets go of a long rope; the plan is made where it lands
+      if (b.ladder) {
+        const l = b.ladder;
+        if (Math.abs(b.y - this.goal.y) <= 30 || b.y <= l.y1 + 2 || b.y >= l.y2 - 2) return { jump: true, dir: Math.sign(this.goal.x - b.x) || 1 };
+        return this.goal.y < b.y ? { up: true } : { down: true };
+      }
       if (!b.fh) return {};
       if (!this.plan()) return {};
     }
@@ -95,7 +109,7 @@ export class Walker {
         if ((b.x - e.fx) * e.dir >= -2) { this.runUp = false; this.phase = 'act'; this.acted = false; return this.act(e); }
         return { dir: e.dir };
       }
-      const k = this.walkTo(e.fx, e.ladder !== undefined ? 2 : e.portal ? 6 : 4);
+      const k = this.walkTo(e.fx, e.ladder !== undefined ? 2 : e.portal ? 6 : 4, e.kind === 'jump' || e.kind === 'down');
       if (k) return k;
       // a jump, a down-jump or a grab starts from standing still, as it was tried
       if (Math.abs(b.vx) > 8) return {};

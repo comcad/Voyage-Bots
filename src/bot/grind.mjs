@@ -46,26 +46,59 @@ export const Fighting = (Base) => class extends Base {
     });
   }
 
-  /** Fights at a camp: monsters on its platform first; when none come for a while, the nearest anywhere. */
+  /**
+   * Fights at a camp: monsters on its platform first; when none come for a while, the nearest anywhere. Returns false
+   * when it couldn't get there (twice running), so the caller can pick another.
+   */
   *camp(spot, most = 30) {
     const nav = navFor(this.map);
     let t = 0, empty = 0;
+    // (misses count across calls: a long walk that fails runs out one call's time on its own)
+    if (this.campAt !== spot.platform) { this.campAt = spot.platform; this.campMiss = 0; }
     while (t < most) {
       const m = this.pickMob((q) => { const f = q.fh || this.map.fh.below(q.x, q.y - 5, 60); return !!f && nav.platformAt(f) === spot.platform; });
       if (m) { empty = 0; const t0 = this.body.now; yield* this.fight(m, 15); yield* this.loot(250); t += (this.body.now - t0) / 1000 + 0.1; continue; }
       if (this.bot.combat.drops(300).length) { yield* this.loot(300); t += 1; continue; }
-      if (nav.platformAt(this.body.fh) !== spot.platform || Math.abs(this.body.x - spot.x) > 120) { const t0 = this.body.now; yield* this.walk(spot.x, spot.y, 30, 30); t += (this.body.now - t0) / 1000 + 0.1; continue; }
+      if (nav.platformAt(this.body.fh) !== spot.platform || Math.abs(this.body.x - spot.x) > 120) {
+        const t0 = this.body.now;
+        if ((yield* this.walk(spot.x, spot.y, 30, 30))) this.campMiss = 0; else if (++this.campMiss >= 2) { this.campMiss = 0; return false; }
+        t += (this.body.now - t0) / 1000 + 0.1;
+        continue;
+      }
       yield* this.wait(1);
       empty += 1; t += 1;
       if (empty > 8) { const any = this.pickMob(); if (any) { yield* this.fight(any, 15); yield* this.loot(250); } empty = 0; }
     }
+    return true;
+  }
+
+  /** Low on HP with no HP potions left: time to stop fighting and rest. */
+  lowAndDry() { const s = this.bot.stats; return !!s.maxHp && s.hp < s.maxHp * 0.4 && this.bot.combat.potionCount() === 0; }
+
+  /**
+   * Out of potions and hurt: where players come into the map (monsters don't walk there), on its chair if it has one,
+   * until it has most of its HP back (or four minutes), with a word to the party the first time.
+   */
+  *rest() {
+    const bot = this.bot, s = bot.stats;
+    bot.setActivity('out of potions: resting');
+    if (bot.party && !this.saidDry) { this.saidDry = true; this.speak(chance(0.5) ? 'out of pots' : 'no pots left, resting', { party: true }); }
+    const sp = this.map.portals.find((p) => p.pt === 0);
+    if (sp) yield* this.walk(sp.x, sp.y, 25, 40);
+    const chair = bot.combat.find(3, (id) => Math.floor(id / 10000) === 301);
+    const seated = !!(chair && this.body.fh && !this.body.vx);
+    if (seated) bot.ch?.useChair(chair.id);
+    for (let t = 0; t < 240 && s.hp < s.maxHp * 0.8 && bot.combat.potionCount() === 0 && !this.body.dead; t += 5) yield* this.wait(5);
+    if (seated) bot.ch?.cancelChair(-1);
   }
 
   /** Goes at one monster until it is gone (or the time runs out): close in, face it, attack while it is in reach. */
   *fight(m, most = 40) {
     const bot = this.bot, c = bot.combat;
     let t = 0;
+    if (this.lowAndDry()) { yield* this.rest(); return false; }
     while (t < most && bot.mobs.get(m.oid)) {
+      if (this.lowAndDry()) { yield* this.rest(); return false; }
       const s = c.style();
       if (!s) return false;
       const ranged = s.kind === 'ranged' || s.kind === 'magic', want = ranged ? rand(120, 260) : rand(28, 50);
@@ -94,13 +127,17 @@ export const Fighting = (Base) => class extends Base {
     return killed;
   }
 
-  /** Picks up what lies near that we may take. */
-  *loot(range = 250, most = 6) {
-    const c = this.bot.combat;
+  /** Picks up what lies near that we may take (`dy`: how far above or below; `only`: just what this test passes). */
+  *loot(range = 250, most = 6, dy = 120, only = 0) {
+    const c = this.bot.combat, b = this.body;
     let t = 0;
-    for (const d of c.drops(range)) {
-      if (t > most || (d.tried || 0) > 2) continue;
-      if (!(yield* this.walk(d.x, d.y, 6, 4))) continue;
+    for (const d of c.drops(range, dy)) {
+      if (t > most || (d.tried || 0) > 2 || (only && !only(d))) continue;
+      // (a far one gets the time a walk there takes; one it can't get to counts as a try)
+      const far = Math.abs(d.x - b.x) + Math.abs(d.y - b.y) > 300, t0 = b.now;
+      const there = yield* this.walk(d.x, d.y, 6, far ? 30 : 4);
+      t += (b.now - t0) / 1000;
+      if (!there) { d.tried = (d.tried || 0) + 1; continue; }
       yield* this.wait(rand(0.1, 0.35)); t += 0.5;
       c.pickup(d);
       yield* this.wait(rand(0.15, 0.3));

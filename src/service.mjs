@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import { Store } from './store.mjs';
 import { serverApi } from './serverapi.mjs';
 import { Bot } from './bot/bot.mjs';
-import { makeName, nameAllowed, starterLook, makeSetup, jobFor, PERSONALITIES } from './bot/looks.mjs';
+import { makeName, nameAllowed, starterLook, makeSetup, jobFor, PERSONALITIES, isAmmo, weaponOf, ammoItems } from './bot/looks.mjs';
 import { brainFor } from './bot/roles.mjs';
 import { getMap } from './world/maps.mjs';
 import { Llm } from './llm.mjs';
@@ -104,7 +104,7 @@ export class BotService {
       homeMap, channel: Math.max(0, Number(spec.channel) || 0),
       helpWith: spec.helpWith || 'anyone',
     };
-    def.setup = makeSetup({ cls, level, job, map: homeMap });
+    def.setup = makeSetup({ cls, level, job, map: homeMap, potions: def.role === 'helper' ? 150 : 0 });
     // its look as chosen goes on as its own gear's first layer: the creation clothes stay in the bag
     const added = this.store.add(def);
     const bot = new Bot(added, this);
@@ -155,10 +155,12 @@ export class BotService {
       if (Number(opts.map) === 104040000) throw new Error('bots are kept out of Henesys Hunting Ground I');
       try { await serverApi.setup(bot.def.charId, { map: Number(opts.map) }); bot.def.map = Number(opts.map); } catch (e) { bot.log(`could not set the start map: ${e.message}`, 'warn'); }
     } else if (opts.map && !bot.def.charId) bot.def.setup.map = Number(opts.map);
-    // potions running out (the bots don't shop yet): topped up while it is logged out, as its setup gave them
-    if (bot.def.charId && bot.def.setup && (bot.def.potions ?? 99) < 25) {
-      const items = (bot.def.setup.items || []).filter((i) => Math.floor(i.id / 1000000) === 2 || Math.floor(i.id / 1000000) === 3);
-      try { await serverApi.setup(bot.def.charId, { items }); bot.def.potions = 99; bot.log('potions topped up'); } catch (e) { bot.log(`could not top up potions: ${e.message}`, 'warn'); }
+    // potions or ammunition running out (the bots don't shop yet): topped up while it is logged out, as its setup gave
+    // them, the ammunition the one its weapon shoots (the setup replaces the bag, so both go in together)
+    const lowPots = (bot.def.potions ?? 999) < (bot.def.role === 'helper' ? 80 : 25), lowAmmo = bot.def.ammo != null && bot.def.ammo < 300;
+    if (bot.def.charId && bot.def.setup && (lowPots || lowAmmo)) {
+      const items = (bot.def.setup.items || []).filter((i) => (Math.floor(i.id / 1000000) === 2 || Math.floor(i.id / 1000000) === 3) && !isAmmo(i.id)).concat(ammoItems(weaponOf(bot.def.setup.equipped)));
+      try { await serverApi.setup(bot.def.charId, { items }); bot.def.potions = 99; bot.def.ammo = null; bot.log('potions and ammunition topped up'); } catch (e) { bot.log(`could not top up potions: ${e.message}`, 'warn'); }
     }
     bot.brain = brainFor(bot);
     await bot.start(channel);
@@ -166,6 +168,13 @@ export class BotService {
     return bot;
   }
   logout(id) { const bot = this.bots.get(id); bot?.stop('logged out'); this.store.save(); }
+  /** Out and back in after a person's pause (a bot the server left stuck). */
+  relog(id) {
+    const bot = this.bots.get(id);
+    if (!bot) return;
+    bot.stop('logging out and back in');
+    setTimeout(() => { if (bot.state === 'offline') this.login(id).catch((e) => bot.log(`could not log back in: ${e.message}`, 'warn')); }, 8000 + Math.random() * 7000);
+  }
 
   /** Orders from the page: go (to a map), follow (a player), party (join a player's: ask them for an invite), role, stop. */
   command(id, order) {

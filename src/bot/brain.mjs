@@ -181,7 +181,10 @@ export class Brain {
     const npc = [...bot.npcs.values()].find((n) => n.id === npcId);
     if (!npc) return null;
     const near = this.spotNear(npc.x, npc.y, 40) || { x: npc.x, y: npc.y };
-    if (!(yield* this.walk(near.x, near.y, 12, most))) return null;
+    // (one it can't get next to, up on a ledge, is clicked from where it stands while it is on the screen, as the
+    // game lets a player click any NPC they can see)
+    const onScreen = () => Math.abs(npc.x - this.body.x) < 380 && Math.abs(npc.y - this.body.y) < 280;
+    if (!(yield* this.walk(near.x, near.y, 12, most)) && !onScreen()) return null;
     yield* this.face(npc.x);
     yield* this.wait(rand(0.4, 1.2));
     this.talk = null;
@@ -204,7 +207,9 @@ export class Brain {
   event(name, a) {
     const bot = this.bot;
     if (name === 'npcTalk') { this.talk = a[0]; return; }
-    if (name === 'fieldEffect') { this.lastEffect = { mode: a[0], name: a[1], at: Date.now() }; this.effects = [...(this.effects || []).slice(-20), this.lastEffect]; return; }
+    // (the last few kept to look back on; running counts of all of them and of the wrong answers, which a stage can need
+    // more of than the list keeps)
+    if (name === 'fieldEffect') { this.lastEffect = { mode: a[0], name: a[1], at: Date.now() }; this.effects = [...(this.effects || []).slice(-20), this.lastEffect]; this.effectCount = (this.effectCount || 0) + 1; if (/wrong/i.test(a[1])) this.wrongCount = (this.wrongCount || 0) + 1; return; }
     if (name === 'chat') {
       const [m] = a;
       if (m.id === bot.charId) return;

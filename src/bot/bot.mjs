@@ -101,7 +101,7 @@ export class Bot {
   /** Logs out the way a player does: closing the game (the server saves and logs the character out). */
   stop(why = 'logged out') {
     if (this.state === 'offline') return;
-    if (this.inventory) this.def.potions = this.combat.potionCount();
+    if (this.inventory) { this.def.potions = this.combat.potionCount(); this.def.ammo = this.combat.ammoCount(); }
     this.state = 'offline';
     try { this.body?.flush(); } catch { /* closed */ }
     const ch = this.ch; this.ch = null;
@@ -127,9 +127,10 @@ export class Bot {
     if ((this.stats.hp ?? 1) <= 0 && this.body) {
       this.body.dead = true;
       this.setActivity('dead');
-      setTimeout(() => { if (this.state === 'online' && this.body?.dead) this.ch?.respawn(); }, 2000 + Math.random() * 3000);
+      this.reviveSoon(2000 + Math.random() * 3000);
     }
     this.def.potions = this.combat.potionCount();
+    this.def.ammo = this.combat.ammoCount();
   }
 
   /** On a new map (the first, or after a portal, death or warp): loaded, placed, and the server told. */
@@ -143,6 +144,7 @@ export class Bot {
     if (f.pos) this.body.placeAt(f.pos.x, f.pos.y);
     else this.body.placeAtPortal(map.portalById(f.portal ?? 0));
     this.walker = new Walker(this.body);
+    if (process.env.VB_DEBUG && this.body.dead) this.log(`debug: map ${map.id} while dead, hp ${f.hp}`);
     if (f.hp !== undefined) this.stats.hp = f.hp;
     this.def.map = map.id;
     // a person takes a moment to load the map; the server ignores portals until it hears this
@@ -158,6 +160,19 @@ export class Bot {
     this.brain?.event?.(name, a);
   }
 
+  /**
+   * The death notice's OK after `ms`; asked again (up to three times, 12s apart) while the server still has it dead,
+   * as happens when its revive fails part way; after that, out and back in, as a player does (dead at login is
+   * revived in town).
+   */
+  reviveSoon(ms, tries = 3) {
+    setTimeout(() => {
+      if (this.state !== 'online' || !this.body?.dead) return;
+      if (tries < 1) { this.log('still dead after three tries to revive; logging out and back in', 'warn'); this.service?.relog?.(this.id); return; }
+      this.ch?.respawn();
+      this.reviveSoon(12000, tries - 1);
+    }, ms);
+  }
   on_setField(f) { if (f.charData && f.info) { Object.assign(this.stats, f.info.stats); this.inventory = f.info.inventory; this.meso = f.info.meso; } this.fieldChanged(f); }
   /** A packet that couldn't be read (logged once a minute per kind, so a layout mistake shows). */
   on_packetError(op, e) {
@@ -178,15 +193,16 @@ export class Bot {
   }
   on_stats(s) {
     const wasAlive = (this.stats.hp ?? 1) > 0;
+    if (process.env.VB_DEBUG && s.hp !== undefined && (s.hp === 0 || this.body?.dead)) this.log(`debug: hp now ${s.hp} (dead ${!!this.body?.dead})`);
     Object.assign(this.stats, s);
     // dead: the death notice's OK after a person's moment, back to town
     if (s.hp === 0 && wasAlive && this.body) {
       this.body.dead = true;
       this.log('died', 'warn');
       this.setActivity('dead');
-      setTimeout(() => { if (this.state === 'online' && this.body?.dead) this.ch?.respawn(); }, 3000 + Math.random() * 4000);
+      this.reviveSoon(3000 + Math.random() * 4000);
     }
-    if (s.hp > 0 && this.body?.dead) this.body.dead = false;
+    if (s.hp > 0 && this.body?.dead) { this.body.dead = false; this.setActivity('back on its feet'); }
     if (s.level !== undefined && s.level > (this.def.level || 0)) this.log(`reached level ${s.level}`);
     if (s.level !== undefined) this.def.level = s.level;
     if (s.job !== undefined) this.def.job = s.job;
@@ -208,9 +224,9 @@ export class Bot {
   on_moveMob(oid, start, moves) { this.mobs.moved(oid, start, moves); }
   on_mobMoveResponse(oid) { this.mobs.answered(oid); }
   on_killMob(oid) { this.mobs.killed(oid); if (process.env.VB_DEBUG) { this.kills = (this.kills || 0) + 1; if (this.kills % 5 === 0) this.log(`debug: ${this.kills} monsters died on the map`); } }
-  on_mobHp(oid, pct) { const m = this.mobs.get(oid); if (m) m.hpPct = pct; }
-  on_drop(d) { this.drops.set(d.oid, { ...d, seen: Date.now() }); if (process.env.VB_DEBUG && d.id === 4001007) this.log(`debug: coupon drop ${d.oid} owner ${d.owner} type ${d.type} at ${d.x},${d.y}; me ${Math.round(this.body?.x)},${Math.round(this.body?.y)} party ${this.party?.id}`); }
-  on_removeDrop(oid, anim, by) { const d = this.drops.get(oid); if (process.env.VB_DEBUG && d?.id === 4001007) this.log(`debug: coupon ${oid} gone (anim ${anim}, by ${by}${by === this.charId ? ' = me' : ''})`); this.drops.delete(oid); }
+  on_mobHp(oid, pct) { const m = this.mobs.get(oid); if (m) { m.hpPct = pct; m.unanswered = 0; } }
+  on_drop(d) { this.drops.set(d.oid, { ...d, seen: Date.now() }); if (process.env.VB_DEBUG && (d.id === 4001007 || d.id === 4001008)) this.log(`debug: ${d.id === 4001008 ? 'pass' : 'coupon'} drop ${d.oid} owner ${d.owner} type ${d.type} at ${d.x},${d.y}; me ${Math.round(this.body?.x)},${Math.round(this.body?.y)} party ${this.party?.id}`); }
+  on_removeDrop(oid, anim, by) { const d = this.drops.get(oid); if (process.env.VB_DEBUG && (d?.id === 4001007 || d?.id === 4001008)) this.log(`debug: ${d.id === 4001008 ? 'pass' : 'coupon'} ${oid} gone (anim ${anim}, by ${by}${by === this.charId ? ' = me' : ''})`); this.drops.delete(oid); }
   /** INVENTORY_OPERATION: items added, counted, moved or gone (worn ones at negative slots). */
   on_inventory(ops) {
     const inv = this.inventory;

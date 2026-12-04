@@ -19,7 +19,8 @@ const POSE_MS = { swingO1: 800, swingO2: 800, swingO3: 800, stabO1: 800, stabO2:
 const MULT = { 30: 4.0, 31: 4.4, 32: 4.4, 33: 4.0, 37: 3.6, 38: 3.6, 40: 4.6, 41: 4.8, 42: 4.8, 43: 5.0, 44: 5.0, 45: 3.4, 46: 3.6, 47: 3.6, 48: 4.8, 49: 3.6 };
 const POSE_MULT = { 31: [4.4, 3.2], 32: [4.4, 3.2], 41: [4.8, 3.4], 42: [4.8, 3.4], 43: [3.0, 5.0], 44: [5.0, 3.0] };
 const RANGED = new Set([45, 46, 47, 49]);
-const AMMO = { 45: 206, 46: 206, 47: 207, 49: 233 };   // bows and crossbows take arrows, claws stars, guns bullets
+// what each ranged weapon shoots: bows their arrows (206 0xxx), crossbows theirs (206 1xxx), claws stars, guns bullets
+const AMMO = { 45: (id) => Math.floor(id / 1000) === 2060, 46: (id) => Math.floor(id / 1000) === 2061, 47: (id) => Math.floor(id / 10000) === 207, 49: (id) => Math.floor(id / 10000) === 233 };
 const pad8 = (n) => String(n).padStart(8, '0');
 const HP_POTIONS = new Set([2000000, 2000001, 2000002, 2000004, 2000005, 2001000, 2001001, 2001002, 2002000, 2022000, 2022003]);
 const MP_POTIONS = new Set([2000003, 2000004, 2000005, 2000006, 2001000, 2001001, 2001002]);
@@ -90,7 +91,7 @@ export class Combat {
     const w = this.weapon;
     if (!w) return null;
     const cat = Math.floor(w.id / 10000) % 100, info = weaponInfo(w.id), type = Number(info.attack) || 1;
-    const ammo = AMMO[cat] && this.find(2, (id) => Math.floor(id / 10000) === AMMO[cat]);
+    const ammo = AMMO[cat] && this.find(2, AMMO[cat]);
     const ranged = RANGED.has(cat) && !!ammo;
     const poses = (ranged ? SHOOT_POSES[type] : ATTACK_POSES[type]) || ATTACK_POSES[1];
     const pose = poses[Math.floor(Math.random() * poses.length)];
@@ -165,6 +166,12 @@ export class Combat {
     const roll = () => Math.max(1, Math.round(max * (0.5 + Math.random() * 0.5)));
     const targets = hit.map((m) => ({ oid: m.oid, x: Math.round(m.x), y: Math.round(m.y), delay: 0, dmg: Array.from({ length: lines }, roll) }));
     bot.ch?.attack(s.kind, { targets, lines, skill: s.skill || 0, stance: ACTION_ID[s.pose] ?? 5, facingLeft: !b.facingRight, speed: s.speed, pos: b.pos });
+    // the server answers every hit on a living monster with its HP bar; one hit six times without a word is no longer
+    // there (its end was missed), and is forgotten
+    for (const m of hit) {
+      m.unanswered = (m.unanswered || 0) + 1;
+      if (m.unanswered >= 6) { bot.mobs.killed(m.oid); if (process.env.VB_DEBUG) bot.log(`debug: forgot monster ${m.oid} (${m.id}) at ${Math.round(m.x)},${Math.round(m.y)}: six hits, no HP bar`); }
+    }
     if (d) bot.stats.mp = Math.max(0, (bot.stats.mp || 0) - d.mp);
     if (process.env.VB_DEBUG) { this.swings = (this.swings || 0) + 1; if (t) this.hits = (this.hits || 0) + 1; if (this.swings % 10 === 0) bot.log(`debug: ${this.swings} swings, ${this.hits || 0} on a monster, last ${targets[0]?.dmg?.[0] ?? '-'} of max ${max} (${s.kind} ${s.pose})`); }
     b.alert();
@@ -184,6 +191,7 @@ export class Combat {
       const mb = m.box();
       if (Math.max(mb.left, me.left) >= Math.min(mb.right, me.right) || Math.max(mb.top, me.top) >= Math.min(mb.bottom, me.bottom)) continue;
       const damage = this.damageTaken(m);
+      if (process.env.VB_DEBUG && bot.stats.hp - damage < bot.stats.maxHp * 0.5) bot.log(`debug: touched by ${m.id} for ${damage}, hp ${bot.stats.hp}/${bot.stats.maxHp}, potions ${this.potionCount()}`);
       bot.ch?.takeDamage({ damage, mobId: m.id, oid: m.oid, direction: m.x > b.x ? 1 : 0 });
       this.hitUntil = b.now + 1500;
       b.alert();
@@ -240,16 +248,28 @@ export class Combat {
   }
   usedOne(pot) { const it = this.inv[2][pot.slot]; if (it) it.qty = Math.max(0, (it.qty || 1) - 1); }
 
+  /** How much the weapon has left to shoot (null for a weapon that shoots nothing). */
+  ammoCount() {
+    const w = this.weapon, test = w && AMMO[Math.floor(w.id / 10000) % 100];
+    if (!test) return null;
+    let n = 0; for (const it of Object.values(this.inv?.[2] || {})) if (it && test(it.id)) n += it.qty || 0;
+    return n;
+  }
+
   /** How many potions are left. */
   potionCount() { let n = 0; for (const it of Object.values(this.inv?.[2] || {})) if (it && HP_POTIONS.has(it.id)) n += it.qty || 0; return n; }
 
   /** A drop we may take, near enough to walk to: ours, our party's, anyone's, or anyone's after a while. */
-  drops(range = 400) {
+  drops(range = 400, dy = 120) {
     const bot = this.bot, b = bot.body, now = Date.now();
     const partyIds = new Set(bot.party?.members?.map((m) => m.id) || []);
     const out = [];
     for (const d of bot.drops.values()) {
-      if (Math.abs(d.x - b.x) > range || Math.abs(d.y - b.y) > 120) continue;
+      // (one it has failed to reach or pick up three times is left alone)
+      if (Math.abs(d.x - b.x) > range || Math.abs(d.y - b.y) > dy || bot.brain?.noLoot?.has(d.id) || (d.tried || 0) > 2) continue;
+      // (what it left for someone else a moment ago stays theirs)
+      const left = bot.brain?.leftFor;
+      if (left && now < left.until && Math.abs(d.x - left.x) < 150 && Math.abs(d.y - left.y) < 80) continue;
       const mine = d.owner === bot.charId || d.type >= 2 || (d.type === 1 && (partyIds.has(d.owner) || d.owner === bot.party?.id)) || now - d.seen > 15000;
       if (mine) out.push(d);
     }
@@ -259,7 +279,7 @@ export class Combat {
   /** Picks up a drop standing at it. */
   pickup(d) {
     const b = this.bot.body;
-    if (process.env.VB_DEBUG && d.id === 4001007) this.bot.log(`debug: pickup ${d.oid} at ${d.x},${d.y} from ${Math.round(b.x)},${Math.round(b.y)}`);
+    if (process.env.VB_DEBUG && (d.id === 4001007 || d.id === 4001008)) this.bot.log(`debug: pickup ${d.oid} at ${d.x},${d.y} from ${Math.round(b.x)},${Math.round(b.y)}`);
     if (Math.abs(d.x - b.x) < 30 && Math.abs(d.y - b.y) < 40) { this.bot.ch?.pickup(d.oid, b.pos); d.tried = (d.tried || 0) + 1; return true; }
     d.tried = (d.tried || 0) + 1;
     return false;

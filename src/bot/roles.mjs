@@ -7,6 +7,7 @@ import { GrindBrain, Fighting } from './grind.mjs';
 import { line, asks } from './chat.mjs';
 import { pqFor } from '../pq/index.mjs';
 import '../pq/kpq.mjs';
+import '../pq/lpq.mjs';
 
 /** Orders any role takes: a plan that runs instead of the role's own until it ends. */
 const Orders = (Base) => class extends Base {
@@ -60,6 +61,12 @@ const Orders = (Base) => class extends Base {
           }
         }
         if (member && member.map && member.map !== this.map.id && member.map > 0 && lostFor > 2) {
+          // (a party quest's maps can't be walked into: whoever is still in one is waited for outside, as players do)
+          if (pqFor(member.map) && !pqFor(this.map.id)) {
+            bot.setActivity(`waiting for ${name} to come out of the party quest`);
+            yield* this.idle(rand(10, 25));
+            continue;
+          }
           bot.setActivity(`going after ${name}`);
           if (!(yield* this.travel(member.map))) yield* this.wait(3);
           continue;

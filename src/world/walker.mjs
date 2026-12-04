@@ -98,7 +98,7 @@ export class Walker {
     if (this.phase === 'approach') {
       if (!b.fh) return {};
       if (this.nav.platformAt(b.fh) !== e.from) { this.path = null; return {}; }
-      if (e.kind === 'run') {
+      if (e.kind === 'run' || e.run) {
         // a run-up: from 24px back, then on through the takeoff point at full speed
         const back = e.fx - e.dir * 24;
         if (!this.runUp) {
@@ -109,7 +109,7 @@ export class Walker {
         if ((b.x - e.fx) * e.dir >= -2) { this.runUp = false; this.phase = 'act'; this.acted = false; return this.act(e); }
         return { dir: e.dir };
       }
-      const k = this.walkTo(e.fx, e.ladder !== undefined ? 2 : e.portal ? 6 : 4, e.kind === 'jump' || e.kind === 'down');
+      const k = this.walkTo(e.fx, e.ladder !== undefined ? 2 : e.portal ? 6 : 4, e.kind === 'jump' || e.kind === 'down' || e.ladder !== undefined);
       if (k) return k;
       // a jump, a down-jump or a grab starts from standing still, as it was tried
       if (Math.abs(b.vx) > 8) return {};
@@ -151,23 +151,23 @@ export class Walker {
         return { up: true };
       case 'ropeJump': {
         // on the rope (up, a jump holding up, or down from its top), up or down to the height, then off it sideways
-        if (first) { this.rope = { stage: 'grab', t: 0 }; return e.entry === 'down' ? { down: true } : e.entry === 'jump' ? { jump: true, up: true } : { up: true }; }
+        if (first) { this.rope = { stage: 'grab', t: 0 }; return e.entry === 'down' ? { down: true } : e.entry === 'jump' ? { jump: true, up: true } : e.entry === 'side' ? { jump: true, up: true, dir: e.sdir } : { up: true }; }
         const r = this.rope;
         r.t += this.dt;
         if (r.stage === 'grab') {
           if (b.ladder) { r.stage = 'climb'; return {}; }
           if (b.fh && r.t > 0.4) { this.nav.failed(e); this.path = null; return {}; }
-          return e.entry === 'down' ? { down: true } : { up: true };
+          return e.entry === 'down' ? { down: true } : e.entry === 'side' ? { up: true, dir: e.sdir } : { up: true };
         }
         if (r.stage === 'climb') {
           if (!b.ladder) { if (b.fh) landed(); return {}; }
           if (Math.abs(b.y - e.h) > 3) return b.y > e.h ? { up: true } : { down: true };
           r.stage = 'jump';
-          return { jump: true, dir: e.dir };
+          return { jump: true, dir: e.off ?? e.dir };
         }
-        if (b.ladder) return { jump: true, dir: e.dir };
+        if (b.ladder) return { jump: true, dir: e.off ?? e.dir };
         if (landed()) return {};
-        return { dir: e.dir };
+        return { dir: e.off ?? e.dir };
       }
       case 'portal':
         // up in the portal: the bot goes through it (Bot.tick), and is at the other end

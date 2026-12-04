@@ -12,6 +12,7 @@
 import { registerPq } from './index.mjs';
 import { rand, chance } from '../bot/brain.mjs';
 import { line } from '../bot/chat.mjs';
+import { membersHere, giveItems, standOnSpots } from './common.mjs';
 
 const CLOTO = 9020001, NELLA = 9020002, COUPON = 4001007, PASS = 4001008;
 const STAGES = { 103000800: 1, 103000801: 2, 103000802: 3, 103000803: 4, 103000804: 5, 103000805: 'bonus', 103000890: 'exit' };
@@ -28,21 +29,6 @@ const SPOTS = {
   4: [{ x: 927, y: -236 }, { x: 894, y: -184 }, { x: 963, y: -184 }, { x: 862, y: -132 }, { x: 927, y: -132 }, { x: 998, y: -132 }],
 };
 const SPOT_WORDS = { 2: 'rope', 3: 'platform', 4: 'barrel' };
-
-/** Every way to put three members on n spots, in one order (so all bots agree which comes next). */
-function combos(n) {
-  const out = [];
-  for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) for (let c = b + 1; c < n; c++) out.push([a, b, c]);
-  return out;
-}
-
-/** The party members on this map, the leader first, then by name (every bot works this out the same way). */
-function membersHere(brain) {
-  const bot = brain.bot, p = bot.party;
-  if (!p) return [];
-  const here = p.members.filter((m) => m.id === bot.charId || [...bot.others.values()].some((o) => o.id === m.id));
-  return here.sort((a, b) => (a.id === p.leader ? -1 : b.id === p.leader ? 1 : a.name.localeCompare(b.name)));
-}
 
 const kpq = {
   name: 'Kerning PQ',
@@ -70,24 +56,8 @@ const kpq = {
     }
   },
 
-  /** Hands passes to the leader: next to them, dropped at their feet, with a word in party chat. */
-  *givePasses(brain, lead) {
-    const bot = brain.bot;
-    for (let tries = 0; tries < 6 && bot.count(PASS) > 0; tries++) {
-      const o = [...bot.others.values()].find((p) => p.id === lead.id);
-      if (!o) { yield* brain.wait(2); continue; }
-      const spot = brain.spotNear(o.x, o.y, 30) || { x: o.x, y: o.y };
-      yield* brain.walk(spot.x, spot.y, 15, 30);
-      if (Math.abs(brain.body.x - o.x) > 80) continue;
-      const it = bot.combat.find(4, (id) => id === PASS);
-      if (!it) break;
-      const n = it.qty || 1;
-      bot.ch?.moveItem(4, it.slot, 0, n);
-      bot.log(`dropped ${n} pass${n === 1 ? '' : 'es'} for ${lead.name}`);
-      brain.speak(chance(0.5) ? `here ${lead.name}` : line('pqHave', { n: `${n} pass${n === 1 ? '' : 'es'}` }, bot.name), { party: true });
-      yield* brain.wait(rand(1, 2));
-    }
-  },
+  /** Hands passes to the leader (dropped at their feet). */
+  *givePasses(brain, lead) { yield* giveItems(brain, lead, PASS, 'pass'); },
 
   *stage1(brain, lead) {
     const bot = brain.bot;
@@ -190,46 +160,12 @@ const kpq = {
     return null;
   },
 
-  /** Stages 2-4: the next combination on the shared list, each bot on its spot, and the leader told to check. */
+  /** Stages 2-4: three members on the right three of the ropes, platforms or barrels; the leader checks. */
   *spots(brain, lead, stage) {
-    const bot = brain.bot, spots = SPOTS[stage], list = combos(spots.length);
-    const startedAt = Date.now(), wrongsBefore = brain.wrongCount || 0;
-    let tried = -1;
-    yield* brain.wait(rand(1.5, 3));
-    while (brain.map.id === 103000800 + stage - 1) {
-      const wrongs = (brain.wrongCount || 0) - wrongsBefore;
-      const cleared = (brain.effects || []).some((e) => e.at >= startedAt && /clear/i.test(e.name));
-      if (cleared) { if (chance(0.5)) brain.speak(line('pqStage', {}, bot.name), { party: true, now: true }); break; }
-      const k = wrongs % list.length;
-      const members = membersHere(brain), n = members.length;
-      // with four, the leader stays off the spots to check; with three, the leader takes one too
-      const standers = n >= 4 ? members.slice(1, 4) : members.slice(0, 3);
-      const me = standers.findIndex((m) => m.id === bot.charId);
-      const combo = list[k];
-      if (k !== tried) {
-        tried = k;
-        const firstBot = standers.find((m) => m.id !== lead.id);
-        if (firstBot?.id === bot.charId) {
-          const names = combo.map((spot, i) => `${standers[i]?.name || '?'}:${spot + 1}`).join(' ');
-          brain.speak(`try ${SPOT_WORDS[stage]}s ${combo.map((x) => x + 1).join(' ')} (${names})`, { party: true, now: true });
-        }
-      }
-      if (me < 0) { yield* brain.wait(1); continue; }
-      const spot = spots[combo[me]];
-      if (spot.rope !== undefined) yield* this.holdRope(brain, spot);
-      else yield* brain.walk(spot.x, spot.y, 4, 30);
-      // in place: the first bot tells the leader to check once everyone has had time to get there
-      const firstBot = standers.find((m) => m.id !== lead.id);
-      if (firstBot?.id === bot.charId) { yield* brain.wait(rand(4, 6)); brain.speak(chance(0.5) ? 'ok check' : `${lead.name} talk to cloto`, { party: true, now: true }); }
-      // wait for the stage's answer
-      let t = 0;
-      const before = brain.effectCount || 0;
-      while (t < 60 && (brain.effectCount || 0) === before && brain.map.id === 103000800 + stage - 1) {
-        // (on a rope: hold on; standing: stay put)
-        t += yield {};
-      }
-    }
-    yield* brain.follow(lead.name, { leader: true, close: 120, until: () => brain.map.id !== 103000800 + stage - 1 });
+    yield* standOnSpots(brain, lead, {
+      mapId: 103000800 + stage - 1, spots: SPOTS[stage], count: 3, word: SPOT_WORDS[stage], ask: ['ok check', `${lead.name} talk to cloto`],
+      stand: (spot) => (spot.rope !== undefined ? this.holdRope(brain, spot) : brain.walk(spot.x, spot.y, 4, 30)),
+    });
   },
 
   /** Onto a rope and up it to the middle of its spot, then hold still there. */

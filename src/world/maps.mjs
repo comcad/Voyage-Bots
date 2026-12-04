@@ -57,6 +57,8 @@ export class GameMap {
     this.fh.swimming = (x, y) => this.swimming(x, y);
     this.ladders = vals(data.ladderRope).map(([id, l]) => ({ ...l, id: Number(id) }));
     this.portals = vals(data.portal).map(([idx, p]) => ({ ...p, idx: Number(idx), tm: Number(p.tm), pt: Number(p.pt), x: Number(p.x), y: Number(p.y) }));
+    // the map's named rectangles (a party quest's spots to stand on), in the order the server counts them
+    this.areas = Object.entries(data.area || {}).filter(([k]) => !k.startsWith('_')).sort((a, b) => Number(a[0]) - Number(b[0])).map(([id, a]) => ({ id: Number(id), x1: Number(a.x1), y1: Number(a.y1), x2: Number(a.x2), y2: Number(a.y2) }));
     this.seats = Object.entries(data.seat || {}).filter(([k]) => !k.startsWith('_')).map(([id, s]) => ({ id: Number(id), x: Number(s.x ?? s[0]), y: Number(s.y ?? s[1]) }));
     this.life = vals(data.life).map(([, l]) => ({ type: l.type, id: Number(l.id), x: Number(l.x), y: Number(l.cy ?? l.y), fh: Number(l.fh), rx0: Number(l.rx0), rx1: Number(l.rx1), hide: !!Number(l.hide) }));
     this.town = !!Number(this.info.town);

@@ -160,19 +160,54 @@ export class NavGraph {
       if (below) entries.push({ f: below, how: fh.constructor.yAt(below, l.x) - l.y2 <= 20 ? 'up' : 'jump' });
       const above = fh.below(l.x, l.y1 - 10, 10);
       if (above) entries.push({ f: above, how: 'down' });
+      // from beside it: a jump toward it holding up from the end of a platform next to it (a rope hanging past a
+      // platform's edge, with nothing under it to climb on from), caught on the way
+      for (const p of this.platforms) {
+        for (const end of [p.x1 + 4, p.x2 - 4]) {
+          const dir = Math.sign(l.x - end);
+          if (Math.abs(l.x - end) < 6 || Math.abs(l.x - end) > 70) continue;
+          // the takeoff: from the end inward, the first point a standing jump (and the first a running one) catches it
+          // from; too close to the end and the jump carries past it before rising to it
+          let stand = null, run = null;
+          for (let x = end; Math.abs(x - end) <= 60 && (!stand || !run) && x >= p.x1 + 2 && x <= p.x2 - 2; x -= dir * 6) {
+            const f = p.floors.find((q) => x >= q.x1 && x <= q.x2);
+            if (!f) continue;
+            const y = fh.constructor.yAt(f, x);
+            if (y < l.y1 - 10 || y > l.y2 + 90) continue;
+            for (const running of stand ? [true] : run ? [false] : [false, true]) {
+              if (running && !(x - dir * 30 >= p.x1 + 2 && x - dir * 30 <= p.x2 - 2)) continue;
+              const g = this.body(); g.placeAt(x, y); g.fh = f; if (running) g.vx = dir * WALK;
+              let t = 0, inp = { up: true, jump: true, dir };
+              for (; t < 1.5 && !g.ladder; t += STEP) { g.step(STEP, inp); inp = { up: true, dir }; if (g.fh && t > 0.05) break; }
+              if (g.ladder !== l) continue;
+              if (running) run = { f, how: 'side', fx: x, sdir: dir, run: true }; else stand = { f, how: 'side', fx: x, sdir: dir };
+            }
+          }
+          if (stand) entries.push(stand);
+          if (run && (!stand || Math.abs(run.fx - end) < Math.abs(stand.fx - end))) entries.push(run);
+        }
+      }
       for (const en of entries) {
         // can it get on at all?
-        const g = this.body(); g.placeAt(l.x, fh.constructor.yAt(en.f, l.x)); g.fh = en.f;
-        let t = 0, inp = en.how === 'down' ? { down: true } : en.how === 'up' ? { up: true } : { up: true, jump: true };
-        for (; t < 2 && !g.ladder; t += STEP) { g.step(STEP, inp); inp = en.how === 'down' ? { down: true } : { up: true }; if (g.fh && t > 0.05 && en.how !== 'up') break; }
-        if (!g.ladder) continue;
-        const from = this.platformAt(en.f), entryY = g.y;
+        const side = en.how === 'side', x0 = side ? en.fx : l.x;
+        const g = this.body(); g.placeAt(x0, fh.constructor.yAt(en.f, x0)); g.fh = en.f;
+        if (en.run) g.vx = en.sdir * WALK;
+        let t = 0, inp = en.how === 'down' ? { down: true } : en.how === 'up' ? { up: true } : side ? { up: true, jump: true, dir: en.sdir } : { up: true, jump: true };
+        for (; t < 2 && !g.ladder; t += STEP) { g.step(STEP, inp); inp = en.how === 'down' ? { down: true } : side ? { up: true, dir: en.sdir } : { up: true }; if (g.fh && t > 0.05 && en.how !== 'up') break; }
+        if (g.ladder !== l) continue;
+        const from = this.platformAt(en.f), entryY = g.y, extra = { ladder: l.id, entry: en.how, ...(side ? { sdir: en.sdir } : {}), ...(en.run ? { run: true, dir: en.sdir } : {}) };
         for (let h = l.y1 + 12; h <= l.y2 - 8; h += 36) {
           for (const dir of [-1, 1]) {
             const b = this.body(); b.ladder = l; b.fh = null; b.x = l.x; b.y = h; b.zMass = 0; b.facingRight = dir > 0;
             const land = this.fly(b, { jump: true, dir }, { dir });
-            if (land) this.add(from, l.x, land, 'ropeJump', dir, Math.abs(h - entryY) / PHYS.climb + land.t + 0.5, { ladder: l.id, h, entry: en.how });
+            if (land) this.add(from, x0, land, 'ropeJump', en.run ? en.sdir : dir, Math.abs(h - entryY) / PHYS.climb + land.t + 0.5, { ...extra, h, off: dir });
           }
+        }
+        // caught from beside, it can also be climbed out at its top (the ones from below have their own way up)
+        if (side) {
+          const b = this.body(); b.ladder = l; b.fh = null; b.x = l.x; b.y = entryY; b.zMass = 0;
+          let u = 0; while (b.ladder && u < 30) { b.step(STEP, { up: true }); u += STEP; }
+          if (!b.ladder && b.fh && !b.respawned) this.add(from, x0, { f: b.fh, x: b.x, y: b.y, t: u }, 'ropeJump', 0, u + 0.5, { ...extra, h: l.y1 - 40 });
         }
       }
     }
@@ -234,8 +269,14 @@ export class NavGraph {
 
   /** Every platform you can get to from this one. */
   reachable(from) {
-    const seen = new Set([from]), todo = [from];
-    while (todo.length) { const p = todo.pop(); for (const e of this.out[p]) if (!seen.has(e.to)) { seen.add(e.to); todo.push(e.to); } }
+    // (the graph never changes once built, so each answer is kept)
+    this.reachCache ??= new Map();
+    let seen = this.reachCache.get(from);
+    if (seen) return seen;
+    seen = new Set([from]);
+    const todo = [from];
+    while (todo.length) { const p = todo.pop(); for (const e of this.out[p] || []) if (!seen.has(e.to)) { seen.add(e.to); todo.push(e.to); } }
+    this.reachCache.set(from, seen);
     return seen;
   }
 }

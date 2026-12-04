@@ -129,6 +129,10 @@ export class ChannelSession {
       this.emit('drop', { oid, meso, id, owner, type, x: to.x, y: to.y, mod });
     });
     on(S.REMOVE_ITEM_FROM_MAP, (r) => { const anim = r.ubyte(), oid = r.int(); this.emit('removeDrop', oid, anim, anim >= 2 && r.available >= 4 ? r.int() : 0); });
+    // reactors (boxes and the like): there, hit into their next state, gone
+    on(S.REACTOR_SPAWN, (r) => { const oid = r.int(), id = r.int(), state = r.ubyte(), p = r.pos2(), f = r.ubyte(); this.emit('reactorSpawn', { oid, id, state, x: p.x, y: p.y, f }); });
+    on(S.REACTOR_HIT, (r) => { const oid = r.int(), state = r.ubyte(); this.emit('reactorHit', oid, state); });
+    on(S.REACTOR_DESTROY, (r) => this.emit('reactorDestroy', r.int()));
     // NPCs
     const npc = (r) => ({ oid: r.int(), id: r.int(), x: r.short(), y: r.short(), facingRight: r.bool(), fh: r.short(), rx0: r.short(), rx1: r.short() });
     on(S.SPAWN_NPC, (r) => this.emit('spawnNpc', npc(r)));
@@ -177,6 +181,8 @@ export class ChannelSession {
   pickup(oid, pos) { this.send(new Writer(C.ITEM_PICKUP).byte(0).int(Date.now() | 0).pos(pos).int(oid).int(0)); }
   healOverTime(hp, mp) { this.send(new Writer(C.HEAL_OVER_TIME).zero(8).short(hp).short(mp).byte(0)); }
   npcTalk(oid, pos) { this.send(new Writer(C.NPC_TALK).int(oid).pos(pos)); }
+  /** A reactor hit by an attack that reaches it: the side of it the character is on, the attack's stance, its skill. */
+  hitReactor(oid, side, stance, skill = 0) { this.send(new Writer(C.DAMAGE_REACTOR).int(oid).int(side).short(stance).int(0).int(skill)); }
   /** Answering an NPC: its page's type, 1 on / yes / OK (0 back or no, -1 end), a menu's choice. */
   npcReply(lastType, action, selection) {
     const w = new Writer(C.NPC_TALK_MORE).byte(lastType).byte(action);

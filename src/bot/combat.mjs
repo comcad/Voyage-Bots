@@ -165,7 +165,8 @@ export class Combat {
     else if (d) max = Math.max(1, Math.floor((max * d.damage) / 100));
     const roll = () => Math.max(1, Math.round(max * (0.5 + Math.random() * 0.5)));
     const targets = hit.map((m) => ({ oid: m.oid, x: Math.round(m.x), y: Math.round(m.y), delay: 0, dmg: Array.from({ length: lines }, roll) }));
-    bot.ch?.attack(s.kind, { targets, lines, skill: s.skill || 0, stance: ACTION_ID[s.pose] ?? 5, facingLeft: !b.facingRight, speed: s.speed, pos: b.pos });
+    this.lastStance = ACTION_ID[s.pose] ?? 5;
+    bot.ch?.attack(s.kind, { targets, lines, skill: s.skill || 0, stance: this.lastStance, facingLeft: !b.facingRight, speed: s.speed, pos: b.pos });
     // the server answers every hit on a living monster with its HP bar; one hit six times without a word is no longer
     // there (its end was missed), and is forgotten
     for (const m of hit) {
@@ -223,6 +224,16 @@ export class Combat {
     return Math.trunc(clamp(d, 1, 199999));
   }
 
+  /**
+   * A monster whose touch it can't live through or hope to beat: one touch more than half again its HP (by the attack's
+   * own size), or forty levels and more above it (a stage's guardian that only moves about). Kept clear of, never fought.
+   */
+  deadly(m) {
+    const s = this.bot.stats, k = m.kind;
+    if (!k.bodyAttack) return false;
+    return k.level >= (s.level || 1) + 40 || (k.pad * k.pad * 0.0085 >= (s.maxHp || 1) * 1.5);
+  }
+
   /** Potions when HP or MP run low (a moment between them), natural recovery while standing still. */
   care() {
     const bot = this.bot, s = bot.stats, b = bot.body, now = b.now;
@@ -263,13 +274,14 @@ export class Combat {
   drops(range = 400, dy = 120) {
     const bot = this.bot, b = bot.body, now = Date.now();
     const partyIds = new Set(bot.party?.members?.map((m) => m.id) || []);
+    // (what a bot left for someone a moment ago stays theirs: its own drops for anyone, the others' unless left for it)
+    const gifts = [];
+    for (const o of bot.service?.bots?.values?.() || []) { const l = o.brain?.leftFor; if (l && now < l.until && (o === bot || l.to !== bot.charId)) gifts.push(l); }
     const out = [];
     for (const d of bot.drops.values()) {
       // (one it has failed to reach or pick up three times is left alone)
       if (Math.abs(d.x - b.x) > range || Math.abs(d.y - b.y) > dy || bot.brain?.noLoot?.has(d.id) || (d.tried || 0) > 2) continue;
-      // (what it left for someone else a moment ago stays theirs)
-      const left = bot.brain?.leftFor;
-      if (left && now < left.until && Math.abs(d.x - left.x) < 150 && Math.abs(d.y - left.y) < 80) continue;
+      if (gifts.some((l) => Math.abs(d.x - l.x) < 150 && Math.abs(d.y - l.y) < 80)) continue;
       const mine = d.owner === bot.charId || d.type >= 2 || (d.type === 1 && (partyIds.has(d.owner) || d.owner === bot.party?.id)) || now - d.seen > 15000;
       if (mine) out.push(d);
     }

@@ -10,6 +10,7 @@ import { openLogin, characterList, createCharacter, enterGame, enterChannel, Log
 import { serverApi } from '../serverapi.mjs';
 import { MobField } from '../world/mobs.mjs';
 import { Combat } from './combat.mjs';
+import { reactorKind } from '../world/reactors.mjs';
 
 const LOG_KEEP = 200;
 
@@ -28,6 +29,7 @@ export class Bot {
     this.combat = new Combat(this);
     this.drops = new Map();      // oid -> { oid, id, meso, x, y, owner }
     this.npcs = new Map();       // oid -> { oid, id, x, y }
+    this.reactors = new Map();   // oid -> { oid, id, state, x, y, kind }
     this.party = null;
     this.logs = [];
     this.activity = 'offline';
@@ -107,7 +109,7 @@ export class Bot {
     const ch = this.ch; this.ch = null;
     if (ch) { ch.h = {}; ch.close(); }
     this.map = null; this.body = null; this.walker = null;
-    this.others.clear(); this.mobs.clear(); this.drops.clear(); this.npcs.clear();
+    this.others.clear(); this.mobs.clear(); this.drops.clear(); this.npcs.clear(); this.reactors.clear();
     this.setActivity('offline');
     this.log(why);
     this.service?.onBotChange?.(this);
@@ -136,7 +138,7 @@ export class Bot {
   /** On a new map (the first, or after a portal, death or warp): loaded, placed, and the server told. */
   fieldChanged(f) {
     const map = getMap(f.mapId);
-    this.others.clear(); this.mobs.clear(); this.drops.clear(); this.npcs.clear();
+    this.others.clear(); this.mobs.clear(); this.drops.clear(); this.npcs.clear(); this.reactors.clear();
     if (!map) { this.log(`no map data for ${f.mapId}`, 'error'); return; }
     this.map = map;
     if (!this.body) this.body = new Body(map, (start, moves) => this.ch?.move(start, moves));
@@ -225,6 +227,9 @@ export class Bot {
   on_mobMoveResponse(oid) { this.mobs.answered(oid); }
   on_killMob(oid) { this.mobs.killed(oid); if (process.env.VB_DEBUG) { this.kills = (this.kills || 0) + 1; if (this.kills % 5 === 0) this.log(`debug: ${this.kills} monsters died on the map`); } }
   on_mobHp(oid, pct) { const m = this.mobs.get(oid); if (m) { m.hpPct = pct; m.unanswered = 0; } }
+  on_reactorSpawn(r) { this.reactors.set(r.oid, { ...r, kind: reactorKind(r.id) }); }
+  on_reactorHit(oid, state) { const r = this.reactors.get(oid); if (r) { r.state = state; r.hitAt = Date.now(); } }
+  on_reactorDestroy(oid) { this.reactors.delete(oid); }
   on_drop(d) { this.drops.set(d.oid, { ...d, seen: Date.now() }); if (process.env.VB_DEBUG && (d.id === 4001007 || d.id === 4001008)) this.log(`debug: ${d.id === 4001008 ? 'pass' : 'coupon'} drop ${d.oid} owner ${d.owner} type ${d.type} at ${d.x},${d.y}; me ${Math.round(this.body?.x)},${Math.round(this.body?.y)} party ${this.party?.id}`); }
   on_removeDrop(oid, anim, by) { const d = this.drops.get(oid); if (process.env.VB_DEBUG && (d?.id === 4001007 || d?.id === 4001008)) this.log(`debug: ${d.id === 4001008 ? 'pass' : 'coupon'} ${oid} gone (anim ${anim}, by ${by}${by === this.charId ? ' = me' : ''})`); this.drops.delete(oid); }
   /** INVENTORY_OPERATION: items added, counted, moved or gone (worn ones at negative slots). */
@@ -259,7 +264,7 @@ export class Bot {
     while (left > 1e-6 && this.body) {
       const s = Math.min(left, 1 / 30);
       left -= s;
-      const inp = this.brain?.tick?.(s) || {};
+      const inp = this.avoidDeadly(this.brain?.tick?.(s) || {});
       if (inp.portal) { this.useInnerPortal(inp.portal); continue; }
       this.body.step(s, inp);
     }
@@ -267,6 +272,33 @@ export class Bot {
     this.mobs.tick(now);
     this.combat.touches();
     this.combat.care();
+  }
+
+  /**
+   * Keeps clear of a monster it can't live through a touch of, as a player waits for one to walk past: no stepping
+   * toward one close ahead on its floor, and a step back when one comes close.
+   */
+  avoidDeadly(inp) {
+    const b = this.body;
+    if (inp.portal) return inp;
+    // (by the gap between its body and ours: a big one reaches far past where it stands)
+    const me = { left: b.x - 12, right: b.x + 12, top: b.y - 60, bottom: b.y };
+    for (const m of this.mobs.values()) {
+      if (!this.combat.deadly(m)) continue;
+      const mb = m.box();
+      const gapX = Math.max(mb.left - me.right, me.left - mb.right), gapY = Math.max(mb.top - me.bottom, me.top - mb.bottom);
+      if (gapX > 130 || gapY > 50) continue;
+      const toward = Math.sign(m.x - b.x) || 1;
+      if (b.ladder) {
+        // on a rope: no climbing toward it
+        if ((inp.up && mb.bottom < b.y) || (inp.down && mb.top > b.y - 60)) return { ...inp, up: false, down: false };
+        continue;
+      }
+      if (!b.fh) continue;
+      if (gapX < 40) return { ...inp, dir: -toward, jump: false, down: false };
+      if (inp.dir === toward || inp.jump) return { ...inp, dir: 0, jump: false };
+    }
+    return inp;
   }
 
   /** Where the bot is, for the page. */

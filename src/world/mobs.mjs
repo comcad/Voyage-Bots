@@ -39,6 +39,9 @@ export class Mob {
     this.x = d.x; this.y = d.y; this.facingRight = !!d.facingRight;
     this.map = map;
     this.fh = map.fh.get(d.fh) || map.fh.below(d.x, d.y - 5, 60);
+    // (one that appears in the air - a boss a reactor calls up - falls to the floor under it, as in the game, unless it
+    // flies; otherwise whoever controls it keeps it hanging there, out of reach)
+    if (!this.fh && !this.kind.flying) { const f = map.fh.below(d.x, d.y - 5, 2000); if (f) { this.fh = f; this.y = Footholds.yAt(f, d.x); } }
     this.controlled = false;
     this.hpPct = 100;
     this.vx = 0; this.dir = 0; this.aiT = 0;

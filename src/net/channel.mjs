@@ -126,7 +126,12 @@ export class ChannelSession {
     // drops
     on(S.DROP_ITEM_FROM_MAPOBJECT, (r) => {
       const mod = r.ubyte(), oid = r.int(), meso = r.bool(), id = r.int(), owner = r.int(), type = r.ubyte(), to = r.pos2();
-      this.emit('drop', { oid, meso, id, owner, type, x: to.x, y: to.y, mod });
+      // who dropped it, and whether a player did (the last byte: 0 for a player's drop)
+      const dropper = r.available >= 4 ? r.int() : 0;
+      if (mod !== 2 && r.available >= 6) r.skip(6);
+      if (!meso && r.available >= 8) r.skip(8);
+      const playerDrop = r.available >= 1 ? r.ubyte() === 0 : false;
+      this.emit('drop', { oid, meso, id, owner, type, x: to.x, y: to.y, mod, dropper, playerDrop });
     });
     on(S.REMOVE_ITEM_FROM_MAP, (r) => { const anim = r.ubyte(), oid = r.int(); this.emit('removeDrop', oid, anim, anim >= 2 && r.available >= 4 ? r.int() : 0); });
     // reactors (boxes and the like): there, hit into their next state, gone
@@ -148,7 +153,12 @@ export class ChannelSession {
       this.emit('npcTalk', d);
     });
     // the field
-    on(S.FIELD_EFFECT, (r) => { const mode = r.ubyte(); this.emit('fieldEffect', mode, mode >= 2 && mode <= 6 && r.available >= 2 ? r.string() : ''); });
+    on(S.FIELD_EFFECT, (r) => {
+      const mode = r.ubyte();
+      // (5: a boss's health bar - its object id, health now and at most - not an effect with a name)
+      if (mode === 5) { if (r.available >= 12) this.emit('bossHp', r.int(), r.int(), r.int()); return; }
+      this.emit('fieldEffect', mode, mode >= 2 && mode <= 6 && r.available >= 2 ? r.string() : '');
+    });
     on(S.SERVERMESSAGE, (r) => { const type = r.ubyte(); if (type === 4) r.ubyte(); this.emit('notice', type, r.available >= 2 ? r.string() : ''); });
   }
 

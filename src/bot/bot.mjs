@@ -145,6 +145,7 @@ export class Bot {
     else this.body.map = map;
     if (f.pos) this.body.placeAt(f.pos.x, f.pos.y);
     else this.body.placeAtPortal(map.portalById(f.portal ?? 0));
+    this.applyMoveStats();
     this.walker = new Walker(this.body);
     if (process.env.VB_DEBUG && this.body.dead) this.log(`debug: map ${map.id} while dead, hp ${f.hp}`);
     if (f.hp !== undefined) this.stats.hp = f.hp;
@@ -227,15 +228,19 @@ export class Bot {
   on_mobMoveResponse(oid) { this.mobs.answered(oid); }
   on_killMob(oid) { this.mobs.killed(oid); if (process.env.VB_DEBUG) { this.kills = (this.kills || 0) + 1; if (this.kills % 5 === 0) this.log(`debug: ${this.kills} monsters died on the map`); } }
   on_mobHp(oid, pct) { const m = this.mobs.get(oid); if (m) { m.hpPct = pct; m.unanswered = 0; } }
+  /** A boss's health bar (bosses get this, for every hit by anyone, instead of the HP bar above). */
+  on_bossHp(oid, hp, max) { const m = this.mobs.get(oid); if (m) { m.hpPct = max > 0 ? Math.round((hp * 100) / max) : 0; m.unanswered = 0; } }
   on_reactorSpawn(r) { this.reactors.set(r.oid, { ...r, kind: reactorKind(r.id) }); }
   on_reactorHit(oid, state) { const r = this.reactors.get(oid); if (r) { r.state = state; r.hitAt = Date.now(); } }
   on_reactorDestroy(oid) { this.reactors.delete(oid); }
-  on_drop(d) { this.drops.set(d.oid, { ...d, seen: Date.now() }); if (process.env.VB_DEBUG && (d.id === 4001007 || d.id === 4001008)) this.log(`debug: ${d.id === 4001008 ? 'pass' : 'coupon'} drop ${d.oid} owner ${d.owner} type ${d.type} at ${d.x},${d.y}; me ${Math.round(this.body?.x)},${Math.round(this.body?.y)} party ${this.party?.id}`); }
+  on_drop(d) { this.drops.set(d.oid, { ...d, seen: Date.now() }); if (process.env.VB_DEBUG && d.id >= 4001000 && d.id < 4002000 && this.map?.id >= 920010000) this.log(`debug: drop ${d.id} ${d.oid} owner ${d.owner} type ${d.type} at ${d.x},${d.y}; me ${Math.round(this.body?.x)},${Math.round(this.body?.y)}`); else if (process.env.VB_DEBUG && (d.id === 4001007 || d.id === 4001008)) this.log(`debug: ${d.id === 4001008 ? 'pass' : 'coupon'} drop ${d.oid} owner ${d.owner} type ${d.type} at ${d.x},${d.y}; me ${Math.round(this.body?.x)},${Math.round(this.body?.y)} party ${this.party?.id}`); }
   on_removeDrop(oid, anim, by) { const d = this.drops.get(oid); if (process.env.VB_DEBUG && (d?.id === 4001007 || d?.id === 4001008)) this.log(`debug: ${d.id === 4001008 ? 'pass' : 'coupon'} ${oid} gone (anim ${anim}, by ${by}${by === this.charId ? ' = me' : ''})`); this.drops.delete(oid); }
   /** INVENTORY_OPERATION: items added, counted, moved or gone (worn ones at negative slots). */
   on_inventory(ops) {
     const inv = this.inventory;
     if (!inv) return;
+    // (something put on or taken off: its speed and jump with it)
+    if (ops.some((o) => o.pos < 0 || o.to < 0)) setTimeout(() => this.applyMoveStats(), 0);
     const at = (tab, pos) => (pos < 0 ? inv.equipped : (inv[tab] ??= {}));
     for (const o of ops) {
       if (o.mode === 0) at(o.tab, o.pos)[o.pos] = { ...o.item, pos: o.pos };
@@ -299,6 +304,26 @@ export class Bot {
       if (inp.dir === toward || inp.jump) return { ...inp, dir: 0, jump: false };
     }
     return inp;
+  }
+
+  /**
+   * Speed and jump as the game works them out: 100 plus what the worn items give (plus a buff's), held to 80-140 and
+   * 80-123; 1 is 100%.
+   */
+  moveStats() {
+    const c = this.combat;
+    const speed = Math.max(80, Math.min(140, 100 + c.worn('speed') + (this.buffSpeed || 0)));
+    const jump = Math.max(80, Math.min(123, 100 + c.worn('jump') + (this.buffJump || 0)));
+    return { speed: speed / 100, jump: jump / 100 };
+  }
+  /** The body moves by them (the walker plans again with the ways that fit them). */
+  applyMoveStats() {
+    if (!this.body) return;
+    const m = this.moveStats();
+    if (this.body.speed === m.speed && this.body.jump === m.jump) return;
+    this.body.speed = m.speed; this.body.jump = m.jump;
+    if (this.walker?.state === 'walking') this.walker.path = null;
+    if (process.env.VB_DEBUG) this.log(`debug: speed ${Math.round(m.speed * 100)}%, jump ${Math.round(m.jump * 100)}%`);
   }
 
   /** Where the bot is, for the page. */

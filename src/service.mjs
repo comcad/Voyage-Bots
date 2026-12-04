@@ -104,7 +104,8 @@ export class BotService {
       homeMap, channel: Math.max(0, Number(spec.channel) || 0),
       helpWith: spec.helpWith || 'anyone',
     };
-    def.setup = makeSetup({ cls, level, job, map: homeMap, potions: def.role === 'helper' ? 150 : 0 });
+    // (helpers, and some of the others, wear the pieces that give jump: a party quest's climbs ask for it)
+    def.setup = makeSetup({ cls, level, job, map: homeMap, potions: def.role === 'helper' ? 150 : 0, mobility: def.role === 'helper' || Math.random() < 0.3, gender });
     // its look as chosen goes on as its own gear's first layer: the creation clothes stay in the bag
     const added = this.store.add(def);
     const bot = new Bot(added, this);

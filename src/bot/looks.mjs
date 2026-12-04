@@ -163,6 +163,32 @@ function gearFor(cls, job, level, stats) {
   return { equipped: out, weapon, ammo: (weapon && AMMO_FOR[weapon.kind]) || b?.ammo || null };
 }
 
+/**
+ * The pieces a player gathers for the jumping a party quest asks (and a little speed): ordinary gear, no event or
+ * time-limited items, each by its level taking its slot's place (pants only under a top, not over an overall).
+ */
+const MOBILITY = [
+  { id: 1072264, lv: 21 },              // Silver Strap Shoes: jump +5
+  { id: 1012109, lv: 25 },              // Crying Mask: jump +5
+  { id: 1060129, lv: 40, gender: 0 },   // Stirgeman Utility Pants Mk III: speed +5, jump +3
+  { id: 1061151, lv: 40, gender: 1 },   // Stirgeman Utility Skirt Mk III: speed +5, jump +3
+  { id: 1002006, lv: 42 },              // Bone Helm: speed +8, jump +5
+  { id: 1102056, lv: 42 },              // Icarus Cape (3): jump +5
+  { id: 1032050, lv: 45 },              // Snail's Eye: speed +2, jump +3
+];
+/** A worn list with the jump pieces its level allows in place of what it had in their slots (its cash items stay). */
+export function withMobility(equipped = [], level = 1, gender = 0) {
+  const cash = new Set(equipIndex().filter((e) => e.cash).map((e) => e.id)), kind = (id) => Math.floor(id / 10000);
+  const out = [...equipped];
+  const overall = out.some((id) => kind(id) === 105 && !cash.has(id));
+  for (const m of MOBILITY) {
+    if (m.lv > level || (m.gender !== undefined && m.gender !== gender) || (kind(m.id) === 106 && overall)) continue;
+    const i = out.findIndex((id) => kind(id) === kind(m.id) && !cash.has(id));
+    if (i >= 0) out[i] = m.id; else out.push(m.id);
+  }
+  return out;
+}
+
 /** What each ranged weapon kind shoots: bows arrows for bows, crossbows their own arrows, claws stars, guns bullets. */
 const AMMO_FOR = { 145: 2060000, 146: 2061000, 147: 2070000, 149: 2330000 };
 /** Is this item something a weapon shoots (arrows, stars, bullets)? */
@@ -178,7 +204,7 @@ export const ammoItems = (weaponId) => ammoBag(weaponId && AMMO_FOR[Math.floor(w
  * Everything the server's bot setup sets for a new bot: its level, job, stats (spent the way that class spends them),
  * HP and MP, gear, potions (and stars, arrows or bullets), mesos, and the map it starts on.
  */
-export function makeSetup({ cls = 'beginner', level = 1, job = null, map = 100000000, potions = 0 }) {
+export function makeSetup({ cls = 'beginner', level = 1, job = null, map = 100000000, potions = 0, mobility = false, gender = 0 }) {
   level = Math.max(1, Math.min(200, Math.round(level)));
   job ??= jobFor(cls, level);
   const c = CLASSES[cls] || CLASSES.beginner;
@@ -198,7 +224,7 @@ export function makeSetup({ cls = 'beginner', level = 1, job = null, map = 10000
   items.push({ id: hpPot, count: potions ? potions + rnd(50) : 30 + rnd(70) }, { id: mpPot, count: potions ? Math.round(potions / 2) + rnd(30) : 20 + rnd(60) });
   items.push(...ammoBag(gear.ammo));
   if (chance(0.6)) items.push({ id: 3010000, count: 1 });   // the Relaxer chair
-  return { level, job, ...stats, maxHp, maxMp, ap: 0, sp: 0, meso: 1000 * level + rnd(5000 * level), map, equipped: gear.equipped, items, skills: skillsFor(cls, job, level) };
+  return { level, job, ...stats, maxHp, maxMp, ap: 0, sp: 0, meso: 1000 * level + rnd(5000 * level), map, equipped: mobility ? withMobility(gear.equipped, level, gender) : gear.equipped, items, skills: skillsFor(cls, job, level) };
 }
 
 /** The attack skills a character of this class has by its level (first job's, at the levels a player would have them). */

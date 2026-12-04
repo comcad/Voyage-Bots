@@ -15,7 +15,7 @@ export const Fighting = (Base) => class extends Base {
    * shoots, also one on a ledge it can't walk to but can shoot from a floor it can (counted a little further).
    */
   pickMob(filter = () => true) {
-    const b = this.body, nav = navFor(this.map), from = nav.platformAt(b.fh);
+    const b = this.body, nav = navFor(this.map, this.body), from = nav.platformAt(b.fh);
     if (from === undefined) return null;
     const reach = nav.reachable(from), shoots = this.shoots();
     let best = null, bd = Infinity;
@@ -29,7 +29,7 @@ export const Fighting = (Base) => class extends Base {
   }
 
   /** Is the monster on a floor we can get to? */
-  walkable(m, nav = navFor(this.map), reach = null) {
+  walkable(m, nav = navFor(this.map, this.body), reach = null) {
     const f = m.fh || this.map.fh.below(m.x, m.y - 5, 60);
     if (!f) return false;
     reach ??= nav.reachable(nav.platformAt(this.body.fh));
@@ -45,7 +45,7 @@ export const Fighting = (Base) => class extends Base {
    */
   firingSpot(m) {
     if (!this.shoots()) return null;
-    const nav = navFor(this.map), from = nav.platformAt(this.body.fh);
+    const nav = navFor(this.map, this.body), from = nav.platformAt(this.body.fh);
     if (from === undefined) return null;
     const mb = m.box();
     let best = null, bd = Infinity;
@@ -68,7 +68,7 @@ export const Fighting = (Base) => class extends Base {
    * its middle and how many. `pick` chooses one of the best few (so a party spreads out).
    */
   campSpots() {
-    const nav = navFor(this.map), from = nav.platformAt(this.body.fh);
+    const nav = navFor(this.map, this.body), from = nav.platformAt(this.body.fh);
     const reach = from !== undefined ? nav.reachable(from) : null;
     const by = new Map();
     for (const s of this.map.mobSpawns) {
@@ -89,7 +89,7 @@ export const Fighting = (Base) => class extends Base {
    * when it couldn't get there (twice running), so the caller can pick another.
    */
   *camp(spot, most = 30) {
-    const nav = navFor(this.map);
+    const nav = navFor(this.map, this.body);
     let t = 0, empty = 0;
     // (misses count across calls: a long walk that fails runs out one call's time on its own)
     if (this.campAt !== spot.platform) { this.campAt = spot.platform; this.campMiss = 0; }
@@ -159,7 +159,7 @@ export const Fighting = (Base) => class extends Base {
       const dx = m.x - this.body.x, inReach = !!this.body.fh && !this.body.ladder && Math.abs(dx) <= (ranged ? 380 : 62) && Math.abs(m.y - this.body.y) < 60;
       if (!inReach) {
         // on another platform: there first, on one plan (re-aimed every second, a long way up ropes never gets done)
-        const nav = navFor(this.map), mf = m.fh || this.map.fh.below(m.x, m.y - 5, 60);
+        const nav = navFor(this.map, this.body), mf = m.fh || this.map.fh.below(m.x, m.y - 5, 60);
         if (mf && this.body.fh && nav.platformAt(mf) !== nav.platformAt(this.body.fh) && Math.hypot(m.x - this.body.x, m.y - this.body.y) > 150) {
           const t0 = this.body.now, ok = yield* this.walk(m.x, m.y, 40, 30);
           t += (this.body.now - t0) / 1000;
@@ -194,17 +194,43 @@ export const Fighting = (Base) => class extends Base {
    * with it as the game sends one for each reactor an attack reaches; until it has gone through its states.
    */
   *breakReactor(r, most = 30) {
-    const bot = this.bot, c = bot.combat, b = this.body;
-    let t = 0, missed = 0;
+    const bot = this.bot, c = bot.combat, b = this.body, k = r.kind;
+    const box = { left: r.x + k.box.lt[0], right: r.x + k.box.rb[0], top: r.y + k.box.lt[1], bottom: r.y + k.box.rb[1] };
+    // where to stand: on the floor under it (or the nearest one under it), beside it
+    const floor = this.map.fh.below(r.x, r.y - 2, 160);
+    const floorY = floor ? floor.y1 + ((floor.y2 - floor.y1) * (r.x - floor.x1)) / ((floor.x2 - floor.x1) || 1) : r.y;
+    const jumpUp = (555 * (b.jump || 1)) ** 2 / 4000;
+    // (one with no floor near enough under it for even a jump's attack to reach is not for it)
+    if (!floor || box.bottom < floorY - 70 - jumpUp) return false;
+    let t = 0, missed = 0, walks = 0;
     while (t < most && bot.reactors.get(r.oid) && !reactorDone(r)) {
-      if (Math.abs(b.x - r.x) > 50 || Math.abs(b.y - r.y) > 45 || !b.fh || b.ladder) {
-        const side = b.x < r.x ? -1 : 1, spot = this.spotNear(r.x + side * 32, r.y, 22) || { x: r.x + side * 32, y: r.y };
+      const side = b.x < r.x ? -1 : 1;
+      if (Math.abs(b.x - r.x) > 55 || Math.abs(b.y - floorY) > 12 || !b.fh || b.ladder) {
+        if (++walks > 4) return false;
+        const spot = this.spotNear(r.x + side * 30, floorY, 20) || { x: r.x + side * 30, y: floorY };
         // (the walk there doesn't count against the time at the box: a far one takes as long as it takes)
         const ok = yield* this.walk(spot.x, spot.y, 8, 120);
         if (!ok && ++missed >= 2) return false;
         continue;
       }
       if ((r.x > b.x) !== b.facingRight) { yield* this.face(r.x); t += 0.1; }
+      // within a standing attack's reach (70 up); else, no higher than a jump takes it, an attack at the jump's top
+      const reach = c.reach(c.style()?.kind || 'melee');
+      const standing = Math.max(box.left, reach.x1) < Math.min(box.right, reach.x2) && Math.max(box.top, reach.top) < Math.min(box.bottom, reach.bottom);
+      if (!standing && box.bottom < b.y - 70 && box.bottom > b.y - 70 - jumpUp) {
+        if (!c.ready) { t += yield {}; continue; }
+        yield { jump: true };
+        let u = 0; while (!b.fh && b.vy < -60 && u < 1) u += yield {};
+        t += u;
+        if (b.fh || !c.swing({ air: true })) continue;
+        const was = r.state;
+        bot.ch?.hitReactor(r.oid, b.x < r.x ? 0 : 1, c.lastStance ?? 5, 0);
+        let w = 0; while ((r.state === was || !b.fh) && w < 1.5 && bot.reactors.get(r.oid)) w += yield {};
+        t += w;
+        if (process.env.VB_DEBUG) bot.log(`debug: hit reactor ${r.id} at ${r.x},${r.y} with a jump: state ${was} -> ${bot.reactors.get(r.oid) ? r.state : 'gone'} (of ${r.kind.hits})`);
+        continue;
+      }
+      if (!standing) { if (++missed >= 3) return false; t += yield {}; continue; }
       if (c.ready && c.swing()) {
         const was = r.state;
         bot.ch?.hitReactor(r.oid, b.x < r.x ? 0 : 1, c.lastStance ?? 5, 0);
@@ -217,18 +243,55 @@ export const Fighting = (Base) => class extends Base {
     return !bot.reactors.get(r.oid) || reactorDone(r);
   }
 
-  /** Puts an item down on a reactor that takes one: standing over its box, dropped from the bag. */
+  /**
+   * Takes a reactor through its states the way each asks: the item put down on it where a state waits for one, a hit
+   * where a state has no event of its own (the server moves those on by hits); until `until()`, it is gone, or an
+   * item it wants isn't to hand.
+   */
+  *workReactor(r, { until = () => false, most = 180 } = {}) {
+    const bot = this.bot, c = bot.combat, b = this.body, t0 = b.now;
+    while ((b.now - t0) / 1000 < most && bot.reactors.get(r.oid) && !until()) {
+      const st = r.kind.states[r.state], before = r.state;
+      if (st?.type === 100) {
+        if (bot.count(st.item) < (st.qty || 1)) return false;
+        yield* this.dropOnReactor(r, st.item, 30);
+        let w = 0; while (r.state === before && w < 7 && !until()) w += yield {};
+        if (process.env.VB_DEBUG) bot.log(`debug: put ${st.item} on reactor ${r.id}: state ${before} -> ${r.state}`);
+        if (r.state === before) return false;
+        continue;
+      }
+      if (Math.abs(b.x - r.x) > 50 || !b.fh) { if (!(yield* this.walk(r.x + (b.x < r.x ? -30 : 30), r.y, 8, 30))) return false; continue; }
+      if ((r.x > b.x) !== b.facingRight) yield* this.face(r.x);
+      let w = 0; while (!c.ready && w < 2) w += yield {};
+      if (!c.swing()) { yield {}; continue; }
+      bot.ch?.hitReactor(r.oid, b.x < r.x ? 0 : 1, c.lastStance ?? 5, 0);
+      w = 0; while (r.state === before && w < 1.5) w += yield {};
+      if (process.env.VB_DEBUG) bot.log(`debug: hit reactor ${r.id} to work it: state ${before} -> ${r.state}`);
+    }
+    return true;
+  }
+
+  /**
+   * Puts an item down on a reactor that takes one: standing over the box of the state that wants it, as many as that
+   * state names, dropped from the bag in one go.
+   */
   *dropOnReactor(r, itemId, most = 30) {
-    const bot = this.bot, b = this.body, k = r.kind;
-    const x = r.x + Math.round(((k.lt?.[0] ?? -30) + (k.rb?.[0] ?? 30)) / 2);
+    const bot = this.bot, b = this.body, k = r.kind, st = k.states[r.state];
+    const lt = st?.lt || k.lt, rb = st?.rb || k.rb, qty = st?.item === itemId ? st.qty || 1 : 1;
+    const x = r.x + Math.round(((lt?.[0] ?? -30) + (rb?.[0] ?? 30)) / 2);
     if (!(yield* this.walk(x, r.y, 6, most))) return false;
     const it = bot.combat.find(Math.floor(itemId / 1000000), (id) => id === itemId);
-    if (!it) return false;
+    if (!it || (it.qty || 1) < qty) return false;
     yield* this.wait(rand(0.3, 0.8));
-    bot.ch?.moveItem(Math.floor(itemId / 1000000), it.slot, 0, 1);
-    bot.log(`put ${itemId} down on the reactor at ${r.x},${r.y}`);
-    let w = 0; while (r.state === 0 && w < 3) w += yield {};
-    return r.state !== 0;
+    // (on its feet, and the server told where: an item falls from where the server last heard the player was)
+    let u = 0; while ((!b.fh || b.ladder) && u < 1.5) u += yield {};
+    b.flush();
+    yield* this.wait(0.3);
+    const before = r.state;
+    bot.ch?.moveItem(Math.floor(itemId / 1000000), it.slot, 0, qty);
+    bot.log(`put ${qty} of ${itemId} down on the reactor at ${r.x},${r.y}`);
+    let w = 0; while (r.state === before && w < 3) w += yield {};
+    return r.state !== before;
   }
 
   /** Picks up what lies near that we may take (`dy`: how far above or below; `only`: just what this test passes). */

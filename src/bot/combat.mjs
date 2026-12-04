@@ -150,11 +150,13 @@ export class Combat {
   }
 
   get ready() { return this.bot.body.now >= this.busyUntil && !this.bot.body.dead && !this.bot.body.ladder && !!this.bot.body.fh; }
+  /** Ready to attack in the air (a jump's attack: the game allows one off a jump, not off a rope). */
+  get readyInAir() { return this.bot.body.now >= this.busyUntil && !this.bot.body.dead && !this.bot.body.ladder; }
 
   /** One plain attack at what is in reach (sent even at nothing, as a swing is); the pose's length, or 0 if it can't. */
-  swing() {
+  swing({ air = false } = {}) {
     const bot = this.bot, b = bot.body, s = this.style();
-    if (!s || !this.ready) return 0;
+    if (!s || !(air ? this.readyInAir : this.ready)) return 0;
     const d = s.data, lines = d ? d.lines : 1;
     const hit = this.targets(s.kind, d ? d.mobs : 1, d?.range || 0), t = hit[0];
     // each line's maximum, by the game's rule for the attack (a skill's damage % over the plain maximum, Lucky Seven's
@@ -169,7 +171,9 @@ export class Combat {
     bot.ch?.attack(s.kind, { targets, lines, skill: s.skill || 0, stance: this.lastStance, facingLeft: !b.facingRight, speed: s.speed, pos: b.pos });
     // the server answers every hit on a living monster with its HP bar; one hit six times without a word is no longer
     // there (its end was missed), and is forgotten
+    // (a boss has no HP bar per hit: its bar moves only with each whole hundredth of its HP, so it is never forgotten so)
     for (const m of hit) {
+      if (m.kind?.boss) continue;
       m.unanswered = (m.unanswered || 0) + 1;
       if (m.unanswered >= 6) { bot.mobs.killed(m.oid); if (process.env.VB_DEBUG) bot.log(`debug: forgot monster ${m.oid} (${m.id}) at ${Math.round(m.x)},${Math.round(m.y)}: six hits, no HP bar`); }
     }
@@ -239,8 +243,10 @@ export class Combat {
     const bot = this.bot, s = bot.stats, b = bot.body, now = b.now;
     if (b.dead) return;
     if (now - this.potionAt > 900) {
-      // (a party-quest helper drinks sooner: its dying can end the quest for everyone)
-      if (s.maxHp && s.hp < s.maxHp * (this.bot.def.role === 'helper' ? 0.6 : 0.45)) {
+      // (a party-quest helper drinks sooner: its dying can end the quest for everyone; with a boss about, sooner still,
+      // as one of its blows can take more than half)
+      const boss = [...bot.mobs.values()].some((m) => m.kind?.boss);
+      if (s.maxHp && s.hp < s.maxHp * (boss ? 0.8 : this.bot.def.role === 'helper' ? 0.6 : 0.45)) {
         const pot = this.find(2, (id) => HP_POTIONS.has(id));
         if (pot) { bot.ch?.useItem(pot.slot, pot.id); this.potionAt = now; this.usedOne(pot); return; }
       }
@@ -275,13 +281,16 @@ export class Combat {
     const bot = this.bot, b = bot.body, now = Date.now();
     const partyIds = new Set(bot.party?.members?.map((m) => m.id) || []);
     // (what a bot left for someone a moment ago stays theirs: its own drops for anyone, the others' unless left for it)
-    const gifts = [];
-    for (const o of bot.service?.bots?.values?.() || []) { const l = o.brain?.leftFor; if (l && now < l.until && (o === bot || l.to !== bot.charId)) gifts.push(l); }
+    const gifts = [], forMe = [];
+    for (const o of bot.service?.bots?.values?.() || []) { const l = o.brain?.leftFor; if (l && now < l.until) (o !== bot && l.to === bot.charId ? forMe : gifts).push(l); }
+    const near = (d, l) => Math.abs(d.x - l.x) < 150 && Math.abs(d.y - l.y) < 80;
     const out = [];
     for (const d of bot.drops.values()) {
       // (one it has failed to reach or pick up three times is left alone)
       if (Math.abs(d.x - b.x) > range || Math.abs(d.y - b.y) > dy || bot.brain?.noLoot?.has(d.id) || (d.tried || 0) > 2) continue;
-      if (gifts.some((l) => Math.abs(d.x - l.x) < 150 && Math.abs(d.y - l.y) < 80)) continue;
+      if (gifts.some((l) => near(d, l))) continue;
+      // (what a player put down - on a reactor, for someone - is theirs: only what was left for this bot is taken)
+      if (d.playerDrop && d.dropper !== bot.charId && !forMe.some((l) => near(d, l))) continue;
       const mine = d.owner === bot.charId || d.type >= 2 || (d.type === 1 && (partyIds.has(d.owner) || d.owner === bot.party?.id)) || now - d.seen > 15000;
       if (mine) out.push(d);
     }
@@ -291,7 +300,7 @@ export class Combat {
   /** Picks up a drop standing at it. */
   pickup(d) {
     const b = this.bot.body;
-    if (process.env.VB_DEBUG && (d.id === 4001007 || d.id === 4001008)) this.bot.log(`debug: pickup ${d.oid} at ${d.x},${d.y} from ${Math.round(b.x)},${Math.round(b.y)}`);
+    if (process.env.VB_DEBUG && d.id >= 4001000 && d.id < 4002000) this.bot.log(`debug: pickup ${d.oid} at ${d.x},${d.y} from ${Math.round(b.x)},${Math.round(b.y)}`);
     if (Math.abs(d.x - b.x) < 30 && Math.abs(d.y - b.y) < 40) { this.bot.ch?.pickup(d.oid, b.pos); d.tried = (d.tried || 0) + 1; return true; }
     d.tried = (d.tried || 0) + 1;
     return false;

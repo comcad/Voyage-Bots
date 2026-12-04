@@ -8,6 +8,7 @@ import { line, asks } from './chat.mjs';
 import { pqFor } from '../pq/index.mjs';
 import '../pq/kpq.mjs';
 import '../pq/lpq.mjs';
+import '../pq/opq.mjs';
 
 /** Orders any role takes: a plan that runs instead of the role's own until it ends. */
 const Orders = (Base) => class extends Base {
@@ -50,7 +51,9 @@ const Orders = (Base) => class extends Base {
         // gone from the map: through the portal they were standing at, or to their map as the party sees it
         lostFor += yield* this.waitFor(0.4);
         const member = bot.party?.members?.find((m) => m.name.toLowerCase() === name.toLowerCase());
-        if (lastSeen && lastSeen.map === this.map.id && Date.now() - lastSeen.at < 15000) {
+        // (not where a party quest's doors are scripts: there the party list says which room they went into, while where
+        // they were last seen can be a door they only walked past)
+        if (lastSeen && lastSeen.map === this.map.id && Date.now() - lastSeen.at < 15000 && !pqFor(this.map.id)?.hasWays) {
           const portal = this.map.portals.filter((p) => p.pn && (p.tm !== 999999999 || p.script)).map((p) => ({ p, d: Math.hypot(p.x - lastSeen.x, p.y - lastSeen.y) })).sort((a, b) => a.d - b.d)[0];
           lastSeen = null;
           if (portal && portal.d < 120) {
@@ -68,6 +71,9 @@ const Orders = (Base) => class extends Base {
             continue;
           }
           bot.setActivity(`going after ${name}`);
+          // (a party quest's own doors first, where its map data has none)
+          const way = pqFor(this.map.id)?.wayTo(member.map);
+          if (way) { if (!(yield* this.takePortal(way))) yield* this.wait(3); continue; }
           if (!(yield* this.travel(member.map))) yield* this.wait(3);
           continue;
         }

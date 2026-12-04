@@ -48,10 +48,13 @@ export function* giveItems(brain, lead, itemId, word = 'pass') {
     const spot = brain.spotNear(o.x, o.y, 30) || { x: o.x, y: o.y };
     const there = yield* brain.walk(spot.x, spot.y, 15, 30);
     // (a leader it can't get to, below a drop it can't climb back from, is given them later)
-    if (Math.abs(brain.body.x - o.x) > 80 || Math.abs(brain.body.y - o.y) > 60) { if (!there) return; continue; }
+    if (Math.abs(brain.body.x - o.x) > 80 || Math.abs(brain.body.y - o.y) > 60) { if (!there) { yield* brain.wait(rand(1, 2)); return; } continue; }
     const it = bot.combat.find(tab, (id) => id === itemId);
     if (!it) break;
     const n = it.qty || 1, what = `${n} ${plural(word, n)}`;
+    // (from where it stands now, as the server hears it: an item falls from the player's last known place)
+    brain.body.flush();
+    yield* brain.wait(0.3);
     bot.ch?.moveItem(tab, it.slot, 0, n);
     brain.leftFor = { x: brain.body.x, y: brain.body.y, until: Date.now() + 60000, to: lead.id };
     bot.log(`dropped ${what} for ${lead.name}`);

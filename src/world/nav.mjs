@@ -10,7 +10,7 @@ import { Body } from './body.mjs';
 
 const STEP = 1 / 30;            // the physics step used to try the moves (s)
 const SAMPLE = 30;              // how far apart takeoff points are tried along a platform (px)
-const WALK = PHYS.walk;         // walking speed at 100% (px/s)
+const WALK = PHYS.walk;         // walking speed at 100% (px/s); times the graph's speed
 
 /** The platform id of every floor: floors chained by prev/next that you walk between without leaving the ground. */
 function platforms(fh) {
@@ -32,8 +32,10 @@ function platforms(fh) {
 }
 
 export class NavGraph {
-  constructor(map) {
+  /** `move`: the speed and jump (1 = 100%) of the body the ways are tried with: a higher jump finds more of them. */
+  constructor(map, move = { speed: 1, jump: 1 }) {
     this.map = map;
+    this.move = move;
     const p = platforms(map.fh);
     this.platformOf = p.of;
     this.platforms = p.list;
@@ -46,7 +48,7 @@ export class NavGraph {
   platformAt(f) { return f ? this.platformOf.get(f.id) : undefined; }
 
   /** A silent body (nothing is sent) standing on the floor at x of platform p. */
-  body() { const b = new Body(this.map, () => {}); b.silent = true; return b; }
+  body() { const b = new Body(this.map, () => {}); b.silent = true; b.speed = this.move.speed; b.jump = this.move.jump; return b; }
 
   /** Runs a body from its state with these keys (the first step's extras once) until it lands; null if it never does. */
   fly(b, first, held, most = 4) {
@@ -96,8 +98,8 @@ export class NavGraph {
           // (only with room behind for a run-up)
           const back = x - dir * 30;
           if (back >= p.x1 + 2 && back <= p.x2 - 2) {
-            const run = this.fly(at(dir * WALK), { jump: true, dir }, { dir });
-            if (run) this.add(p.id, x, run, 'run', dir, 0.15, { again: same(dir * WALK, { jump: true, dir }, { dir }) });
+            const run = this.fly(at(dir * WALK * this.move.speed), { jump: true, dir }, { dir });
+            if (run) this.add(p.id, x, run, 'run', dir, 0.15, { again: same(dir * WALK * this.move.speed, { jump: true, dir }, { dir }) });
           }
         }
         // a down-jump
@@ -110,7 +112,7 @@ export class NavGraph {
         const endX = dir < 0 ? p.x1 + 2 : p.x2 - 2;
         const f = p.floors.find((q) => endX >= q.x1 && endX <= q.x2);
         if (!f || endX < fh.wallL || endX > fh.wallR) continue;
-        const b = this.body(); b.placeAt(endX, fh.constructor.yAt(f, endX)); b.fh = f; b.vx = dir * WALK;
+        const b = this.body(); b.placeAt(endX, fh.constructor.yAt(f, endX)); b.fh = f; b.vx = dir * WALK * this.move.speed;
         // walk until off, then keep holding the way
         let left = 0.5;
         while (left > 0 && b.fh) { b.step(STEP, { dir }); left -= STEP; }
@@ -176,7 +178,7 @@ export class NavGraph {
             if (y < l.y1 - 10 || y > l.y2 + 90) continue;
             for (const running of stand ? [true] : run ? [false] : [false, true]) {
               if (running && !(x - dir * 30 >= p.x1 + 2 && x - dir * 30 <= p.x2 - 2)) continue;
-              const g = this.body(); g.placeAt(x, y); g.fh = f; if (running) g.vx = dir * WALK;
+              const g = this.body(); g.placeAt(x, y); g.fh = f; if (running) g.vx = dir * WALK * this.move.speed;
               let t = 0, inp = { up: true, jump: true, dir };
               for (; t < 1.5 && !g.ladder; t += STEP) { g.step(STEP, inp); inp = { up: true, dir }; if (g.fh && t > 0.05) break; }
               if (g.ladder !== l) continue;
@@ -191,7 +193,7 @@ export class NavGraph {
         // can it get on at all?
         const side = en.how === 'side', x0 = side ? en.fx : l.x;
         const g = this.body(); g.placeAt(x0, fh.constructor.yAt(en.f, x0)); g.fh = en.f;
-        if (en.run) g.vx = en.sdir * WALK;
+        if (en.run) g.vx = en.sdir * WALK * this.move.speed;
         let t = 0, inp = en.how === 'down' ? { down: true } : en.how === 'up' ? { up: true } : side ? { up: true, jump: true, dir: en.sdir } : { up: true, jump: true };
         for (; t < 2 && !g.ladder; t += STEP) { g.step(STEP, inp); inp = en.how === 'down' ? { down: true } : side ? { up: true, dir: en.sdir } : { up: true }; if (g.fh && t > 0.05 && en.how !== 'up') break; }
         if (g.ladder !== l) continue;
@@ -249,8 +251,11 @@ export class NavGraph {
       if (d > (dist.get(key) ?? Infinity)) continue;
       if (p === to) { goal = key; break; }
       for (const e of this.out[p]) {
+        // (a minute on, a failure is forgotten: one bad try, by any of the bots sharing this graph, doesn't shut a
+        // way for good)
+        if (e.fails && Date.now() - e.failAt > 60000) e.fails = 0;
         if ((e.fails || 0) >= 3) continue;   // tried and failed too often: left out
-        const nd = d + Math.abs(e.fx - x) / WALK + e.cost + (e.fails || 0) * 5;
+        const nd = d + Math.abs(e.fx - x) / (WALK * this.move.speed) + e.cost + (e.fails || 0) * 5;
         const nk = `e${e.idx}`;
         if (nd < (dist.get(nk) ?? Infinity)) { dist.set(nk, nd); prev.set(nk, [key, e]); heap.push([nd, nk, e.to, e.tx]); }
       }
@@ -263,7 +268,7 @@ export class NavGraph {
   }
 
   /** A way taken that didn't land where it should: it costs more from now on, and after three it is left out. */
-  failed(e) { e.fails = (e.fails || 0) + 1; }
+  failed(e) { e.fails = (e.fails || 0) + 1; e.failAt = Date.now(); }
   /** One that worked takes a failure back. */
   worked(e) { if (e.fails) e.fails--; }
 
@@ -282,7 +287,13 @@ export class NavGraph {
 }
 
 const graphs = new Map();
-export function navFor(map) {
-  if (!graphs.has(map.id)) graphs.set(map.id, new NavGraph(map));
-  return graphs.get(map.id);
+/**
+ * The ways round a map for a body of this speed and jump (`who`: a Body, or { speed, jump }; 100% each when left out),
+ * built the first time they are asked for and kept.
+ */
+export function navFor(map, who = null) {
+  const speed = Math.round((who?.speed ?? 1) * 100) / 100, jump = Math.round((who?.jump ?? 1) * 100) / 100;
+  const key = `${map.id}:${speed}:${jump}`;
+  if (!graphs.has(key)) graphs.set(key, new NavGraph(map, { speed, jump }));
+  return graphs.get(key);
 }

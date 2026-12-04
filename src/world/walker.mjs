@@ -17,7 +17,7 @@ export class Walker {
     this.lastProgress = 0; this.best = Infinity; this.replans = 0;
   }
 
-  get nav() { return navFor(this.body.map); }
+  get nav() { return navFor(this.body.map, this.body); }
 
   /** Sets off for (x, y): the floor at or under it. `near`: how close counts as there. */
   goTo(x, y, near = 8) {

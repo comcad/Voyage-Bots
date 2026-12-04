@@ -93,7 +93,7 @@ export class Brain {
   }
   /** A random spot on the floors you can reach from here, away from the map's edges. */
   randomSpot(minDist = 60) {
-    const nav = navFor(this.map), from = nav.platformAt(this.body.fh);
+    const nav = navFor(this.map, this.body), from = nav.platformAt(this.body.fh);
     if (from === undefined) return null;
     const reach = [...nav.reachable(from)].map((i) => nav.platforms[i]).filter((p) => p.len >= 30);
     if (!reach.length) return null;
@@ -222,7 +222,8 @@ export class Brain {
     } else if (name === 'whisper') {
       this.heard(a[0].from, a[0].text, 'whisper');
     } else if (name === 'groupChat') {
-      if (a[0].mode === 1) this.heard(a[0].name, a[0].text, 'party');
+      // (the last few kept: a party quest's stage reads the leader's word on how a try went)
+      if (a[0].mode === 1) { this.partySaid = [...(this.partySaid || []).slice(-9), { name: a[0].name, text: a[0].text, at: Date.now() }]; this.heard(a[0].name, a[0].text, 'party'); }
     } else if (name === 'partyInvite') {
       this.invited(a[0]);
     } else if (name === 'party') {

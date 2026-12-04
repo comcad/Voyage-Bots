@@ -563,8 +563,17 @@ const opq = {
       }
       const boss = [...bot.mobs.values()].find((m) => m.kind?.boss && !bot.combat.deadly(m));
       if (boss) {
-        // (Papa Pixie: in at full health, as his blows and his summons take a lot)
-        if (bot.stats.maxHp && bot.stats.hp < bot.stats.maxHp * 0.7) { bot.setActivity('OPQ: healing up for Papa Pixie'); yield* brain.wait(1); continue; }
+        // (Papa Pixie: in at good health, as his blows and his summons take a lot; under half, a step back from him to
+        // drink before going in again)
+        const hpPart = bot.stats.maxHp ? bot.stats.hp / bot.stats.maxHp : 1;
+        if (hpPart < 0.5 && Math.abs(boss.x - brain.body.x) < 300) {
+          bot.setActivity('OPQ: stepping back from Papa Pixie');
+          const away = brain.spotNear(brain.body.x + (boss.x > brain.body.x ? -320 : 320), brain.body.y, 60);
+          if (away) yield* brain.walk(away.x, away.y, 20, 4);
+          yield* brain.wait(1.5);
+          continue;
+        }
+        if (hpPart < 0.7) { bot.setActivity('OPQ: healing up for Papa Pixie'); yield* brain.wait(1); continue; }
         const m = brain.pickMob((x) => x === boss) || brain.pickMob();
         if (m) { bot.setActivity(m.kind?.boss ? 'OPQ: Papa Pixie' : 'OPQ: Papa Pixie\'s summons'); yield* brain.fight(m, 30); yield* brain.loot(450); continue; }
       }

@@ -11,6 +11,7 @@ import { serverApi } from '../serverapi.mjs';
 import { MobField } from '../world/mobs.mjs';
 import { Combat } from './combat.mjs';
 import { reactorKind } from '../world/reactors.mjs';
+import { pqFor } from '../pq/index.mjs';
 
 const LOG_KEEP = 200;
 
@@ -168,9 +169,18 @@ export class Bot {
    * as happens when its revive fails part way; after that, out and back in, as a player does (dead at login is
    * revived in town).
    */
-  reviveSoon(ms, tries = 3) {
+  reviveSoon(ms, tries = 3, since = Date.now()) {
     setTimeout(() => {
       if (this.state !== 'online' || !this.body?.dead) return;
+      // (in a party quest, getting up takes you out of it, and with too few left the quest ends for everyone: a helper
+      // lies where it fell while the leader is still in the quest, as players do, for up to 20 minutes)
+      const p = this.party, leaderMap = p?.members?.find((m) => m.id === p.leader)?.map;
+      if (p && p.leader !== this.charId && this.map && pqFor(this.map.id) && leaderMap && pqFor(leaderMap)?.quest === pqFor(this.map.id).quest && Date.now() - since < 20 * 60000) {
+        if (!this.waitingDead) { this.waitingDead = true; this.log('dead in the party quest: waiting for the party before getting up'); }
+        this.reviveSoon(5000, tries, since);
+        return;
+      }
+      this.waitingDead = false;
       if (tries < 1) { this.log('still dead after three tries to revive; logging out and back in', 'warn'); this.service?.relog?.(this.id); return; }
       this.ch?.respawn();
       this.reviveSoon(12000, tries - 1);

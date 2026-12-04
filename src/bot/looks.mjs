@@ -222,6 +222,8 @@ export function makeSetup({ cls = 'beginner', level = 1, job = null, map = 10000
   const hpPot = level < 20 ? 2000000 : level < 40 ? 2000001 : 2000002, mpPot = level < 30 ? 2000003 : 2000006;
   // (`potions`: at least that many HP potions, as a player brings to a party quest)
   items.push({ id: hpPot, count: potions ? potions + rnd(50) : 30 + rnd(70) }, { id: mpPot, count: potions ? Math.round(potions / 2) + rnd(30) : 20 + rnd(60) });
+  // (and from level 50, some Elixirs for a party quest's boss, whose blows outrun a White Potion)
+  if (potions && level >= 50) items.push({ id: 2000004, count: 30 + rnd(20) });
   items.push(...ammoBag(gear.ammo));
   if (chance(0.6)) items.push({ id: 3010000, count: 1 });   // the Relaxer chair
   return { level, job, ...stats, maxHp, maxMp, ap: 0, sp: 0, meso: 1000 * level + rnd(5000 * level), map, equipped: mobility ? withMobility(gear.equipped, level, gender) : gear.equipped, items, skills: skillsFor(cls, job, level) };

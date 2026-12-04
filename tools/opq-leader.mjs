@@ -58,7 +58,12 @@ class LeaderBrain extends Fighting(Brain) {
       const d = [...this.bot.drops.values()].find((x) => x.id === id && Math.abs(x.x - this.body.x) < 600 && Math.abs(x.y - this.body.y) < 200);
       if (process.env.VB_DEBUG && t - shown > 20) { shown = t; say(`[leader] debug: ${id} ${this.bot.count(id)}/${want}`); }
       if (d) { const t0 = this.body.now; yield* this.walk(d.x, d.y, 6, 10); yield* this.wait(0.3); this.bot.combat.pickup(d); yield* this.wait(0.5); t += (this.body.now - t0) / 1000 + 0.8; continue; }
-      const m = this.pickMob((q) => Math.abs(q.x - this.body.x) < 300 && Math.abs(q.y - this.body.y) < 120);
+      // (never a boss while a helper still stands: the leader dying, or getting up after, ends the quest for everyone;
+      // with every helper down and the boss nearly done, the leader finishes it)
+      const helpersUp = helpers.some((h) => h.map?.id === this.map.id && h.body && !h.body.dead);
+      const boss = [...this.bot.mobs.values()].find((q) => q.kind?.boss);
+      if (boss && !helpersUp && (boss.hpPct ?? 100) < 20) { const t0 = this.body.now; yield* this.fight(boss, 10); t += (this.body.now - t0) / 1000 + 0.1; continue; }
+      const m = this.pickMob((q) => !q.kind?.boss && Math.abs(q.x - this.body.x) < 300 && Math.abs(q.y - this.body.y) < 120);
       if (m) { const t0 = this.body.now; yield* this.fight(m, 8); t += (this.body.now - t0) / 1000 + 0.1; }
       else t += yield* this.waitFor(1);
     }
@@ -244,6 +249,8 @@ class LeaderBrain extends Fighting(Brain) {
     // the garden: the helpers bring Papa Pixie out and the Root of Life back; through the way out with it
     if (this.map.id === GARDEN) {
       t0 = Date.now();
+      // (out of Papa Pixie's way: up by a pot, where the helpers bring the root)
+      yield* this.walk(200, -338, 20, 60);
       const ok = yield* this.collectItem(ROOT, 1, 1500);
       say(`[leader] the Root of Life ${ok ? 'held' : 'NOT found'} after ${Math.round((Date.now() - t0) / 1000)}s`);
       if (ok) for (let tries = 0; tries < 3 && this.map.id === GARDEN; tries++) yield* this.takePortal('in00');

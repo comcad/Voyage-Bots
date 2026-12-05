@@ -69,7 +69,7 @@ export function parseAnswer(text, botName) {
       const line = cleanLine(o.line, botName);
       if (!line) return null;
       const what = ACTIONS.includes(String(o.do).toLowerCase()) ? String(o.do).toLowerCase() : 'nothing';
-      return { line, do: what, place: String(o.place || '').slice(0, 60), give: String(o.give || '').slice(0, 80), get: String(o.get || '').slice(0, 80) };
+      return { line, do: what, place: String(o.place || '').slice(0, 60), give: String(o.give || '').slice(0, 80), get: String(o.get || '').slice(0, 80), end: o.end === true };
     } catch { /* not JSON after all */ }
   }
   if (/^\s*\{/.test(text)) return null;
@@ -102,24 +102,35 @@ export class Llm {
   /** Turns the bots' chat over to the model (or back to the canned lines). */
   apply() { setChatHook(this.cfg.enabled ? (bot, ctx) => this.reply(bot, ctx) : null); }
 
-  allowed(bot) {
+  /**
+   * Whether a request for this bot fits the limits, and if so counted. `share`: the part of the per-minute limit it may
+   * use (bots talking among themselves get half, so answers to players always have room).
+   */
+  allowed(bot, share = 1) {
     const now = Date.now(), c = this.cfg;
     this.recent = this.recent.filter((t) => now - t < 60000);
     const mine = (this.perBot.get(bot.id) || []).filter((t) => now - t < 60000);
     this.perBot.set(bot.id, mine);
-    if (this.recent.length >= c.perMinute || mine.length >= c.perBotPerMinute) return false;
+    if (this.recent.length >= c.perMinute * share || mine.length >= c.perBotPerMinute) return false;
     this.recent.push(now); mine.push(now);
     return true;
+  }
+  /** Whether there is room under the limits (that share of them) for a few more requests. */
+  hasRoom(share = 1) {
+    const now = Date.now();
+    return this.recent.filter((t) => now - t < 60000).length + 4 <= this.cfg.perMinute * share;
   }
 
   /**
    * The bot's answer to someone (ctx: name, text, private, party, near) and what it agrees to do: { line, do, place },
-   * or null to use the canned lines. What it agrees to it then really does (roles.mjs, act).
+   * or null to use the canned lines. What it agrees to it then really does (roles.mjs, act). Talking with another
+   * player face to face (ctx.peer: their level and job; ctx.opener: the bot walked up to them and speaks first) the
+   * answer can also say the chat is over ({ end }).
    */
   async reply(bot, ctx) {
-    if (!this.allowed(bot)) return null;
+    if (!this.allowed(bot, ctx.share || 1)) return null;
     const where = ctx.private ? `${ctx.name} whispers to you` : ctx.party ? `${ctx.name} says in party chat`
-      : ctx.near ? `${ctx.name} walked up to you and says to you` : `${ctx.name} says near you`;
+      : ctx.peer ? `${ctx.name}, standing next to you, says to you` : ctx.near ? `${ctx.name} walked up to you and says to you` : `${ctx.name} says near you`;
     const side = (s) => (s ? [s.meso ? `${s.meso} mesos` : '', ...(s.items || []).map((i) => `${i.qty} of item ${i.id}`)].filter(Boolean).join(', ') || 'nothing' : 'nothing');
     const said = ctx.invite
       ? `${ctx.name} just sent you a party invite (the window asking you to join their party is open on your screen; "party" takes it).`
@@ -127,20 +138,25 @@ export class Llm {
         ? `${ctx.name} just sent you a trade request (the invite is open on your screen; "trade" takes it: say what you'd swap, or leave "give" and "get" empty to just see what they offer).`
         : ctx.inTrade
           ? `You are in the trade window with ${ctx.name}. You have put in: ${side(ctx.inTrade.mine)}. They have put in: ${side(ctx.inTrade.theirs)}. They type: "${ctx.text}"`
-          : `${where}: "${ctx.text}"`;
+          : ctx.opener
+            ? `You have some time on your hands and walk up to ${ctx.name} to chat. Say the first thing: a hello, something about the game, asking them along to train somewhere that suits you both, or about something you need or have spare. Nothing is agreed yet, so "do" is "nothing" (a place you suggest goes in "place").`
+            : `${where}: "${ctx.text}"`;
     const history = (bot.heardLines || []).slice(-10).map((l) => `${l.name}: ${l.text}`).join('\n');
     const level = bot.stats.level || bot.def.level || 1;
     const never = (this.service.settings.keepOut || []).map((id) => mapName(id)).filter(Boolean);
+    const peer = ctx.peer ? `${ctx.name} is a level ${ctx.peer.level} ${ctx.peer.job}.` : '';
     const prompt = [
       history ? `Recent chat around you (yours included):\n${history}\n` : '',
       said,
+      peer,
       '',
-      'Answer with JSON only: {"line": "your chat reply", "do": "nothing", "place": "", "give": "", "get": ""}',
+      `Answer with JSON only: {"line": "your chat reply", "do": "nothing", "place": "", "give": "", "get": ""${ctx.peer ? ', "end": false' : ''}}`,
       `"do" is what your line agrees to, and you will really do it right after: "follow" = go along with ${ctx.name} wherever they go; "go" = head to a place; "train" = go hunt monsters at a place ("place" empty: hunt together with ${ctx.name} wherever they go); "party" = join ${ctx.name}'s party (they invite you); "stay" = stop following and stay here; "trade" = a trade with ${ctx.name} through the trade window: "give" what you hand over ("20 red potion", "500 mesos"), "get" what you want for it ("1000 mesos", "nothing" for a gift); "nothing" = anything else. Only pick one your line says yes to.`,
       `You carry: ${bot.trade?.carrying?.() || 'not much'}. Only offer what you carry, at about what it goes for (a bit more when selling, less when buying); never give away much for nothing, and never promise mesos you don't have.`,
       '"place": the map named for "go" or "train", as they called it ("ellinia", "ant tunnel"), else "".',
       `You are level ${level}: turn down hunting spots far too strong or too weak for you.${level < 10 ? ' Under level 10 you cannot be in a party yet (the game won\'t let you), so say so if asked.' : ''}${never.length ? ` You never go to ${never.join(', ')}, nor anywhere you can only get to through it.` : ''}`,
-    ].filter((l, i) => l || i > 0).join('\n');
+      ctx.peer ? '"end": true when the chat is over (you said bye, or there is nothing more to say); a chat between players is a few lines, not long. Say yes or no to what they ask as you really would: you may be busy, or not feel like it.' : '',
+    ].filter((l, i) => l || i === 3).join('\n');
     try {
       return parseAnswer(await this.complete(persona(bot, this.cfg.style), prompt, this.cfg), bot.name);
     } catch (e) {

@@ -168,6 +168,8 @@ export class Bot {
     if (process.env.VB_DEBUG && this.body.dead) this.log(`debug: map ${map.id} while dead, hp ${f.hp}`);
     if (f.hp !== undefined) this.stats.hp = f.hp;
     this.def.map = map.id;
+    // the town it is in, or was in last: bots have no home, they go where they like and come back to the nearest town
+    if (map.town && this.def.town !== map.id) { this.def.town = map.id; this.def.townSince = Date.now(); this.def.stayFor = 20 + Math.random() * 40; }
     // a person takes a moment to load the map; the server ignores portals until it hears this
     setTimeout(() => { if (this.map === map) this.ch?.mapLoaded(); }, 300 + Math.random() * 700);
     this.brain?.mapChanged?.(map);

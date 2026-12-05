@@ -3,7 +3,7 @@
  * drinks potions as it goes, rests now and then, and goes back to town after a while.
  */
 import { TownBrain, rand, chance, pick } from './brain.mjs';
-import { trainingMaps } from '../world/training.mjs';
+import { trainingSpots, townOf } from '../world/training.mjs';
 import { navFor } from '../world/nav.mjs';
 import { line } from './chat.mjs';
 import { reactorDone } from '../world/reactors.mjs';
@@ -353,7 +353,7 @@ export class GrindBrain extends HiredMerchanting(Questing(Shopping(Fighting(Town
       bot.log(`back in: training on at ${this.map.name}`);
       yield* this.grindHere(left);
       bot.setActivity('back to town');
-      if (yield* this.travel(this.map.returnMap || bot.def.homeMap)) yield* this.idle(rand(20, 90));
+      if (yield* this.travel(this.map.returnMap || townOf(bot))) yield* this.idle(rand(20, 90));
     } else if (d?.kind === 'grind') this.remember(null);
     for (;;) {
       if (this.lifeCheck()) return;
@@ -361,13 +361,12 @@ export class GrindBrain extends HiredMerchanting(Questing(Shopping(Fighting(Town
       // the store first when low on potions or ammunition, and a quest now and then when one fits
       if (this.needsShopping()) yield* this.restock();
       if (chance(0.45)) { const q = this.pickQuest(); if (q) { yield* this.doQuest(q); continue; } }
-      // where to train
+      // where to train: anywhere it can walk to (staying on where it is, mostly, when that is one)
       const level = bot.stats.level || bot.def.level || 1;
-      let maps = trainingMaps(level, bot.def.homeMap || 100000000, this.settings.keepOut || []);
-      if (!maps.length) maps = trainingMaps(level, this.map.returnMap || 100000000, this.settings.keepOut || []);
+      const maps = trainingSpots(level, this.map.id, this.settings.keepOut || []);
       if (!maps.length) { bot.setActivity('no map fits its level'); yield* super.main(); return; }
       const here = maps.find((m) => m.id === this.map.id);
-      const spot = here && chance(0.7) ? here : pick(maps.slice(0, 4));
+      const spot = here && chance(0.7) ? here : pick(maps.slice(0, 6));
       if (spot.id !== this.map.id) {
         bot.setActivity(`going to ${spot.name}`);
         if (!(yield* this.travel(spot.id))) { yield* this.wait(10); continue; }
@@ -375,7 +374,7 @@ export class GrindBrain extends HiredMerchanting(Questing(Shopping(Fighting(Town
       yield* this.grindHere(rand(600, 1200));
       // back to town for a while
       bot.setActivity('back to town');
-      if (yield* this.travel(this.map.returnMap || bot.def.homeMap)) yield* this.idle(rand(20, 90));
+      if (yield* this.travel(this.map.returnMap || townOf(bot))) yield* this.idle(rand(20, 90));
     }
   }
 

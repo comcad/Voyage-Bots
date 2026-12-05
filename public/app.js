@@ -73,7 +73,7 @@ function spec() {
   return {
     name: $('c-name').value.trim(), gender: $('c-gender').value, cls: $('c-cls').value, level: Number($('c-level').value) || 1,
     job: $('c-job').value === '' ? undefined : Number($('c-job').value), role: $('c-role').value, personality: $('c-personality').value,
-    homeMap: Number($('c-home').value), helpWith: $('c-helpwith').value.trim() || 'anyone', look: lookNow(),
+    startMap: Number($('c-start').value), helpWith: $('c-helpwith').value.trim() || 'anyone', look: lookNow(),
   };
 }
 $('create-form').addEventListener('submit', async (e) => {
@@ -214,13 +214,14 @@ $('open-settings').addEventListener('click', async () => {
   $('s-quiet').checked = s.quietHours.on; $('s-from').value = s.quietHours.from; $('s-to').value = s.quietHours.to;
   $('s-keepout').value = (s.keepOut || []).join(', ');
   $('s-runs').checked = s.runs !== false;
+  $('s-social').checked = s.social !== false;
   $('settings').showModal();
 });
 $('s-busy').addEventListener('input', () => { $('s-busy-v').textContent = $('s-busy').value; });
 $('settings').addEventListener('close', async () => {
   if ($('settings').returnValue !== 'save') return;
   try {
-    await api('/settings', { method: 'PUT', body: { maxOnline: Number($('s-max').value), busy: Number($('s-busy').value), dailyLife: $('s-daily').checked, runs: $('s-runs').checked, quietHours: { on: $('s-quiet').checked, from: Number($('s-from').value), to: Number($('s-to').value) }, keepOut: $('s-keepout').value.split(/[\s,]+/).filter(Boolean).map(Number).filter((n) => n > 0) } });
+    await api('/settings', { method: 'PUT', body: { maxOnline: Number($('s-max').value), busy: Number($('s-busy').value), dailyLife: $('s-daily').checked, runs: $('s-runs').checked, social: $('s-social').checked, quietHours: { on: $('s-quiet').checked, from: Number($('s-from').value), to: Number($('s-to').value) }, keepOut: $('s-keepout').value.split(/[\s,]+/).filter(Boolean).map(Number).filter((n) => n > 0) } });
     await api('/llm', { method: 'PUT', body: llmBody() });
     toast('Settings saved.');
   } catch (err) { toast(err.message, true); }
@@ -245,7 +246,7 @@ async function start() {
   fillSelect($('d-role'), options.roles, (r) => ({ townsperson: 'Townsperson', grinder: 'Grinder', helper: 'Party quest helper', merchant: 'Free Market merchant', leader: 'Party leader (quests, bosses)' }[r] || r));
   fillSelect($('c-personality'), options.personalities); fillSelect($('d-personality'), options.personalities);
   fillSelect($('d-lead'), options.runs || [], (r) => `${r.name} (${r.levels[0]}-${r.levels[1]})${r.auto ? '' : ' - not by itself yet'}`, (r) => `${r.kind}:${r.key}`);
-  fillSelect($('c-home'), options.towns, (t) => t.name, (t) => t.id);
+  fillSelect($('c-start'), options.towns, (t) => t.name, (t) => t.id);
   lookOptions(); randomLook(); await jobOptions();
   $('c-name').value = (await api('/name')).name;
   await refresh();

@@ -38,7 +38,7 @@
               <label>Job <select id="c-job"></select></label>
               <label>Role <select id="c-role"></select></label>
               <label>Personality <select id="c-personality"></select></label>
-              <label>Home map <select id="c-home"></select></label>
+              <label>Starting map <select id="c-start"></select></label>
               <label>Helps <input id="c-helpwith" placeholder="anyone, or names"></label>
             </div>
             <div class="look">
@@ -148,6 +148,7 @@
       <label class="inline"><input type="checkbox" id="s-quiet"> Quiet hours from <input id="s-from" type="number" min="0" max="23" size="3"> to <input id="s-to" type="number" min="0" max="23" size="3"> (everyone logs out)</label>
       <label>Maps bots never go to (map ids, comma separated) <input id="s-keepout" placeholder="none"></label>
       <label class="inline"><input type="checkbox" id="s-runs"> Bots get party quests and boss hunts up among themselves, to earn</label>
+      <label class="inline"><input type="checkbox" id="s-social"> Bots chat with each other, and team up to train or trade</label>
       <h3>Language model</h3>
       <p class="muted small">Answers to whispers, party chat, and to a player who walks up to a bot and talks in the map's chat, come from a model playing that bot, which then does what it agrees to (follow, go or train somewhere, join a party); the built-in lines stand in whenever it is off, slow or over its limits.</p>
       <label class="inline"><input type="checkbox" id="l-on"> Bots talk through a language model</label>

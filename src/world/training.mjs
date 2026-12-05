@@ -1,6 +1,7 @@
 /**
- * Where a character of some level trains: maps a few portals from its home town whose monsters are near its level,
- * found from the assets (the portal index and each map's monster spawns), the user's own maps left out.
+ * Where a character of some level trains: maps a few portals from a town whose monsters are near its level, found
+ * from the assets (the portal index and each map's monster spawns), the user's own maps left out. Bots have no home
+ * town: they train around any town they can walk to, and come back to the nearest.
  */
 import { portalIndex } from './route.mjs';
 import { getMap } from './maps.mjs';
@@ -8,7 +9,55 @@ import { mobKind } from './mobs.mjs';
 
 const cache = new Map();
 
-/** Training maps for a level from a home map: [{ id, name, level, mobs, hops }], best first. */
+/** The towns: where a bot can be made, and the ones it goes between. */
+export const TOWNS = [100000000, 101000000, 102000000, 103000000, 104000000, 105040300, 120000000, 200000000, 211000000, 220000000, 221000000, 222000000,
+  230000000, 240000000, 250000000, 251000000, 260000000, 261000000, 600000000, 800000000];
+const TOWN_SET = new Set(TOWNS);
+
+/** The town a bot is in, or was in last (where it came from, before any it has been to: where it was made). */
+export const townOf = (bot) => bot.def.town || bot.def.startMap || bot.def.homeMap || 100000000;
+
+const reach = new Map();
+/**
+ * The towns it can walk to from a map, through portals only (no ships), never through a map left out:
+ * [{ id, hops }], nearest first; the map itself first when it is a town.
+ */
+export function townsFrom(from, avoid = []) {
+  const key = `${from}|${avoid.join(',')}`;
+  if (reach.has(key)) return reach.get(key);
+  const idx = portalIndex(), skip = new Set(avoid.map(Number));
+  const seen = new Set([Number(from)]), out = TOWN_SET.has(Number(from)) ? [{ id: Number(from), hops: 0 }] : [];
+  let frontier = [Number(from)];
+  for (let d = 1; d <= 60 && frontier.length; d++) {
+    const next = [];
+    for (const m of frontier) for (const p of idx.get(m) || []) {
+      if (seen.has(p.tm) || !idx.has(p.tm) || skip.has(p.tm)) continue;
+      seen.add(p.tm); next.push(p.tm);
+      if (TOWN_SET.has(p.tm)) out.push({ id: p.tm, hops: d });
+    }
+    frontier = next;
+  }
+  if (reach.size > 500) reach.clear();
+  reach.set(key, out);
+  return out;
+}
+
+/**
+ * Where a character of some level could go to train, anywhere it can walk to from where it is: the best maps around
+ * here and around each town it can reach, the nearer a little ahead. [{ id, name, level, mobs, hops, score }], best first.
+ */
+export function trainingSpots(level, from, avoid = []) {
+  const best = new Map();
+  for (const t of [{ id: Number(from), hops: 0 }, ...townsFrom(from, avoid)]) {
+    for (const m of trainingMaps(level, t.id, avoid).slice(0, 4)) {
+      const score = m.score + t.hops * 0.15;
+      if (!best.has(m.id) || best.get(m.id).score > score) best.set(m.id, { ...m, score });
+    }
+  }
+  return [...best.values()].sort((a, b) => a.score - b.score);
+}
+
+/** Training maps for a level around a map (a town, mostly): [{ id, name, level, mobs, hops }], best first. */
 export function trainingMaps(level, home, avoid = []) {
   const key = `${level}|${home}|${avoid.join(',')}`;
   if (cache.has(key)) return cache.get(key);

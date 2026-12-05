@@ -62,6 +62,23 @@ export class NavGraph {
     return null;
   }
 
+  /**
+   * Whether a jump right now, from a body as it is (moving or not), holding the way's direction, lands where the way
+   * leads; and still does 3px either side (the step it is taken at is never exact). What a jump on the move is
+   * checked by: a player jumps without stopping first.
+   */
+  jumpLands(src, e) {
+    const floors = this.platforms[e.from]?.floors || [];
+    for (const dx of [0, -3, 3]) {
+      const x = src.x + dx, f = floors.find((q) => x >= q.x1 && x <= q.x2);
+      if (!f) return false;
+      const b = this.body(); b.placeAt(x, this.map.fh.constructor.yAt(f, x)); b.fh = f; b.vx = src.vx;
+      const l = this.fly(b, { jump: true, dir: e.dir }, { dir: e.dir });
+      if (!l || this.platformAt(l.f) !== e.to) return false;
+    }
+    return true;
+  }
+
   add(from, fx, land, kind, dir, cost, extra = {}) {
     if (!land) return;
     const to = this.platformAt(land.f);

@@ -42,8 +42,8 @@ export class Brain {
     return r.value || {};
   }
 
-  /** Drops the plan in hand for another. */
-  switchTo(gen) { this.bot.walker?.stop(); this.gen = gen; }
+  /** Drops the plan in hand for another (no longer standing about, whatever it was doing). */
+  switchTo(gen) { this.bot.walker?.stop(); this.gen = gen; this.idleUntil = 0; }
   /**
    * Its lasting task, kept with the bot so that one logging out and back in carries on with it: { kind (go, follow,
    * train, trainWith, grind), map or name, until }, or null once done. Roles take it up again in `resume`.
@@ -166,7 +166,9 @@ export class Brain {
     const fromBot = bot.service?.isBotName?.(from);
     const now = Date.now();
     if (fromBot) {
-      // (bots don't chain-chat: now and then an answer to one that names this bot)
+      // (bots don't chain-chat: now and then an answer to one that names this bot; none to the one it is chatting with,
+      // whose lines the chat itself answers)
+      if (bot.service?.social?.inChat(bot.id)) return;
       if (!nameIn(text, me) || now - (this.talkedTo.get(from) || 0) < 60000 || !chance(0.3)) return;
     } else if (kind === 'map') {
       if (!bot.service?.listenerFor || bot.service.listenerFor(bot, id, from, text) !== bot.id) return;
@@ -232,6 +234,33 @@ export class Brain {
       }
     }
     return false;
+  }
+
+  /**
+   * A chat with another bot (social.mjs): it stops, the one who started it steps up a little closer, and the two face
+   * each other until the chat is over (`convo.done`); then back to what it was doing, unless the chat gave it another
+   * plan meanwhile.
+   */
+  holdFor(partner, convo, approach) {
+    const was = this.gen, g = this.chatting(partner, convo, approach, was);
+    this.chatGen = g;
+    this.switchTo(g);
+  }
+  *chatting(partner, convo, approach, was) {
+    const bot = this.bot, them = () => bot.others.get(partner.charId);
+    bot.setActivity(`chatting with ${partner.name}`);
+    const o = them();
+    if (approach && o && Math.abs(o.x - this.body.x) > 120 && !this.body.seat) {
+      const spot = this.spotNear(o.x + (o.x > this.body.x ? -70 : 70), o.y, 15);
+      if (spot) yield* this.walk(spot.x, spot.y, 20, 8);
+    }
+    for (const end = Date.now() + 240000; !convo.done && Date.now() < end && bot.state === 'online';) {
+      const p = them();
+      if (p && !this.body.seat) yield* this.face(p.x);
+      yield* this.wait(rand(0.5, 1.5));
+    }
+    if (!convo.done) convo.cut = true;
+    if (was && this.gen === this.chatGen && bot.state === 'online') this.gen = was;
   }
 
   /** Whether it can stop what it is doing to talk with someone who walked up to it (a role's choice). */
@@ -460,6 +489,8 @@ export class TownBrain extends Brain {
       const watched = bot.watched;
       const r = Math.random();
       if (this.needsShopping?.() && chance(0.5)) { yield* this.restock(); continue; }
+      // (a role that moves on from town to town: now and then, once it has stayed a while)
+      if (this.roam && chance(0.05) && (yield* this.roam())) continue;
       if (r < 0.06 && this.pickQuest) { const q = this.pickQuest(); if (q) { yield* this.doQuest(q); continue; } }
       if (r < 0.42) {
         bot.setActivity('walking around');
@@ -484,12 +515,19 @@ export class TownBrain extends Brain {
     }
   }
 
-  /** Standing around: turning now and then, an emote, a line when someone real is near. */
+  /**
+   * Standing around: turning now and then, an emote, a line when someone real is near; a chat with another bot standing
+   * about near it, now and then (which ends the standing about).
+   */
   *idle(sec) {
     const bot = this.bot;
     let t = 0;
     while (t < sec) {
       const step = rand(1.5, 5);
+      // (standing about until then: free to be talked to by another bot)
+      this.idleUntil = Date.now() + step * 1000 + 1500;
+      // (it pauses here, the chat its plan meanwhile, and stands about on after it)
+      if (bot.service?.social?.maybeChat(bot)) { yield {}; continue; }
       yield* this.wait(step); t += step;
       const r = Math.random() / this.busy;
       if (r < 0.15) yield* this.face(this.body.x + (this.body.facingRight ? -1 : 1));

@@ -10,7 +10,7 @@ import { bossByKey } from '../world/bosses.mjs';
 import { botOf } from '../pq/common.mjs';
 import { an } from './runs.mjs';
 import { mapName } from '../world/maps.mjs';
-import { trainingMaps } from '../world/training.mjs';
+import { trainingSpots } from '../world/training.mjs';
 
 const MIN = 60000;
 const clean = (t) => String(t || '').replace(/#\w/g, '').replace(/\s+/g, ' ').trim();
@@ -90,7 +90,7 @@ export const Leading = (Base) => class extends Base {
   /** A stretch of training on a map of its level, for a leader with nothing to get up. */
   *trainAwhile() {
     const bot = this.bot;
-    const maps = trainingMaps(bot.stats.level || 1, bot.def.homeMap || 100000000, this.settings.keepOut || []);
+    const maps = trainingSpots(bot.stats.level || 1, this.map.id, this.settings.keepOut || []);
     if (this.needsShopping?.()) yield* this.restock();
     if (!maps.length) { yield* this.idle(rand(120, 300)); return; }
     const spot = pick(maps.slice(0, 4));

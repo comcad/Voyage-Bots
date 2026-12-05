@@ -27,10 +27,7 @@ export function approach(v, target, amount) { return v > target ? Math.max(targe
  */
 export function groundVelocity(v, dir, f, fs, max, swim, dt) {
   const force = f?.force ? Number(f.force) / 100 : 0;
-  let drag = (f?.drag ? Number(f.drag) / 100 : 1) * fs;
-  drag = Math.min(PHYS.maxFriction, Math.max(PHYS.minFriction, drag));
-  if (drag < 1) drag *= 0.5;
-  const brake = drag * PHYS.walkBrake * dt;
+  const brake = groundBrake(f, fs) * dt;
   let accel = dir * PHYS.walkAccel * fs * (swim ? PHYS.swimDec : 1);
   if (force) {
     const k = Math.max(1, Math.abs(Math.trunc(force)));
@@ -42,6 +39,14 @@ export function groundVelocity(v, dir, f, fs, max, swim, dt) {
   else if (v < -max) v = Math.min(-max, v + brake);
   if (!dir && !force) return approach(v, 0, brake);
   return accelerate(v, accel, max, dt);
+}
+
+/** How hard letting go of the key brakes you on foothold f of a map whose drag is fs (px/s per s). */
+export function groundBrake(f, fs) {
+  let drag = (f?.drag ? Number(f.drag) / 100 : 1) * fs;
+  drag = Math.min(PHYS.maxFriction, Math.max(PHYS.minFriction, drag));
+  if (drag < 1) drag *= 0.5;
+  return drag * PHYS.walkBrake;
 }
 
 const sideOf = (f, x, y) => (f.x2 - f.x1) * (y - f.y1) - (f.y2 - f.y1) * (x - f.x1);

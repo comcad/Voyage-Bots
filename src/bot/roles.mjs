@@ -14,6 +14,7 @@ import { isFm, fmPlace, FM_ROOMS, ENTRANCE } from './market.mjs';
 import { ShopKeeping } from './pshop.mjs';
 import { HiredMerchanting } from './hired.mjs';
 import { mapName } from '../world/maps.mjs';
+import { townOf, townsFrom, trainingMaps } from '../world/training.mjs';
 import { BossFighting } from './hunting.mjs';
 import { Leading } from './leading.mjs';
 import { bossByKey } from '../world/bosses.mjs';
@@ -49,7 +50,7 @@ const Orders = (Base) => class extends Base {
     }
     this.remember(null);
     bot.setActivity('back to town');
-    yield* this.travel(this.map.returnMap || bot.def.homeMap);
+    yield* this.travel(this.map.returnMap || townOf(bot));
   }
   /** Trains alongside someone: keeps with them, map to map, and fights the monsters near them, for a while. */
   orderTrainWith(name, sec = rand(600, 1500)) {
@@ -198,7 +199,27 @@ const Orders = (Base) => class extends Base {
   *waitFor(sec) { let t = 0; while (t < sec) t += yield {}; return t; }
 };
 
-export class Townsperson extends Orders(Questing(Shopping(Fighting(TownBrain)))) {}
+export class Townsperson extends Orders(Questing(Shopping(Fighting(TownBrain)))) {
+  /**
+   * Off to another town now and then, as a player moves on: once it has been in this one a while (each stay its own
+   * length), one it can walk to, the nearer the likelier, one with hunting for its level likelier still. False when
+   * it stays.
+   */
+  *roam() {
+    const bot = this.bot, d = bot.def;
+    if (!this.map.town || Date.now() < (d.townSince || 0) + (d.stayFor || 30) * 60000) return false;
+    const keepOut = this.settings.keepOut || [], level = bot.stats.level || d.level || 1;
+    const towns = townsFrom(this.map.id, keepOut).filter((t) => t.id !== this.map.id);
+    if (!towns.length) return false;
+    const weight = towns.map((t) => (trainingMaps(level, t.id, keepOut).length ? 2 : 1) / (1 + t.hops / 8));
+    let r = Math.random() * weight.reduce((a, b) => a + b, 0), to = towns[0];
+    for (let i = 0; i < towns.length; i++) if ((r -= weight[i]) <= 0) { to = towns[i]; break; }
+    bot.log(`off to ${mapName(to.id)} for a change`);
+    this.remember({ kind: 'go', map: to.id });
+    yield* this.goTo(to.id);
+    return true;
+  }
+}
 export class Grinder extends Orders(GrindBrain) {}
 
 /**

@@ -3,10 +3,8 @@
  * a player would (walk to the takeoff, jump holding the way, climb holding up...). A landing somewhere unexpected, or
  * no progress for a while, plans again from where the body is.
  */
-import { PHYS } from './physics.mjs';
+import { PHYS, groundBrake } from './physics.mjs';
 import { navFor } from './nav.mjs';
-
-const BRAKE = PHYS.walkBrake;
 
 export class Walker {
   constructor(body) {
@@ -41,22 +39,38 @@ export class Walker {
     return true;
   }
 
-  /** Keys to walk toward x on the current floor; null once there. `careful`: the last stretch at a creep. */
-  walkTo(x, near = 3, careful = false) {
-    // (how far it goes before the next look, at the beat it is stepped by, counts as there already)
-    const b = this.body, dx = x - b.x, lead = Math.abs(b.vx) * (this.dt || 1 / 30);
-    // lining up for a jump, as a player taps the key at an edge: no faster than a creep over the last few steps
-    if (careful && Math.abs(dx) < 24 && Math.abs(dx) > near && Math.abs(b.vx) > 45 && Math.sign(b.vx) === Math.sign(dx)) return {};
-    near = Math.max(near, lead * 0.6);
-    const stopAt = Math.max(near, (b.vx * b.vx) / (2 * BRAKE) + lead * 0.5);
-    if (Math.abs(dx) <= stopAt && Math.sign(b.vx) === Math.sign(dx)) return Math.abs(dx) <= near + 2 && Math.abs(b.vx) < 20 ? null : {};
-    if (Math.abs(dx) <= near) return Math.abs(b.vx) < 20 ? null : {};
-    return { dir: Math.sign(dx) };
+  /**
+   * Keys to walk toward x on the current floor; null once there. It holds the key while, held one step more, braking
+   * from there still stops it in time, then lets go once and glides to it, as a player does (no tapping the key on and
+   * off, which shows as a twitch, and no sliding past the point and off a small platform). The floor's own braking
+   * counts: a slippery map slides you further.
+   */
+  walkTo(x, near = 3) {
+    const b = this.body, dx = x - b.x, dist = Math.abs(dx), s = Math.sign(dx), dt = this.dt || 1 / 30;
+    if (dist <= near) return Math.abs(b.vx) < 20 ? null : {};
+    const fs = b.map.fh.fs ?? 1, brake = groundBrake(b.fh, fs), top = PHYS.walk * (b.speed || 1);
+    const v = b.vx * s;   // (its speed toward the point; below 0, going the other way)
+    if (v <= 0) return { dir: s };
+    const v1 = Math.min(top, v + PHYS.walkAccel * fs * dt);
+    const reach = ((v + v1) / 2) * dt + (v1 * v1) / (2 * brake);
+    return reach <= dist + near * 0.5 ? { dir: s } : {};
   }
 
-  /** The keys for this step; dt: how long the steps are (the bot's beat). */
+  /**
+   * The keys for this step; dt: how long the steps are (the bot's beat). A way just finished (landed) or a plan made
+   * again goes straight on to the next keys in the same step, so the arrow key isn't let go of for a step in between
+   * (a stutter on every landing).
+   */
   tick(dt = 1 / 30) {
+    const k = this.keys(dt);
+    if (k !== null) return k;
+    this.again = true;
+    try { return this.keys(dt) || {}; } finally { this.again = false; }
+  }
+  /** The step's keys; null when a way has just finished or the plan was dropped (next keys at once: see tick). */
+  keys(dt) {
     this.dt = dt;
+    const on = () => (this.again ? {} : null);
     const b = this.body;
     if (this.state !== 'walking' || !this.goal) return {};
     // progress: the distance to the goal shrinking; without any for 4s, plan again (three times, then give up)
@@ -90,32 +104,41 @@ export class Walker {
     if (!e) {
       // on the goal's platform: walk to the spot
       if (!b.fh) return {};
-      if (this.nav.platformAt(b.fh) !== this.goal.platform) { this.path = null; return {}; }
+      if (this.nav.platformAt(b.fh) !== this.goal.platform) { this.path = null; return on(); }
       const k = this.walkTo(this.goal.x, this.goal.near);
       if (!k) { this.state = 'arrived'; return {}; }
       return k;
     }
     if (this.phase === 'approach') {
       if (!b.fh) return {};
-      if (this.nav.platformAt(b.fh) !== e.from) { this.path = null; return {}; }
+      if (this.nav.platformAt(b.fh) !== e.from) { this.path = null; return on(); }
+      // a jump to the side on the move, as a player jumps without stopping: as soon as one from here, at this speed,
+      // lands where the way leads (walking its way, or standing)
+      if ((e.kind === 'jump' && e.dir) || e.kind === 'run') {
+        if (Math.abs(e.fx - b.x) < 70 && (Math.sign(b.vx) === e.dir || Math.abs(b.vx) < 8) && this.nav.jumpLands(b, e)) {
+          this.runUp = false; this.phase = 'act'; this.acted = false;
+          return this.act(e);
+        }
+      }
       if (e.kind === 'run' || e.run) {
-        // a run-up: from 24px back, then on through the takeoff point at full speed
-        const back = e.fx - e.dir * 24;
+        // a run-up: back 20-30px (held the other way, no stopping on the spot), then on through the takeoff point at
+        // full speed
         if (!this.runUp) {
-          const k = this.walkTo(back, 4);
-          if (k) return k;
+          const behind = (e.fx - b.x) * e.dir;
+          if (behind < 20) return { dir: -e.dir };
           this.runUp = true;
         }
         if ((b.x - e.fx) * e.dir >= -2) { this.runUp = false; this.phase = 'act'; this.acted = false; return this.act(e); }
         return { dir: e.dir };
       }
-      const k = this.walkTo(e.fx, e.ladder !== undefined ? 2 : e.portal ? 6 : 4, e.kind === 'jump' || e.kind === 'down' || e.ladder !== undefined);
+      const k = this.walkTo(e.fx, e.ladder !== undefined ? 2 : e.portal ? 6 : 4);
       if (k) return k;
       // a jump, a down-jump or a grab starts from standing still, as it was tried
       if (Math.abs(b.vx) > 8) return {};
       this.phase = 'act'; this.acted = false;
     }
-    return this.act(e);
+    const k = this.act(e);
+    return k === null ? on() : k;
   }
 
   /** Taking one way: the keys while it is under way, then on to the next once landed where it leads. */
@@ -129,25 +152,26 @@ export class Walker {
       if (this.nav.platformAt(b.fh) === e.to) { this.nav.worked(e); this.i++; this.phase = 'approach'; } else { this.nav.failed(e); this.path = null; }
       return true;
     };
+    // (landed: null, the next way's keys this same step)
     switch (e.kind) {
       case 'jump': case 'run':
         if (first) return { jump: true, dir: e.dir };
-        if (landed()) return {};
+        if (landed()) return null;
         return { dir: e.dir };
       case 'down':
         if (first) return { down: true, jump: true };
-        if (landed()) return {};
+        if (landed()) return null;
         return {};
       case 'walkoff':
-        if (b.fh && !first && this.nav.platformAt(b.fh) !== e.from) { landed(); return {}; }
+        if (b.fh && !first && this.nav.platformAt(b.fh) !== e.from) { landed(); return null; }
         return { dir: e.dir };
       case 'ladderUp':
-        if (!first && !b.ladder && b.fh) { landed(); return {}; }
+        if (!first && !b.ladder && b.fh) { landed(); return null; }
         if (!first && !b.ladder && !b.fh) return {};
         return { up: true };
       case 'jumpLadder':
         if (first) return { jump: true, up: true };
-        if (!b.ladder && b.fh && b.now - (this.actAt || 0) > 100) { landed(); return {}; }
+        if (!b.ladder && b.fh && b.now - (this.actAt || 0) > 100) { landed(); return null; }
         return { up: true };
       case 'ropeJump': {
         // on the rope (up, a jump holding up, or down from its top), up or down to the height, then off it sideways
@@ -160,22 +184,22 @@ export class Walker {
           return e.entry === 'down' ? { down: true } : e.entry === 'side' ? { up: true, dir: e.sdir } : { up: true };
         }
         if (r.stage === 'climb') {
-          if (!b.ladder) { if (b.fh) landed(); return {}; }
+          if (!b.ladder) { if (b.fh) { landed(); return null; } return {}; }
           if (Math.abs(b.y - e.h) > 3) return b.y > e.h ? { up: true } : { down: true };
           r.stage = 'jump';
           return { jump: true, dir: e.off ?? e.dir };
         }
         if (b.ladder) return { jump: true, dir: e.off ?? e.dir };
-        if (landed()) return {};
+        if (landed()) return null;
         return { dir: e.off ?? e.dir };
       }
       case 'portal':
         // up in the portal: the bot goes through it (Bot.tick), and is at the other end
         if (first) return { portal: e.portal };
-        if (b.fh && b.now - (this.actAt || 0) > 300) { landed(); return {}; }
+        if (b.fh && b.now - (this.actAt || 0) > 300) { landed(); return null; }
         return {};
       case 'ladderDown':
-        if (!first && !b.ladder && b.fh) { landed(); return {}; }
+        if (!first && !b.ladder && b.fh) { landed(); return null; }
         if (!first && !b.ladder && !b.fh) return {};
         return { down: true };
       default:

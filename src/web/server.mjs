@@ -19,6 +19,7 @@ function lookNames(opts) {
 }
 import { assetPath, mapName, getMap } from '../world/maps.mjs';
 import { PROVIDERS, DEFAULT_LLM } from '../llm.mjs';
+import { TOWNS } from '../world/training.mjs';
 
 const PUBLIC = path.join(ROOT, 'public');
 const SESSION_MS = 12 * 60 * 60 * 1000, LOCK_MS = 60000, TRIES = 5;
@@ -28,8 +29,6 @@ const local = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.soc
 const cookieOf = (req) => /(?:^|;\s*)voyage_bots=([0-9a-f]{64})/.exec(req.headers.cookie || '')?.[1];
 const signedIn = (req) => (config.password ? (sessions.get(cookieOf(req)) || 0) > Date.now() : local(req));
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.json': 'application/json' };
-/** Towns to offer as home maps on the page. */
-const TOWNS = [100000000, 101000000, 102000000, 103000000, 104000000, 105040300, 200000000, 211000000, 220000000, 230000000, 240000000, 250000000, 251000000, 260000000, 600000000, 800000000];
 
 function send(res, status, body, type = 'application/json; charset=utf-8') {
   const data = typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body);
@@ -164,7 +163,7 @@ async function api(service, req, res, url) {
       if (sub === '/command' && method === 'POST') { service.command(id, await body(req)); send(res, 200, { bot: bot.summary() }); return; }
       if (sub === '/edit' && method === 'POST') {
         const b = await body(req);
-        for (const k of ['personality', 'role', 'helpWith', 'homeMap', 'channel']) if (b[k] !== undefined) bot.def[k] = k === 'homeMap' || k === 'channel' ? Number(b[k]) : b[k];
+        for (const k of ['personality', 'role', 'helpWith', 'channel']) if (b[k] !== undefined) bot.def[k] = k === 'channel' ? Number(b[k]) : b[k];
         service.store.save();
         if (b.role && bot.state === 'online') service.command(id, { role: b.role });
         send(res, 200, { bot: bot.summary() });
@@ -205,6 +204,7 @@ async function api(service, req, res, url) {
       if (b.busy !== undefined) s.busy = Math.max(0.2, Math.min(2, Number(b.busy) || 1));
       if (b.dailyLife !== undefined) s.dailyLife = !!b.dailyLife;
       if (b.runs !== undefined) s.runs = !!b.runs;
+      if (b.social !== undefined) s.social = !!b.social;
       if (Array.isArray(b.keepOut)) s.keepOut = [...new Set(b.keepOut.map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 50);
       if (b.quietHours) s.quietHours ={ on: !!b.quietHours.on, from: Math.max(0, Math.min(23, Math.round(Number(b.quietHours.from) || 0))), to: Math.max(0, Math.min(23, Math.round(Number(b.quietHours.to) || 0))) };
       service.store.save();
@@ -220,7 +220,7 @@ async function api(service, req, res, url) {
 
 /** What the page may see of a bot's definition (no account details). */
 function publicDef(d) {
-  return { name: d.name, gender: d.gender, cls: d.cls, job: d.job, level: d.level, personality: d.personality, role: d.role, homeMap: d.homeMap, channel: d.channel, helpWith: d.helpWith, starter: d.starter, look: d.setup?.face ? { face: d.setup.face, hair: d.setup.hair, skin: d.setup.skin } : null, equipped: d.setup?.equipped || [], manual: !!d.manual, made: !!d.charId };
+  return { name: d.name, gender: d.gender, cls: d.cls, job: d.job, level: d.level, personality: d.personality, role: d.role, startMap: d.startMap, town: d.town, channel: d.channel, helpWith: d.helpWith, starter: d.starter, look: d.setup?.face ? { face: d.setup.face, hair: d.setup.hair, skin: d.setup.skin } : null, equipped: d.setup?.equipped || [], manual: !!d.manual, made: !!d.charId };
 }
 
 /** Live changes for the page: bots' state, every bot's log lines, the service's. */

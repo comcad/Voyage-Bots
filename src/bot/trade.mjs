@@ -45,14 +45,14 @@ export class TradeDesk {
 
   /**
    * A deal agreed in chat with `name`: what the bot gives and what it gets, in words. False (and why) when it can't
-   * be done: something to give it doesn't have.
+   * be done: something to give it doesn't have. `opts` as for agreeParsed.
    */
-  agree(name, give, get) {
+  agree(name, give, get, opts) {
     const bot = this.bot, carried = new Set();
     for (const tab of [1, 2, 3, 4]) for (const [slot, it] of Object.entries(bot.inventory?.[tab] || {})) if (it && Number(slot) > 0) carried.add(it.id);
     const g = parseSide(give, [...carried]), w = parseSide(get);
     if (!g) return { ok: false, why: 'missing' };
-    return this.agreeParsed(name, g, w || { meso: 0, items: [] });
+    return this.agreeParsed(name, g, w || { meso: 0, items: [] }, opts);
   }
 
   /**

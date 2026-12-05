@@ -16,6 +16,7 @@ import { MarketBoard, GOODS, parseAd, isFm } from './bot/market.mjs';
 import { notePrice } from './world/prices.mjs';
 import { RunBoard, an } from './bot/runs.mjs';
 import { BossBoard } from './world/bosses.mjs';
+import { SocialBoard } from './bot/social.mjs';
 
 /** How often a bot steps (ms): where a real player is, as smoothly as a game's frames; elsewhere, slower. */
 const WATCHED_MS = 30, ALONE_MS = 80;
@@ -25,7 +26,11 @@ export class BotService {
   constructor() {
     this.store = new Store();
     this.bots = new Map();
-    for (const def of this.store.bots) this.bots.set(def.id, new Bot(def, this));
+    for (const def of this.store.bots) {
+      // (bots have a starting map, not a home: one made with a home map started there)
+      if (def.homeMap !== undefined) { def.startMap ??= def.homeMap; delete def.homeMap; }
+      this.bots.set(def.id, new Bot(def, this));
+    }
     this.logs = [];
     this.listeners = new Set();
     this.timer = null;
@@ -34,6 +39,7 @@ export class BotService {
     this.market = new MarketBoard(this);   // the Free Market's offers and wants
     this.runs = new RunBoard(this);        // party quests and boss hunts the bots get up
     this.bosses = new BossBoard();         // what the bots have seen of the field bosses
+    this.social = new SocialBoard(this);   // bots chatting with each other, and teaming up to train or trade
     this.chatPicks = new Map();   // a line said in a map's chat -> the bot it is for (worked out once, for every bot that hears it)
     this.convos = new Map();      // a person's name (lowercase) -> { id: the bot they are talking with, until }
   }
@@ -180,7 +186,8 @@ export class BotService {
   // ---------------------------------------------------------------- making and removing
   /**
    * Makes a bot: spec { name?, gender (0, 1, or 'random'), cls, level, job?, look (creation choices), personality, role,
-   * homeMap, channel }. The account is made on the server at once; the character the first time it logs in.
+   * startMap (where it first comes into the game; after that it goes where it likes), channel }. The account is made
+   * on the server at once; the character the first time it logs in.
    */
   async create(spec) {
     const gender = spec.gender === 'random' || spec.gender === undefined ? Math.round(Math.random()) : Number(spec.gender);
@@ -189,8 +196,8 @@ export class BotService {
     if (this.isBotName(name)) throw new Error(`there is already a bot called ${name}`);
     const cls = spec.cls || 'beginner', level = Math.max(1, Math.min(200, Number(spec.level) || 1));
     const job = spec.job !== undefined && spec.job !== '' && spec.job !== null ? Number(spec.job) : jobFor(cls, level);
-    const homeMap = Number(spec.homeMap) || 100000000;
-    if (!getMap(homeMap)) throw new Error(`there is no map ${homeMap}`);
+    const startMap = Number(spec.startMap ?? spec.homeMap) || 100000000;
+    if (!getMap(startMap)) throw new Error(`there is no map ${startMap}`);
     const accountName = 'vb' + crypto.randomBytes(5).toString('hex');
     const acc = await serverApi.newAccount(accountName, gender);
     const def = {
@@ -198,11 +205,11 @@ export class BotService {
       starter: starterLook(gender, spec.look || {}),
       personality: PERSONALITIES[spec.personality] ? spec.personality : 'friendly',
       role: ['townsperson', 'grinder', 'helper', 'merchant', 'leader'].includes(spec.role) ? spec.role : 'townsperson',
-      homeMap, channel: Math.max(0, Number(spec.channel) || 0),
+      startMap, channel: Math.max(0, Number(spec.channel) || 0),
       helpWith: spec.helpWith || 'anyone',
     };
     // (helpers, and some of the others, wear the pieces that give jump: a party quest's climbs ask for it)
-    def.setup = makeSetup({ cls, level, job, map: homeMap, potions: def.role === 'helper' || def.role === 'leader' ? 150 : 0, mobility: def.role === 'helper' || def.role === 'leader' || Math.random() < 0.3, gender });
+    def.setup = makeSetup({ cls, level, job, map: startMap, potions: def.role === 'helper' || def.role === 'leader' ? 150 : 0, mobility: def.role === 'helper' || def.role === 'leader' || Math.random() < 0.3, gender });
     // (a merchant starts like anyone of its level: what it sells it gets by playing and trading; it has a few
     // things it is after)
     if (def.role === 'merchant') def.wants = [...GOODS].sort(() => Math.random() - 0.5).slice(0, 3 + Math.floor(Math.random() * 3)).map((g) => g.id);

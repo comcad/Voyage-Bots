@@ -6,6 +6,7 @@
 import { itemInfo } from '../world/items.mjs';
 import { botQuests } from '../world/quests.mjs';
 import { notePrice } from '../world/prices.mjs';
+import { townOf } from '../world/training.mjs';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -40,10 +41,10 @@ export const Shopping = (Base) => class extends Base {
   /** So low it should stop hunting and go now. */
   outOfSupplies() { const c = this.bot.combat, ammo = c.ammoCount(); return c.potionCount() < 5 || (ammo !== null && ammo < 30); }
 
-  /** The store to go to: the town this map belongs to, else the bot's own. */
+  /** The store to go to: the town this map belongs to, else the one it was in last. */
   storeFor() {
     const town = this.map.town ? this.map.id : this.map.returnMap;
-    return STORES[town] || STORES[this.bot.def.homeMap] || STORES[100000000];
+    return STORES[town] || STORES[townOf(this.bot)] || STORES[100000000];
   }
 
   /** How many of each item it keeps: as many as a quest it has, or could soon take, asks for. id -> count. */

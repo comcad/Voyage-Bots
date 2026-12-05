@@ -328,6 +328,8 @@ export class Helper extends Orders(BossFighting(Shopping(Fighting(TownBrain)))) 
       this.atNpc = want.key;
       this.lastJCall = 0;
     }
+    // (invited while on its way or walking up: no call)
+    if (bot.party || !this.seeking()) return;
     bot.setActivity(`looking for ${an(info.short)} party`);
     if (Date.now() - (this.lastJCall || 0) > rand(30, 70) * 1000) { this.lastJCall = Date.now(); bot.say(`J>${info.short}@@@@@@@@`); }
     for (let t = 0; t < 6 && !this.leader();) t += yield {};

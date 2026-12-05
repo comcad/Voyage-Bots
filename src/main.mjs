@@ -3,6 +3,8 @@
  */
 import { config } from './config.mjs';
 import { BotService } from './service.mjs';
+import { Store } from './store.mjs';
+import { Hub } from './thread/hub.mjs';
 import { startWeb } from './web/server.mjs';
 import { warmNav } from './world/nav.mjs';
 import { TOWNS } from './world/training.mjs';
@@ -17,10 +19,13 @@ function mapsNear(from, hops) {
 }
 
 if (!config.botKey) { console.error("Can't start: no bot key. Set VOYAGE_BOT_API_KEY in .env (the same as Voyage-Server's)."); process.exit(1); }
-const service = new BotService();
+// one thread, or the bots over several (settings.threads, or VOYAGE_BOTS_THREADS): the main thread then keeps the
+// definitions and the page, and each thread runs its share of the bots (thread/hub.mjs)
+const threads = Math.max(1, Math.min(16, Number(process.env.VOYAGE_BOTS_THREADS) || Number(new Store().settings.threads) || 1));
+const service = threads > 1 ? new Hub(threads) : new BotService();
 service.start();
 startWeb(service);
-service.log(`voyage-bots started with ${service.bots.size} bot${service.bots.size === 1 ? '' : 's'}`);
+service.log(`voyage-bots started with ${service.bots.size} bot${service.bots.size === 1 ? '' : 's'}${threads > 1 ? ` in ${threads} threads` : ''}`);
 // (a restart of the service brings back in whoever was in the game when it stopped)
 service.comeBack();
 // the ways round the towns and the maps near them, found ahead in the background (the first time after a change)

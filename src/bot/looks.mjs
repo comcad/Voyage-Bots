@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.mjs';
 import { readAsset } from '../world/maps.mjs';
+import { writeWhole } from '../files.mjs';
 
 const rnd = (n) => Math.floor(Math.random() * n);
 const pick = (a) => a[rnd(a.length)];
@@ -94,7 +95,7 @@ export function equipIndex() {
     }
   }
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(list));
+  writeWhole(file, JSON.stringify(list));
   equips = list;
   return list;
 }

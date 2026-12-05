@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.mjs';
 import { readAsset } from './maps.mjs';
+import { writeWhole } from '../files.mjs';
 
 const list = (n) => (n ? Object.keys(n).filter((k) => /^\d+$/.test(k)).sort((a, b) => a - b).map((k) => n[k]) : []);
 const num = (v) => Number(v?.value ?? v) || 0;
@@ -55,7 +56,7 @@ export function lifeIndex() {
   }
   life = { npc, mob };
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(life));
+  writeWhole(file, JSON.stringify(life));
   return life;
 }
 export const npcMaps = (id) => lifeIndex().npc[id] || [];

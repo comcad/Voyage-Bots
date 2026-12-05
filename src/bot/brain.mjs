@@ -368,7 +368,7 @@ export class Brain {
       if (bot.service?.social?.inChat(bot.id)) return;
       if (!nameIn(text, me) || now - (this.talkedTo.get(from) || 0) < 60000 || !chance(0.3)) return;
     } else if (kind === 'map') {
-      if (!bot.service?.listenerFor || bot.service.listenerFor(bot, id, from, text) !== bot.id) return;
+      if (!bot.service?.listenerFor || (await bot.service.listenerFor(bot, id, from, text)) !== bot.id) return;
       bot.service.talkingWith?.(from, bot.id);
       // (in the middle of talking with them: the line waits its turn there)
       if (this.conversing) { this.chatQueue.push({ from, id, text }); return; }
@@ -376,7 +376,7 @@ export class Brain {
       // a person in party chat: the bot it names answers, else one of them (the first to hear it), not all
       const svc = bot.service, mates = (bot.party?.members || []).filter((m) => m.name !== from && svc?.isBotName?.(m.name));
       const named = mates.find((m) => nameIn(text, m.name));
-      if (named ? named.name !== me : svc?.claimLine && !svc.claimLine(`party:${bot.party?.id}:${from}:${text}`, bot.id)) return;
+      if (named ? named.name !== me : svc?.claimLine && !(await svc.claimLine(`party:${bot.party?.id}:${from}:${text}`, bot.id))) return;
     }
     // (a no from the one it is keeping with, or "stop following me": it stops, whatever it says back)
     if (!fromBot && asks.no(text) && this.keepingWith(from)) this.letGo(from);

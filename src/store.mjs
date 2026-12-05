@@ -35,7 +35,7 @@ export class Store {
     this.timer = null;
   }
 
-  add(def) { def.id = this.nextId++; def.created = Date.now(); this.bots.push(def); this.save(); return def; }
+  add(def, id = undefined) { def.id = id ?? this.nextId++; if (id !== undefined) this.nextId = Math.max(this.nextId, id + 1); def.created = Date.now(); this.bots.push(def); this.save(); return def; }
   remove(id) { this.bots = this.bots.filter((b) => b.id !== id); this.save(); }
   get(id) { return this.bots.find((b) => b.id === id); }
 
@@ -51,4 +51,24 @@ export class Store {
     fs.writeFileSync(tmp, JSON.stringify({ nextId: this.nextId, settings: this.settings, bots: this.bots }, null, 1));
     fs.renameSync(tmp, this.file);
   }
+}
+
+/**
+ * In a thread: its share of the definitions, and the settings, as the main thread keeps them. A change goes to the
+ * main thread (which writes data/bots.json), a moment after it is made; the settings come from there.
+ */
+export class WorkerStore {
+  constructor(data, post) {
+    this.bots = data.defs || [];
+    this.settings = data.settings || { ...DEFAULT_SETTINGS };
+    this.secrets = data.secrets || {};
+    this.post = post;
+    this.timer = null;
+  }
+  add(def, id) { def.id = id; def.created = Date.now(); this.bots.push(def); this.save(); return def; }
+  remove(id) { this.bots = this.bots.filter((b) => b.id !== id); this.post({ t: 'forget', id }); }
+  get(id) { return this.bots.find((b) => b.id === id); }
+  save() { clearTimeout(this.timer); this.timer = setTimeout(() => this.saveNow(), 300); }
+  saveNow() { clearTimeout(this.timer); this.post({ t: 'defs', defs: this.bots }); }
+  saveSecrets() { /* the main thread's */ }
 }

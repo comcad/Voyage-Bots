@@ -14,6 +14,7 @@ import { routeBetween } from '../world/route.mjs';
 import { allPqs, pqByKey } from '../pq/index.mjs';
 import { BOSSES, bossByKey } from '../world/bosses.mjs';
 import { itemName } from '../world/items.mjs';
+import { writeWhole } from '../files.mjs';
 
 const MIN = 60000;
 /**
@@ -50,7 +51,7 @@ export class RunBoard {
     try { const d = JSON.parse(fs.readFileSync(file, 'utf8')); this.history = d.history || []; this.nextId = d.nextId || 1; } catch { this.history = []; }
   }
   save() {
-    try { const tmp = this.file + '.tmp'; fs.writeFileSync(tmp, JSON.stringify({ nextId: this.nextId, history: this.history.slice(-KEEP) }, null, 1)); fs.renameSync(tmp, this.file); } catch { /* kept in memory */ }
+    try { writeWhole(this.file, JSON.stringify({ nextId: this.nextId, history: this.history.slice(-KEEP) }, null, 1)); } catch { /* kept in memory */ }
   }
   get settings() { return this.service.settings || {}; }
   /** Whether the bots get runs up by themselves (the page's setting; on unless turned off). */

@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.mjs';
 import { assetPath } from './maps.mjs';
+import { writeWhole } from '../files.mjs';
 
 let index = null;   // map id -> [{ pn, tm, tn, x, y, pt }]
 
@@ -46,7 +47,7 @@ export function portalIndex() {
     }
   }
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify([...index]));
+  writeWhole(file, JSON.stringify([...index]));
   return index;
 }
 

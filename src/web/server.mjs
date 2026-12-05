@@ -118,7 +118,7 @@ async function api(service, req, res, url) {
         jobs: Object.fromEntries([0, 100, 110, 111, 120, 121, 130, 131, 200, 210, 211, 220, 221, 230, 231, 300, 310, 311, 320, 321, 400, 410, 411, 420, 421, 500, 510, 511, 520, 521].map((j) => [j, jobName(j)])),
         wants: ['random', 'warrior', 'magician', 'bowman', 'thief', 'pirate', 'none'],
         personalities: Object.keys(PERSONALITIES), roles: ['townsperson', 'grinder', 'helper', 'merchant', 'leader'],
-        runs: service.runs.choices(),
+        runs: service.runChoices(),
         looks: { 0: starterOptions(0), 1: starterOptions(1) },
         lookNames: lookNames([starterOptions(0), starterOptions(1)]),
         towns: START_MAPS.filter((id) => getMap(id)).map((id) => ({ id, name: id === 10000 ? `${mapName(id)} (Maple Island: its quests, then the ship to Victoria)` : mapName(id) })),
@@ -129,7 +129,7 @@ async function api(service, req, res, url) {
     if (route === '/job' && method === 'GET') { send(res, 200, { job: jobFor(url.searchParams.get('cls') || 'beginner', Number(url.searchParams.get('level')) || 1, Number(url.searchParams.get('branch')) || null) }); return; }
     if (route === '/mapname' && method === 'GET') { const id = Number(url.searchParams.get('id')); send(res, 200, { id, name: getMap(id) ? mapName(id) : null }); return; }
     if (route === '/bots' && method === 'GET') {
-      send(res, 200, { bots: [...service.bots.values()].map((b) => ({ ...b.summary(), def: publicDef(b.def) })), online: service.online().length, settings: service.settings });
+      send(res, 200, { bots: service.listBots(), online: service.onlineCount(), settings: service.settings });
       return;
     }
     if (route === '/bots' && method === 'POST') {
@@ -146,36 +146,29 @@ async function api(service, req, res, url) {
       if (b.action === 'login') { const queued = service.queueLogin(ids, { channel: b.channel, map: b.map }); send(res, 200, { ok: true, errors, queued, waiting: service.loginsWaiting() }); return; }
       for (const id of ids) {
         try {
-          if (b.action === 'logout') { const bot = service.bots.get(id); if (bot) { bot.def.manual = false; bot.def.nextSession = Date.now() + 30 * 60000; } service.logout(id); }
+          if (b.action === 'logout') await service.sendOut(id);
           else if (b.action === 'remove') await service.remove(id);
-          else if (b.action === 'command') service.command(id, b.order || {});
+          else if (b.action === 'command') await service.order(id, b.order || {});
           else throw new Error('what should they do?');
-        } catch (e) { errors.push(`${service.bots.get(id)?.name || id}: ${e.message}`); }
+        } catch (e) { errors.push(`${service.botName(id) || id}: ${e.message}`); }
       }
       send(res, 200, { ok: true, errors });
       return;
     }
     if (m) {
-      const id = Number(m[1]), sub = m[2] || '', bot = service.bots.get(id);
-      if (!bot) { send(res, 404, { error: 'no such bot' }); return; }
+      const id = Number(m[1]), sub = m[2] || '';
+      if (!service.hasBot(id)) { send(res, 404, { error: 'no such bot' }); return; }
       if (sub === '' && method === 'DELETE') { await service.remove(id); send(res, 200, { ok: true }); return; }
-      if (sub === '/log' && method === 'GET') { send(res, 200, { log: bot.logs }); return; }
-      if (sub === '/memory' && method === 'GET') { send(res, 200, bot.memory.view()); return; }
-      if (sub === '/login' && method === 'POST') { const b = await body(req); bot.def.manual = true; await service.login(id, b); send(res, 200, { bot: bot.summary() }); return; }
-      if (sub === '/logout' && method === 'POST') { bot.def.manual = false; bot.def.nextSession = Date.now() + 30 * 60000; service.logout(id); send(res, 200, { bot: bot.summary() }); return; }
-      if (sub === '/command' && method === 'POST') { service.command(id, await body(req)); send(res, 200, { bot: bot.summary() }); return; }
-      if (sub === '/edit' && method === 'POST') {
-        const b = await body(req);
-        for (const k of ['personality', 'role', 'helpWith', 'channel']) if (b[k] !== undefined) bot.def[k] = k === 'channel' ? Number(b[k]) : b[k];
-        service.store.save();
-        if (b.role && bot.state === 'online') service.command(id, { role: b.role });
-        send(res, 200, { bot: bot.summary() });
-        return;
-      }
+      if (sub === '/log' && method === 'GET') { send(res, 200, { log: await service.botLog(id) }); return; }
+      if (sub === '/memory' && method === 'GET') { send(res, 200, await service.botMemory(id)); return; }
+      if (sub === '/login' && method === 'POST') { send(res, 200, { bot: await service.sendIn(id, await body(req)) }); return; }
+      if (sub === '/logout' && method === 'POST') { send(res, 200, { bot: await service.sendOut(id) }); return; }
+      if (sub === '/command' && method === 'POST') { send(res, 200, { bot: await service.order(id, await body(req)) }); return; }
+      if (sub === '/edit' && method === 'POST') { send(res, 200, { bot: await service.edit(id, await body(req)) }); return; }
     }
     if (route === '/log' && method === 'GET') { send(res, 200, { log: service.logs }); return; }
     // party quests and boss hunts: under way, the last ones done, and what the bots know of the bosses
-    if (route === '/runs' && method === 'GET') { send(res, 200, { ...service.runs.summary(), bosses: service.bosses.summary() }); return; }
+    if (route === '/runs' && method === 'GET') { send(res, 200, await service.runsView()); return; }
     // the language model: its settings (never the key), changing them, and a test reply
     if (route === '/llm' && method === 'GET') { send(res, 200, { settings: service.settings.llm, providers: PROVIDERS, status: service.llm.status() }); return; }
     if (route === '/llm' && method === 'PUT') {
@@ -192,6 +185,7 @@ async function api(service, req, res, url) {
       if (b.clearKey) { delete service.secrets.llmKey; service.store.saveSecrets(); }
       service.store.save();
       service.llm.apply();
+      service.settingsChanged();
       service.log(`language model settings changed (${s.enabled ? `on, ${PROVIDERS[s.provider].name}` : 'off'})`);
       send(res, 200, { settings: s, status: service.llm.status() });
       return;
@@ -209,8 +203,10 @@ async function api(service, req, res, url) {
       if (b.runs !== undefined) s.runs = !!b.runs;
       if (b.social !== undefined) s.social = !!b.social;
       if (Array.isArray(b.keepOut)) s.keepOut = [...new Set(b.keepOut.map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 50);
+      if (b.threads !== undefined) s.threads = Math.max(1, Math.min(16, Math.round(Number(b.threads) || 1)));
       if (b.quietHours) s.quietHours ={ on: !!b.quietHours.on, from: Math.max(0, Math.min(23, Math.round(Number(b.quietHours.from) || 0))), to: Math.max(0, Math.min(23, Math.round(Number(b.quietHours.to) || 0))) };
       service.store.save();
+      service.settingsChanged();
       service.log('settings changed');
       send(res, 200, s);
       return;
@@ -219,11 +215,6 @@ async function api(service, req, res, url) {
   } catch (e) {
     send(res, 400, { error: e.message });
   }
-}
-
-/** What the page may see of a bot's definition (no account details). */
-function publicDef(d) {
-  return { name: d.name, gender: d.gender, cls: d.cls, job: d.job, level: d.level, personality: d.personality, role: d.role, startMap: d.startMap, town: d.town, channel: d.channel, helpWith: d.helpWith, starter: d.starter, wants: d.wantJob ? jobName(d.wantJob.branch) : null, look: d.setup?.face ? { face: d.setup.face, hair: d.setup.hair, skin: d.setup.skin } : null, equipped: d.setup?.equipped || [], manual: !!d.manual, made: !!d.charId };
 }
 
 /** Live changes for the page: bots' state, every bot's log lines, the service's. */

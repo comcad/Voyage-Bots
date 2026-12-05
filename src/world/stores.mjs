@@ -9,6 +9,7 @@ import { config } from '../config.mjs';
 import { portalIndex } from './route.mjs';
 import { getMap } from './maps.mjs';
 import { TOWNS } from './training.mjs';
+import { writeWhole } from '../files.mjs';
 
 let sold = null;
 /** What each store keeper sells: npc id -> [{ id, price }]. */
@@ -52,7 +53,7 @@ export function storeKeepers() {
     }
   }
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(out));
+  writeWhole(file, JSON.stringify(out));
   keepers = out;
   return out;
 }

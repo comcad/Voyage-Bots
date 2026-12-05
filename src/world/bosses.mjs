@@ -15,6 +15,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.mjs';
+import { writeWhole } from '../files.mjs';
 
 const MIN = 60000, HOUR = 60 * MIN;
 
@@ -51,7 +52,7 @@ export class BossBoard {
   save() {
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
-      try { const tmp = this.file + '.tmp'; fs.writeFileSync(tmp, JSON.stringify({ spots: this.spots, phase: this.phase })); fs.renameSync(tmp, this.file); } catch { /* read-only: kept in memory */ }
+      try { writeWhole(this.file, JSON.stringify({ spots: this.spots, phase: this.phase })); } catch { /* read-only: kept in memory */ }
     }, 1000);
   }
   spot(boss, map, channel) { const k = `${boss.key}:${map}:${channel}`; return (this.spots[k] ??= { alive: null, at: 0, killedAt: 0, spawnedAt: 0 }); }

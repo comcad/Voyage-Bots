@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.mjs';
 import { itemInfo } from './items.mjs';
+import { writeWhole } from '../files.mjs';
 
 const FILE = path.join(config.data, 'prices.json');
 const KEEP = 40;                       // the last so many prices of an item
@@ -24,7 +25,7 @@ function load() {
 function save() {
   dirty = true;
   if (timer) return;
-  timer = setTimeout(() => { timer = null; if (!dirty) return; dirty = false; try { fs.writeFileSync(FILE, JSON.stringify(book)); } catch { /* next time */ } }, 5000);
+  timer = setTimeout(() => { timer = null; if (!dirty) return; dirty = false; try { writeWhole(FILE, JSON.stringify(book)); } catch { /* next time */ } }, 5000);
 }
 
 /** A price seen for one of an item (mesos each), and how it was seen. */

@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import { Store } from './store.mjs';
 import { serverApi } from './serverapi.mjs';
 import { Bot } from './bot/bot.mjs';
-import { makeName, nameAllowed, starterLook, makeSetup, jobFor, PERSONALITIES, isAmmo, weaponOf, ammoItems } from './bot/looks.mjs';
+import { makeName, nameAllowed, starterLook, makeSetup, jobFor, jobName, PERSONALITIES, isAmmo, weaponOf, ammoItems } from './bot/looks.mjs';
 import { chooseJob, JOB_CLASSES } from './world/jobs.mjs';
 import { brainOf as brainFor } from './bot/island.mjs';
 import { stintFor } from './bot/day.mjs';
@@ -24,9 +24,20 @@ import { SocialBoard } from './bot/social.mjs';
 const WATCHED_MS = 30, ALONE_MS = 80;
 const SERVICE_LOG = 500;
 
+/** What the page may see of a bot's definition (no account details). */
+export function publicDef(d) {
+  return { name: d.name, gender: d.gender, cls: d.cls, job: d.job, level: d.level, personality: d.personality, role: d.role, startMap: d.startMap, town: d.town, channel: d.channel, helpWith: d.helpWith, starter: d.starter, wants: d.wantJob ? jobName(d.wantJob.branch) : null, look: d.setup?.face ? { face: d.setup.face, hair: d.setup.hair, skin: d.setup.skin } : null, equipped: d.setup?.equipped || [], manual: !!d.manual, made: !!d.charId };
+}
+
 export class BotService {
-  constructor() {
-    this.store = new Store();
+  /**
+   * `opts.store`: where the definitions and settings are kept (data/bots.json by default; a thread's share of them,
+   * kept by the main thread, in a thread: thread/worker.mjs). `opts.hub`: in a thread, the main thread, which answers
+   * what is decided across all the threads (which bot a person's line is for, the bots in the other threads).
+   */
+  constructor(opts = {}) {
+    this.store = opts.store || new Store();
+    this.hub = opts.hub || null;
     this.bots = new Map();
     for (const def of this.store.bots) {
       // (bots have a starting map, not a home: one made with a home map started there)
@@ -62,10 +73,38 @@ export class BotService {
   onBotLog(bot, line) { this.emit('botLog', { id: bot.id, ...line }); }
   onBotChange(bot) { this.changed ??= new Set(); this.changed.add(bot.id); }
 
-  /** Whether a character (by id or name) is one of these bots. */
-  isBot(charId) { for (const b of this.bots.values()) if (b.charId === charId) return true; return false; }
-  isBotName(name) { const n = String(name).toLowerCase(); for (const b of this.bots.values()) if (b.name.toLowerCase() === n) return true; return false; }
+  /** Whether a character (by id or name) is one of these bots (in a thread: or one of the other threads'). */
+  isBot(charId) { for (const b of this.bots.values()) if (b.charId === charId) return true; return !!this.hub?.charIds.has(charId); }
+  isBotName(name) { const n = String(name).toLowerCase(); for (const b of this.bots.values()) if (b.name.toLowerCase() === n) return true; return !!this.hub?.names.has(n); }
   online() { return [...this.bots.values()].filter((b) => b.state !== 'offline'); }
+  /** How many bots are in the game, in every thread (against the settings' most). */
+  onlineCount() { return this.hub ? Math.max(this.hub.online, this.online().length) : this.online().length; }
+
+  // ---------------------------------------------------------------- for the page (thread/hub.mjs answers the same)
+  need(id) { const b = this.bots.get(Number(id)); if (!b) throw new Error('no such bot'); return b; }
+  hasBot(id) { return this.bots.has(Number(id)); }
+  botName(id) { return this.bots.get(Number(id))?.name; }
+  listBots() { return [...this.bots.values()].map((b) => ({ ...b.summary(), def: publicDef(b.def) })); }
+  async botLog(id) { return this.need(id).logs; }
+  async botMemory(id) { return this.need(id).memory.view(); }
+  async botSummary(id) { return this.need(id).summary(); }
+  /** In by hand (it stays until sent out). */
+  async sendIn(id, opts = {}) { const b = this.need(id); b.def.manual = true; await this.login(b.id, opts); return b.summary(); }
+  /** Out by hand (and not back by itself for half an hour). */
+  async sendOut(id) { const b = this.need(id); b.def.manual = false; b.def.nextSession = Date.now() + 30 * 60000; this.logout(b.id); return b.summary(); }
+  async order(id, o) { this.command(Number(id), o || {}); return this.need(id).summary(); }
+  /** The page's changes to a bot: personality, role, who it helps, its channel. */
+  async edit(id, b = {}) {
+    const bot = this.need(id);
+    for (const k of ['personality', 'role', 'helpWith', 'channel']) if (b[k] !== undefined) bot.def[k] = k === 'channel' ? Number(b[k]) : b[k];
+    this.store.save();
+    if (b.role && bot.state === 'online') this.command(bot.id, { role: b.role });
+    return bot.summary();
+  }
+  async runsView() { return { ...this.runs.summary(), bosses: this.bosses.summary() }; }
+  runChoices() { return this.runs.choices(); }
+  /** The settings were changed on the page (the hub passes them on to its threads). */
+  settingsChanged() {}
 
   // ---------------------------------------------------------------- who is being talked to
   /**
@@ -75,6 +114,8 @@ export class BotService {
    * null: none of them. Worked out once per line, as each bot on the map hears it.
    */
   listenerFor(heard, speakerId, speaker, text) {
+    // (in a thread: the main thread decides, with every thread's bots in view, so only one of them answers)
+    if (this.hub) return this.hub.listenerFor(heard, speakerId, speaker, text);
     const now = Date.now(), key = `${heard.channel}:${heard.map?.id}:${speakerId}:${text}`;
     const kept = this.chatPicks.get(key);
     if (kept && now - kept.at < 5000) return kept.id;
@@ -144,6 +185,7 @@ export class BotService {
 
   /** The first bot to claim a line (by key) answers it; the others hearing it get false. */
   claimLine(key, botId) {
+    if (this.hub) return this.hub.claimLine(key, botId);
     const now = Date.now(), kept = this.chatPicks.get(key);
     if (kept && now - kept.at < 5000) return kept.id === botId;
     this.chatPicks.set(key, { id: botId, at: now });
@@ -152,6 +194,7 @@ export class BotService {
 
   /** A person and a bot talking: their next lines go to it while it stays close (for half a minute after each). */
   talkingWith(name, botId) {
+    if (this.hub) { this.hub.talkingWith(name, botId); return; }
     const now = Date.now();
     this.convos.set(String(name).toLowerCase(), { id: botId, until: now + 30000 });
     if (this.convos.size > 500) for (const [k, v] of this.convos) if (v.until < now) this.convos.delete(k);
@@ -237,7 +280,7 @@ export class BotService {
       if (!waiting.length) { this.pumping = false; return; }
       const ready = waiting.filter((b) => !(b.def.wantIn.after > now));
       const busy = all.filter((b) => b.state === 'connecting').length;
-      if (ready.length && busy < 3 && this.online().length < this.settings.maxOnline) {
+      if (ready.length && busy < (this.loginSlots ?? 3) && this.onlineCount() < this.settings.maxOnline) {
         const b = ready[0], want = b.def.wantIn;
         want.after = now + 60000;   // (not picked again while this login is under way)
         this.login(b.id, want).then(() => { delete b.def.wantIn; this.store.save(); }, (e) => {
@@ -261,7 +304,7 @@ export class BotService {
    * startMap (where it first comes into the game; after that it goes where it likes), channel }. The account is made
    * on the server at once; the character the first time it logs in.
    */
-  async create(spec) {
+  async create(spec, id = undefined) {
     const gender = spec.gender === 'random' || spec.gender === undefined ? Math.round(Math.random()) : Number(spec.gender);
     let name = (spec.name || '').trim() || makeName();
     if (!nameAllowed(name)) throw new Error(`"${name}" can't be a character name: 4-12 letters and digits, and none of the words the server blocks`);
@@ -291,7 +334,7 @@ export class BotService {
     // (a merchant starts like anyone of its level: what it sells it gets by playing and trading, what it buys is what
     // it needs or wants, as for anyone)
     // (its face, hair, skin and clothes are the ones character creation offers, as a new player's: nothing beyond them)
-    const added = this.store.add(def);
+    const added = this.store.add(def, id);
     const bot = new Bot(added, this);
     this.bots.set(added.id, bot);
     this.log(`made the bot ${name} (${cls}, level ${level}, ${def.role})`);
@@ -334,7 +377,7 @@ export class BotService {
     const bot = this.bots.get(id);
     if (!bot) throw new Error('no such bot');
     if (bot.state !== 'offline') return bot;
-    if (this.online().length >= this.settings.maxOnline) throw new Error(`already ${this.settings.maxOnline} bots in the game (the most the settings allow)`);
+    if (this.onlineCount() >= this.settings.maxOnline) throw new Error(`already ${this.settings.maxOnline} bots in the game (the most the settings allow)`);
     const channel = opts.channel ? Number(opts.channel) - 1 : bot.def.channel ?? 0;
     // a start map for a bot that already exists: set while it is logged out, as an admin would
     if (opts.map && bot.def.charId) {
@@ -415,7 +458,7 @@ export class BotService {
           setTimeout(() => bot.stop('logged off for now'), 2000 + Math.random() * 4000);
           d.nextSession = now + (20 + Math.random() * 160) * 60000;
         }
-      } else if (bot.state === 'offline' && !quiet && now > (d.nextSession || 0) && this.online().length < s.maxOnline) {
+      } else if (bot.state === 'offline' && !quiet && now > (d.nextSession || 0) && this.onlineCount() < s.maxOnline) {
         if (Math.random() < 0.15) {
           d.sessionEnd = now + (20 + Math.random() * 100) * 60000;
           this.login(d.id).catch((e) => this.log(`${bot.name} could not log in: ${e.message}`, 'warn'));

@@ -113,14 +113,14 @@ export class Llm {
     this.recent = this.recent.filter((t) => now - t < 60000);
     const mine = (this.perBot.get(bot.id) || []).filter((t) => now - t < 60000);
     this.perBot.set(bot.id, mine);
-    if (this.recent.length >= c.perMinute * share || mine.length >= c.perBotPerMinute) return false;
+    if (this.recent.length >= c.perMinute * share * (this.threadShare || 1) || mine.length >= c.perBotPerMinute) return false;
     this.recent.push(now); mine.push(now);
     return true;
   }
   /** Whether there is room under the limits (that share of them) for a few more requests. */
   hasRoom(share = 1) {
     const now = Date.now();
-    return this.recent.filter((t) => now - t < 60000).length + 4 <= this.cfg.perMinute * share;
+    return this.recent.filter((t) => now - t < 60000).length + 4 <= this.cfg.perMinute * share * (this.threadShare || 1);
   }
 
   /**

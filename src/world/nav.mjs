@@ -11,6 +11,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { config } from '../config.mjs';
+import { writeWhole } from '../files.mjs';
 import { PHYS } from './physics.mjs';
 import { Body } from './body.mjs';
 import { swimKeys } from './swim.mjs';
@@ -453,10 +454,7 @@ export function navFor(map, who = null) {
 }
 function keep(file, edges) {
   try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(edges.map(({ fails, failAt, idx, ...e }) => e)));
-    fs.renameSync(tmp, file);
+    writeWhole(file, JSON.stringify(edges.map(({ fails, failAt, idx, ...e }) => e)));
   } catch { /* kept in memory only */ }
 }
 

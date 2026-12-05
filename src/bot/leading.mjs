@@ -171,6 +171,7 @@ export const Leading = (Base) => class extends Base {
     if (!info?.recruit || !pq.lead) return { ok: false, why: `no party quest "${key}"` };
     if (level < info.levels[0] || level > info.levels[1]) return { ok: false, why: `level ${level} is not ${info.levels[0]}-${info.levels[1]}` };
     if (svc.runs.active('pq', key, bot.channel, bot)) return { ok: false, why: 'another party is getting one up' };
+    if (!(yield* svc.runs.claimAcross(bot, 'pq', key))) return { ok: false, why: 'another party is getting one up' };
     if (this.needsShopping?.()) yield* this.restock();
     bot.setActivity(`off to get ${an(info.short)} up`);
     if (this.map.id !== info.recruit && !(yield* this.travel(info.recruit))) return { ok: false, why: `no way to ${mapName(info.recruit)}` };
@@ -199,6 +200,7 @@ export const Leading = (Base) => class extends Base {
     if (!boss) return { ok: false, why: `no boss "${key}"` };
     if (level < boss.levels[0] || level > boss.levels[1]) return { ok: false, why: `level ${level} is not ${boss.levels[0]}-${boss.levels[1]}` };
     if (svc.runs.active('boss', key, bot.channel, bot)) return { ok: false, why: 'another party is after it' };
+    if (!(yield* svc.runs.claimAcross(bot, 'boss', key))) return { ok: false, why: 'another party is after it' };
     if (this.needsShopping?.()) yield* this.restock();
     const spec = svc.runs.spec('boss', key);
     bot.setActivity(`off to get ${an(boss.name)} hunt up`);

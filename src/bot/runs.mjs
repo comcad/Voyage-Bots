@@ -81,14 +81,36 @@ export class RunBoard {
     for (const r of this.runs.values()) if (r.kind === kind && r.key === key && r.channel === channel) return r;
     const c = this.claims.get(`${kind}:${key}:${channel}`);
     if (c && Date.now() < c.until && c.botId !== except?.id && this.service.bots.get(c.botId)?.state === 'online') return c;
+    // (with the bots over several threads: a bot of another thread has it, the lobby or the boss being one for all)
+    const held = this.service.hub?.runClaims?.get(`${kind}:${key}:${channel}`);
+    if (held !== undefined && held !== null && held !== except?.id && !this.service.bots.has(held)) return { botId: held, elsewhere: true };
     return null;
+  }
+  /**
+   * The run claimed for this bot across the threads (first come; with one thread, always true), waited for: true when
+   * it may go ahead. (a generator: `yield*` it in a plan)
+   */
+  *claimAcross(bot, kind, key) {
+    const hub = this.service.hub;
+    if (!hub?.claimRun) return true;
+    let got = null;
+    hub.claimRun(kind, key, bot.channel, bot.id).then((v) => { got = !!v; }, () => { got = false; });
+    for (let t = 0; got === null && t < 5;) t += yield {};
+    return got === true;
   }
   /** A bot means to get that run up: nobody else picks it meanwhile (for 20 minutes, or until it opens or ends). */
   claim(bot, kind, key) {
     for (const [k, c] of this.claims) if (c.botId === bot.id || Date.now() > c.until) this.claims.delete(k);
     this.claims.set(`${kind}:${key}:${bot.channel}`, { botId: bot.id, until: Date.now() + 20 * MIN });
   }
-  unclaim(bot) { for (const [k, c] of this.claims) if (c.botId === bot.id) this.claims.delete(k); }
+  /** Its claims let go (`across`: the threads' claim too, as when its run is over; not when it opens the run). */
+  unclaim(bot, { across = true } = {}) {
+    for (const [k, c] of this.claims) {
+      if (c.botId !== bot.id) continue;
+      this.claims.delete(k);
+      if (across) { const [kind, key, channel] = k.split(':'); this.service.hub?.releaseRun?.(kind, key, Number(channel), bot.id); }
+    }
+  }
   get(id) { return this.runs.get(id) || null; }
   /** The run a bot is going on (leading or along), if it is still under way. */
   runOf(bot) {
@@ -168,7 +190,8 @@ export class RunBoard {
       state: 'gathering', opened: Date.now(), start: { [leader.id]: snapshot(leader) }, asked: new Set(),
     };
     this.runs.set(run.id, run);
-    this.unclaim(leader);
+    // (the threads' claim is kept while the run is on: the lobby or the boss is taken until it ends)
+    this.unclaim(leader, { across: false });
     leader.log(`getting ${an(run.name)} together (levels ${run.levels[0]}-${run.levels[1]}, meeting at map ${run.meet})`);
     this.service.log(`${leader.name} is getting ${an(run.name)} together on channel ${run.channel + 1}`);
     return run;
@@ -251,6 +274,7 @@ export class RunBoard {
     if (!run || !this.runs.has(run.id)) return;
     this.runs.delete(run.id);
     const svc = this.service, now = Date.now(), members = [];
+    svc.hub?.releaseRun?.(run.kind, run.key, run.channel, run.leaderId);
     // (everyone who went, those who dropped out on the way too)
     for (const id of new Set([run.leaderId, ...run.joined, ...Object.keys(run.start).map(Number)])) {
       const b = svc.bots.get(id);

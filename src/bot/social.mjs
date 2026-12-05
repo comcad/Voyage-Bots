@@ -61,12 +61,12 @@ export class SocialBoard {
 
   /**
    * Whether a bot is free to chat: in the game, standing about (its role's idle, not on its way, not in a dialog or a
-   * shop), in a town or the Free Market, not talking with anyone already, not between rests.
+   * shop, not off for its next job), in a town or the Free Market, not talking with anyone already, not between rests.
    */
   free(bot) {
     const b = bot?.brain;
     if (!bot || bot.state !== 'online' || !bot.body || !b || this.busy.has(bot.id) || bot.body.dead) return false;
-    if (!(Date.now() < (b.idleUntil || 0)) || b.keepPlan || b.conversing || b.meeting || b.shopOpen || b.pshopRoom || b.following || bot.trade?.room) return false;
+    if (!(Date.now() < (b.idleUntil || 0)) || b.keepPlan || b.conversing || b.meeting || b.shopOpen || b.pshopRoom || b.following || b.onJob || bot.trade?.room) return false;
     if (!bot.map || !(bot.map.town || isFm(bot.map.id)) || pqFor(bot.map.id) || bot.def.role === 'leader' || bot.def.joinRun) return false;
     return Date.now() > (this.botRest.get(bot.id) || 0);
   }

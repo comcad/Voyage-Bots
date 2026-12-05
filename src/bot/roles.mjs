@@ -158,7 +158,8 @@ const Orders = (Base) => class extends Base {
       else if (bot.trade.deal) this.speak(pick([`so ${dealWords(bot.trade.deal)}`, `k ${dealWords(bot.trade.deal)}`, `${dealWords(bot.trade.deal)}, opening trade`]));
       return;
     }
-    if (this.leader?.()) return;
+    // (keeping with a party's leader, or off for its next job: it doesn't wander off with someone on the way)
+    if (this.leader?.() || this.onJob) return;
     const keepOut = this.settings.keepOut || [];
     const place = a.place ? findPlace(a.place, this.map.id, keepOut, { training: what === 'train' }) : null;
     if (a.place && !place) { bot.log(`agreed to go to "${a.place}" but found no way there`, 'warn'); this.speak(['wait where is that', 'hmm idk the way there', 'nvm cant find it lol'][Math.floor(Math.random() * 3)]); return; }

@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import { Store } from './store.mjs';
 import { serverApi } from './serverapi.mjs';
 import { Bot } from './bot/bot.mjs';
-import { makeName, nameAllowed, starterLook, makeSetup, jobFor, PERSONALITIES, isAmmo, weaponOf, ammoItems, lookCatalog } from './bot/looks.mjs';
+import { makeName, nameAllowed, starterLook, makeSetup, jobFor, PERSONALITIES, isAmmo, weaponOf, ammoItems } from './bot/looks.mjs';
 import { brainOf as brainFor } from './bot/island.mjs';
 import { stintFor } from './bot/day.mjs';
 import { getMap } from './world/maps.mjs';
@@ -230,14 +230,7 @@ export class BotService {
     def.setup = makeSetup({ cls, level, job, map: startMap, potions: def.role === 'helper' || def.role === 'leader' ? 150 : 0, mobility: def.role === 'helper' || def.role === 'leader' || Math.random() < 0.3, gender });
     // (a merchant starts like anyone of its level: what it sells it gets by playing and trading, what it buys is what
     // it needs or wants, as for anyone)
-    // the face, hair and skin chosen: character creation takes only its starter ones, so the setup gives the chosen
-    // ones (any the game has) on the first login
-    const cat = lookCatalog(gender), look = spec.look || {};
-    const hair = Number(look.hair), colour = Math.max(0, Math.min(7, Number(look.hairColor) || 0));
-    if (cat.faces.includes(Number(look.face))) def.setup.face = Number(look.face);
-    if (cat.hairs.includes(hair - (hair % 10))) def.setup.hair = hair - (hair % 10) + colour;
-    if (cat.skins.includes(Number(look.skin))) def.setup.skin = Number(look.skin);
-    // its look as chosen goes on as its own gear's first layer: the creation clothes stay in the bag
+    // (its face, hair, skin and clothes are the ones character creation offers, as a new player's: nothing beyond them)
     const added = this.store.add(def);
     const bot = new Bot(added, this);
     this.bots.set(added.id, bot);

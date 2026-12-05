@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { config, ROOT } from '../config.mjs';
-import { starterOptions, lookCatalog, CLASSES, jobName, PERSONALITIES, makeName, jobFor } from '../bot/looks.mjs';
+import { starterOptions, CLASSES, jobName, PERSONALITIES, makeName, jobFor } from '../bot/looks.mjs';
 import { readAsset } from '../world/maps.mjs';
 /** The names of the faces, hairs and items the look lists offer (String/Eqp), id -> name. */
 function lookNames(opts) {
@@ -118,8 +118,8 @@ async function api(service, req, res, url) {
         jobs: Object.fromEntries([0, 100, 110, 111, 120, 121, 130, 131, 200, 210, 211, 220, 221, 230, 231, 300, 310, 311, 320, 321, 400, 410, 411, 420, 421, 500, 510, 511, 520, 521].map((j) => [j, jobName(j)])),
         personalities: Object.keys(PERSONALITIES), roles: ['townsperson', 'grinder', 'helper', 'merchant', 'leader'],
         runs: service.runs.choices(),
-        looks: { 0: { ...starterOptions(0), ...lookCatalog(0) }, 1: { ...starterOptions(1), ...lookCatalog(1) } },
-        lookNames: lookNames([{ ...starterOptions(0), ...lookCatalog(0) }, { ...starterOptions(1), ...lookCatalog(1) }]),
+        looks: { 0: starterOptions(0), 1: starterOptions(1) },
+        lookNames: lookNames([starterOptions(0), starterOptions(1)]),
         towns: START_MAPS.filter((id) => getMap(id)).map((id) => ({ id, name: id === 10000 ? `${mapName(id)} (Maple Island: its quests, then the ship to Victoria)` : mapName(id) })),
       });
       return;

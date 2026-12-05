@@ -55,24 +55,6 @@ export function starterLook(gender, want = {}) {
   const choose = (i, v) => (v !== undefined && c[i].includes(Number(v)) ? Number(v) : pick(c[i]));
   return { face: choose(0, want.face), hair: choose(1, want.hair), hairColor: choose(2, want.hairColor), skin: choose(3, want.skin), top: choose(4, want.top), bottom: choose(5, want.bottom), shoes: choose(6, want.shoes), weapon: choose(7, want.weapon) };
 }
-/**
- * Every face, hair (its base, colour 0) and skin colour the game has art for, by gender (a face's or hair's thousands
- * digit: 0 and 3/5 a man's, 1 and 4/6 a woman's, others either): what a bot's setup can give it, beyond the starter
- * choices character creation takes.
- */
-const catalogs = new Map();
-export function lookCatalog(gender) {
-  if (catalogs.has(gender)) return catalogs.get(gender);
-  const eqp = readAsset('String/Eqp.img.json')?.Eqp || {};
-  const mine = (id) => { const d = Math.floor(id / 1000) % 10; return gender ? ![0, 3, 5].includes(d) : ![1, 4, 6].includes(d); };
-  const has = (kind, id) => fs.existsSync(path.join(config.assets, 'Character', kind, `${String(id).padStart(8, '0')}.img.json`));
-  const faces = Object.keys(eqp.Face || {}).map(Number).filter((id) => id >= 20000 && id < 30000 && mine(id) && has('Face', id)).sort((a, b) => a - b);
-  const hairs = Object.keys(eqp.Hair || {}).map(Number).filter((id) => id >= 30000 && id < 50000 && id % 10 === 0 && mine(id) && has('Hair', id)).sort((a, b) => a - b);
-  const skins = [0, 1, 2, 3, 4, 5, 9, 10, 11].filter((s) => fs.existsSync(path.join(config.assets, 'Character', `${String(2000 + s).padStart(8, '0')}.img.json`)));
-  const out = { faces, hairs, hairColors: [0, 1, 2, 3, 4, 5, 6, 7], skins };
-  catalogs.set(gender, out);
-  return out;
-}
 export const starterOptions = (gender) => { const c = starterChoices(gender); return { faces: c[0], hairs: c[1], hairColors: c[2], skins: c[3], tops: c[4], bottoms: c[5], shoes: c[6], weapons: c[7] }; };
 
 // ---------------------------------------------------------------- equipment from the assets
@@ -150,7 +132,10 @@ export function jobFor(cls, level, branchJob = null) {
 }
 const branchOf = (cls, job) => (CLASSES[cls].branches.find((b) => b.job === job || b.job + 1 === job) || CLASSES[cls].branches[0]);
 
-/** A body of gear for a level and job: one item for each slot it fills, near its level, and a cash item or two for show. */
+/**
+ * A body of gear for a level and job: one item for each slot it fills, near its level. No cash items: a new bot has
+ * its creation look and nothing bought for show.
+ */
 function gearFor(cls, job, level, stats) {
   const all = equipIndex(), c = CLASSES[cls], mask = c.mask;
   const fits = (e) => !e.cash && e.lv <= level && (e.job === 0 || (e.job & mask) || (mask === 0 && e.job === 0)) && e.str <= stats.str && e.dex <= stats.dex && e.int <= stats.int && e.luk <= stats.luk;
@@ -174,17 +159,6 @@ function gearFor(cls, job, level, stats) {
   choose([108], level >= 10 ? 0.7 : 0.2);
   if (weapon && Math.floor(weapon.id / 100000) === 13 && weapon.kind !== 133 && (cls === 'warrior' || cls === 'magician')) choose([109], 0.4);
   choose([110], level >= 20 ? 0.5 : 0.15);
-  // cash items for show (they go over the gear): most players have one or two
-  const cash = all.filter((e) => e.cash && e.lv <= level);
-  const kindsTaken = new Set();
-  for (const kinds of [[100], [105], [110], [108], [107], [101, 102]]) {
-    if (!chance(kinds[0] === 100 ? 0.35 : kinds[0] === 105 ? 0.2 : 0.12)) continue;
-    const list = cash.filter((e) => kinds.includes(e.kind) && !kindsTaken.has(e.kind));
-    if (!list.length) continue;
-    const e = pick(list);
-    kindsTaken.add(e.kind);
-    out.push(e.id);
-  }
   // what it shoots: by the weapon it got (a first job has no branch to say)
   return { equipped: out, weapon, ammo: (weapon && AMMO_FOR[weapon.kind]) || b?.ammo || null };
 }

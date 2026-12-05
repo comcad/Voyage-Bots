@@ -45,7 +45,8 @@ export class Islander extends Townsperson {
       // (a long while here: off it goes, whatever is left)
       const enough = Date.now() - d.islandSince > 4 * HOUR;
       if (!enough) {
-        const q = this.pickQuest((x) => this.islandQuest(x));
+        // (the island's road only goes one way: each place's quests done before moving on)
+        const q = this.pickQuest((x) => this.islandQuest(x), { inOrder: true });
         if (q) { yield* this.doQuest(q); continue; }
       }
       // Shanks takes it at level 7 for 150 mesos, or for Lucas's letter

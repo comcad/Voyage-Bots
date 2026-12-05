@@ -32,9 +32,10 @@ export const Questing = (Base) => class extends Base {
   /**
    * A quest to do now: first one it has started that can be finished now (one that waited on others, or was left part
    * way); else one it can start, fits its level, and starts not far away; among the nearest few, any. `only(q)`: which
-   * quests to think of at all.
+   * quests to think of at all. `inOrder`: strictly the nearest, and of those the one handed in nearest (a road that only
+   * goes one way, as Maple Island's, leaves behind whatever it passes).
    */
-  pickQuest(only = () => true) {
+  pickQuest(only = () => true, { inOrder = false } = {}) {
     const bot = this.bot, level = bot.stats.level || 1, job = bot.stats.job || 0;
     this.badQuests ??= new Set();
     const recs = bot.quests || {};
@@ -47,6 +48,10 @@ export const Questing = (Base) => class extends Base {
       .filter((o) => o.d < 12)
       .sort((a, b) => a.d - b.d);
     if (!options.length) return null;
+    if (inOrder) {
+      const endHops = (q) => Math.min(...q.end.maps.map((m) => this.hops(m)));
+      return options.filter((o) => o.d === options[0].d).sort((a, b) => endHops(a.q) - endHops(b.q))[0].q;
+    }
     return options[Math.floor(Math.random() * Math.min(3, options.length))].q;
   }
 

@@ -32,13 +32,15 @@ button.danger { background: transparent; color: var(--bad); border-color: var(--
 button:hover { filter: brightness(1.06); }
 .signin { display: grid; place-items: center; min-height: 100vh; }
 .signin form { display: grid; gap: 12px; width: 300px; }
-.create-grid { display: grid; grid-template-columns: 1fr auto; gap: 18px; }
+.create-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px 12px; align-content: start; }
 .fields .row { flex-wrap: nowrap; }
 .fields .row input { flex: 1; min-width: 0; }
-.look { display: grid; grid-template-columns: 140px 1fr; gap: 6px 12px; align-items: start; width: 420px; }
+/* the look under the other settings: the preview, and its pickers across as many columns as fit */
+.look { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 8px 16px; align-items: start; padding-top: 14px; border-top: 1px solid var(--line); }
 .look canvas { grid-row: span 2; background: linear-gradient(#cfe6f5, #eef6e4); border-radius: 8px; border: 1px solid var(--line); }
-.look-pickers { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; }
+.look-pickers { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px 10px; }
+#c-look-roll { justify-self: start; }
 .look .small { grid-column: 1 / -1; margin: 0; }
 .actions { margin-top: 12px; }
 .group { padding: 8px 0; border-bottom: 1px solid var(--line); margin-bottom: 6px; }
@@ -64,4 +66,4 @@ dialog form { display: grid; gap: 12px; }
 dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
 .toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--card); padding: 8px 16px; border-radius: 8px; max-width: 80vw; z-index: 9; }
 .toast.bad { background: var(--bad); color: #fff; }
-@media (max-width: 1000px) { .create-grid { grid-template-columns: 1fr; } .look { width: auto; } }
+@media (max-width: 520px) { .look { grid-template-columns: 1fr; } .look canvas { grid-row: auto; } }

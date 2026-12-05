@@ -25,6 +25,11 @@ export const onMapleIsland = (m) => Number(m) >= 0 && Number(m) < 2010000;
  * after starting one. Roger's Apple takes HP away and gives the apple; eaten, the HP is back, as he wants to see.
  */
 export const SCRIPTED = { 1021: { use: [2010007] } };
+/**
+ * Hunting rooms a quest's own door leads into: [the door's map, its portal, the room]. Mai's trainings: the Training
+ * Center's door takes whoever has one of them started into that training's room (and nobody else).
+ */
+export const QUEST_DOORS = { 1041: [1010000, 'in00', 1010100], 1042: [1010000, 'in00', 1010200], 1043: [1010000, 'in00', 1010300], 1044: [1010000, 'in00', 1010400] };
 
 let life = null;
 /** Where each NPC and monster stands: { npc: id -> [map], mob: id -> [map] }, built from the maps once, then cached. */

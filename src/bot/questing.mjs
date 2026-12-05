@@ -3,7 +3,7 @@
  * NPC (reading its pages) and Accept; the monsters it asks for hunted where they live (and the items they drop picked
  * up); back to the NPC who takes it, and Complete. Kept as the bot's task, so one that logs out mid-quest carries on.
  */
-import { startable, botQuests, countsFor, jobBit } from '../world/quests.mjs';
+import { startable, botQuests, countsFor, jobBit, QUEST_DOORS } from '../world/quests.mjs';
 import { routeBetween } from '../world/route.mjs';
 import { mobKind } from '../world/mobs.mjs';
 import { mapName } from '../world/maps.mjs';
@@ -66,8 +66,9 @@ export const Questing = (Base) => class extends Base {
   }
 
   /**
-   * A quest's script talked through, as its NPC's pages come: each answered yes / next / Accept, until it says no more
-   * (or `done()`). Sent with the quest window's scripted start (4) or end (5).
+   * A quest's script talked through, as its NPC's pages come: each answered yes / next / Accept, and a last page with
+   * only a back button closed, as a player closes it (the server holds what the script did to the quest until the
+   * talk is over, and an unfinished talk blocks the next). Sent with the quest window's scripted start (4) or end (5).
    */
   *questScript(action, q) {
     const bot = this.bot;
@@ -78,7 +79,9 @@ export const Questing = (Base) => class extends Base {
     page = this.talk;
     for (let i = 0; page && i < 10; i++) {
       yield* this.wait(rand(1, 3));   // (reading it)
-      page = yield* this.answer(page, 1, 0);
+      const last = page.type === 0 && page.prev && !page.next;
+      page = yield* this.answer(page, last ? -1 : 1, 0);
+      if (last) break;
     }
   }
   /** What a quest's script asks it to use from the bag (Roger's Apple): used, and HP left to come back. */
@@ -144,6 +147,14 @@ export const Questing = (Base) => class extends Base {
       if (this.outOfSupplies?.() && this.needsShopping?.()) { yield* this.restock(); continue; }
       const job = left[0], maps = job.maps.filter((x) => !emptyMaps.has(x));
       if (!maps.length) return giveUp('none of those monsters about');
+      // (a room the quest's own door leads into: through that door, the routes not knowing it)
+      const door = QUEST_DOORS[q.id];
+      if (door && maps.includes(door[2]) && this.map.id !== door[2]) {
+        bot.setActivity(`going to hunt for "${name}"`);
+        if ((this.map.id === door[0] || (yield* this.travel(door[0]))) && (yield* this.takePortal(door[1])) && this.map.id === door[2]) continue;
+        if (++tries > 3) return giveUp('could not get through its door');
+        continue;
+      }
       if (!maps.includes(this.map.id)) {
         const to = this.nearest(maps);
         bot.setActivity(`going to hunt for "${name}"`);
@@ -174,7 +185,8 @@ export const Questing = (Base) => class extends Base {
     const choices = q.choose.filter((c) => (!c.job || c.job & bit) && (c.gender === 2 || c.gender === gender));
     const choice = choices.length ? Math.floor(Math.random() * choices.length) : -1;
     this.questAnswer = null;
-    // (a script's end wants its HP back first: Roger's Apple)
+    // (a script's end wants what it gave used, and its HP back: Roger's Apple)
+    if (q.use?.length) yield* this.useForQuest(q);
     if (q.use?.length) for (let t = 0; (bot.stats.hp || 0) < Math.min(50, bot.stats.maxHp || 50) && t < 120; t += 2) yield* this.wait(2);
     if (q.endScript) yield* this.questScript(5, q);
     else bot.ch?.questAction(2, q.id, q.end.npc, this.body.pos, choice);

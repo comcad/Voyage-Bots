@@ -5,7 +5,8 @@
  */
 import { Townsperson, brainFor } from './roles.mjs';
 import { rand, chance, pick } from './brain.mjs';
-import { jobStep, wantName, FIRST, SECOND, MARBLE, PROOF, THIRD, CHIEFS, DOOR_NPC, HOLY_STONE, CHARM, STRENGTH, WISDOM, DARK_CRYSTAL, CRYSTAL_HUNT, holyStoneQuiz } from '../world/jobs.mjs';
+import { jobStep, wantName, FIRST, SECOND, MARBLE, PROOF, PIRATE2, THIRD, CHIEFS, DOOR_NPC, HOLY_STONE, CHARM, STRENGTH, WISDOM, DARK_CRYSTAL, CRYSTAL_HUNT, holyStoneQuiz, FOURTH, PRIEST_FOREST } from '../world/jobs.mjs';
+import { questAnywhere } from '../world/quests.mjs';
 import { classOf, jobName } from './looks.mjs';
 import { mapName } from '../world/maps.mjs';
 import { an } from './runs.mjs';
@@ -156,6 +157,7 @@ export class JobSeeker extends Townsperson {
    * bag, in the test, the proof in hand).
    */
   *secondJob(step) {
+    if (step.cls === 'pirate') return yield* this.pirateSecond(step);
     const bot = this.bot, f = FIRST[step.cls], s = SECOND[step.cls], name = jobName(step.job);
     if (!f || !s) return false;
     const has = (id, n = 1) => bot.count(id) >= n;
@@ -181,7 +183,7 @@ export class JobSeeker extends Townsperson {
     // the test: 30 Dark Marbles from its monsters, then the colleague inside (who sends it out with the proof)
     if (this.map.id === s.test) {
       bot.setActivity('on the second job test: 30 Dark Marbles');
-      const got = yield* this.marbles(1800);
+      const got = yield* this.gather(MARBLE, 30, 1800);
       bot.setActivity(got ? 'handing in the Dark Marbles' : 'giving up on the test for now');
       // (without them: out, by the colleague's "I would like to leave", to come back another time)
       yield* this.converse(s.exitNpc, { choose: (opts) => (got ? null : opts.find((o) => /leave/i.test(o.text))?.n ?? null) });
@@ -283,6 +285,41 @@ export class JobSeeker extends Townsperson {
     }
     return false;
   }
+  /**
+   * The fourth job: its five quests in turn (by ship where they are over the sea; the last one's two things hunted
+   * from Manon and Griffey), then the instructor in the Forest of the Priest.
+   */
+  *fourthJob(step) {
+    const bot = this.bot, f4 = FOURTH[step.cls], name = jobName(step.job);
+    if (!f4) return false;
+    bot.log(`level ${bot.stats.level}: going for the fourth job, to become ${an(name)}`);
+    const status = (id) => bot.quests?.[id]?.status || 0;
+    for (let k = 0; k < 5; k++) {
+      const id = f4.first + k;
+      if (status(id) === 2) continue;
+      const q = questAnywhere(id);
+      if (!q) { bot.log(`can't do the quest ${id} for the fourth job`, 'warn'); return false; }
+      const ready = () => status(id) === 1 && !this.questLeft(q).length;
+      // (to its giver, or to where it is handed in once there is nothing left for it, by ship if need be)
+      const at = status(id) === 0 ? q.start.maps[0] : ready() ? q.end.maps[0] : null;
+      if (at && !(yield* this.goTo(at))) return this.lost(at);
+      this.badQuests?.delete(id);
+      yield* this.doQuest(q);
+      // (handed in over the sea from where it was given: there, and again)
+      if (status(id) !== 2 && ready()) {
+        if (!(yield* this.goTo(q.end.maps[0]))) return this.lost(q.end.maps[0]);
+        this.badQuests?.delete(id);
+        yield* this.doQuest(q);
+      }
+      if (status(id) !== 2) { bot.log(`the quest "${q.name.trim()}" for the fourth job isn't done yet`, 'warn'); return false; }
+    }
+    bot.setActivity(`asking to become ${an(name)}`);
+    if (!(yield* this.goTo(PRIEST_FOREST))) return this.lost(PRIEST_FOREST);
+    yield* this.wait(rand(2, 4));
+    yield* this.converse(f4.npc, { choose: (opts) => opts.find((o) => /teach me|skills of my class/i.test(o.text))?.n ?? null });
+    for (let t = 0; t < 5 && bot.stats.job !== step.job; t++) yield* this.wait(1);
+    return bot.stats.job === step.job;
+  }
   /** No way there: noted, and false. */
   lost(m) { this.bot.log(`no way to ${mapName(m)}`, 'warn'); return false; }
   /**
@@ -349,13 +386,69 @@ export class JobSeeker extends Townsperson {
     return (right || pick(opts))?.n ?? null;
   }
 
-  /** The test map's monsters fought for their Dark Marbles until it has 30 (or `most` seconds): true when it has. */
-  *marbles(most) {
+  /**
+   * The pirates' second job (see PIRATE2), picking up where it left off: Kyrin's quest for its side, her test room
+   * (only its side's skill used there), the room's NPC with the 15 crystals, the quest handed in, and Kyrin.
+   */
+  *pirateSecond(step) {
+    const bot = this.bot, p = PIRATE2, side = p[step.job], name = jobName(step.job);
+    if (!side) return false;
+    const status = () => bot.quests?.[side.quest]?.status || 0, enough = () => bot.count(side.crystal) >= 15;
+    bot.log(`level ${bot.stats.level}: going for the second job, to become ${an(name)}`);
+    const atKyrin = function* () {
+      if (!(yield* this.goTo(p.map))) return this.lost(p.map);
+      return !!(yield* this.toNpc(p.npc, [p.map]));
+    }.bind(this);
+    // her quest for its side
+    if (status() === 0 && this.map.id !== side.room) {
+      bot.setActivity('to Nautilus for the second job');
+      if (!(yield* atKyrin())) return false;
+      yield* this.wait(rand(1, 3));
+      bot.ch?.questAction(1, side.quest, p.npc, this.body.pos);
+      for (let t = 0; status() !== 1 && t < 6;) t += yield {};
+      if (status() !== 1) { bot.log("Kyrin didn't give it her test's quest", 'warn'); return false; }
+    }
+    // her test room
+    if (status() === 1 && !enough() && this.map.id !== side.room) {
+      if (!(yield* atKyrin())) return false;
+      yield* this.converse(p.npc);
+      for (let t = 0; t < 6 && this.map.id !== side.room; t++) yield* this.wait(1);
+      if (this.map.id !== side.room) { bot.log("Kyrin didn't send it into the test room (someone else in it?)", 'warn'); return false; }
+    }
+    if (this.map.id === side.room) {
+      bot.setActivity(`in Kyrin's test room: 15 crystals`);
+      bot.combat.only = side.skill;
+      let got = false;
+      try { got = yield* this.gather(side.crystal, 15, 1500); } finally { bot.combat.only = null; }
+      yield* this.converse(p.roomNpc, { choose: (opts) => (got ? null : opts.find((o) => /leave/i.test(o.text))?.n ?? null) });
+      for (let t = 0; t < 8 && this.map.id === side.room; t++) yield* this.wait(1);
+      if (!enough()) { bot.log(`left the test room with ${bot.count(side.crystal)} crystals`, 'warn'); return false; }
+      bot.log('passed the test room');
+    }
+    // the quest handed in
+    if (status() === 1 && enough()) {
+      if (!(yield* atKyrin())) return false;
+      yield* this.wait(rand(1, 3));
+      bot.ch?.questAction(2, side.quest, p.npc, this.body.pos, -1);
+      for (let t = 0; status() !== 2 && t < 6;) t += yield {};
+    }
+    if (status() !== 2) return false;
+    // Kyrin: the job
+    bot.setActivity(`asking Kyrin to become ${an(name)}`);
+    if (!(yield* atKyrin())) return false;
+    yield* this.wait(rand(1, 3));
+    yield* this.converse(p.npc, { choose: (opts) => opts.find((o) => /choose my occupation|i'?ll choose/i.test(o.text))?.n ?? null });
+    for (let t = 0; t < 5 && bot.stats.job !== step.job; t++) yield* this.wait(1);
+    return bot.stats.job === step.job;
+  }
+
+  /** The map's monsters fought for an item they drop until it has `n` (or `most` seconds): true when it has. */
+  *gather(itemId, n, most) {
     const bot = this.bot, b = this.body;
     let t = 0;
-    while (bot.count(MARBLE) < 30 && t < most && bot.state === 'online') {
+    while (bot.count(itemId) < n && t < most && bot.state === 'online') {
       if (this.body?.dead) { t += yield* this.waitFor(2); continue; }
-      const d = [...bot.drops.values()].find((x) => x.id === MARBLE && (x.tried || 0) < 8);
+      const d = [...bot.drops.values()].find((x) => x.id === itemId && (x.tried || 0) < 8);
       if (d) { const t0 = b.now; yield* this.walk(d.x, d.y, 6, 15); yield* this.wait(0.3); bot.combat.pickup(d); yield* this.wait(0.5); t += (b.now - t0) / 1000; continue; }
       const m = this.pickMob(() => true);
       if (m) {
@@ -366,7 +459,7 @@ export class JobSeeker extends Townsperson {
         t += (b.now - t0) / 1000;
       } else t += yield* this.waitFor(1);
     }
-    return bot.count(MARBLE) >= 30;
+    return bot.count(itemId) >= n;
   }
 
   /** The new job taken: noted, a word now and then, its points spent and its gear looked over for it. */

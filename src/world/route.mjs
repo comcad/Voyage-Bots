@@ -9,13 +9,16 @@ import { assetPath } from './maps.mjs';
 
 let index = null;   // map id -> [{ pn, tm, tn, x, y, pt }]
 
-/** Script doors that let anyone through, and where to: the Magic Library (Ellinia), the Bowman school (Henesys Park). */
-const SCRIPT_DOORS = { enterMagiclibrar: 101000003, enterAchter: 100000201 };
+/**
+ * Script doors that let anyone through, and where to: the Magic Library (Ellinia), the Bowman school (Henesys Park),
+ * the Forest of the Priest (Leafre, the fourth job's instructors).
+ */
+const SCRIPT_DOORS = { enterMagiclibrar: 101000003, enterAchter: 100000201, minar_job4: 240010501 };
 
 /** The portal index: built from every map file the first time (a few seconds), then read from the cache. */
 export function portalIndex() {
   if (index) return index;
-  const file = path.join(config.data, 'cache', 'portals-3.json');
+  const file = path.join(config.data, 'cache', 'portals-4.json');
   try { index = new Map(JSON.parse(fs.readFileSync(file, 'utf8'))); return index; } catch { /* build it */ }
   index = new Map();
   const root = path.join(config.assets, 'Map', 'Map');

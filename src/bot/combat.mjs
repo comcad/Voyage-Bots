@@ -101,6 +101,15 @@ export class Combat {
     const style = { kind: ranged ? 'ranged' : 'melee', pose, speed: Number(info.attackSpeed) || 6, cat, ammo };
     // an attack skill it has, fits its weapon and has the MP for (most of the time: players don't use one every swing)
     const skills = this.bot.skills || {}, mp = this.bot.stats.mp || 0;
+    // (one skill and no other where only that one works: a pirate's test room)
+    if (this.only) {
+      const sk = SKILLS.find((x) => x.id === this.only), lv = skills[this.only];
+      if (sk && lv && sk.weapons.includes(Math.floor(w.id / 10000)) && (sk.kind !== 'ranged' || ammo)) {
+        const d = skillLevel(sk.id, lv);
+        if (d && d.mp <= mp) return { ...style, kind: sk.kind, skill: sk.id, level: lv, data: d, luck: sk.luck, pose: sk.kind === 'magic' ? 'magic1' : style.pose };
+      }
+      return style;
+    }
     if (Math.random() < 0.85) {
       for (const sk of SKILLS) {
         const lv = skills[sk.id];

@@ -35,8 +35,18 @@ export const SECOND = {
   thief: { letter: 4031011, tester: 1072003, testerMap: 102040000, test: 108000400, exitNpc: 1072007 },
 };
 export const MARBLE = 4031013, PROOF = 4031012;
+/**
+ * The pirates' second job, Kyrin's way: her quest for the side it wants (Brawler or Gunslinger), her test room, 15
+ * crystals from its octopuses (only Flash Fist, or Double Shot, hurts them), the room's NPC to be let out, the quest
+ * handed in, and Kyrin again for the job.
+ */
+export const PIRATE2 = {
+  npc: 1090000, map: 120000101, roomNpc: 1072008,
+  510: { quest: 2191, room: 108000502, crystal: 4031856, skill: 5001001 },
+  520: { quest: 2192, room: 108000501, crystal: 4031857, skill: 5001003 },
+};
 /** The second job's test maps: a bot in one is on its test, whatever else. */
-export const TEST_MAPS = new Set(Object.values(SECOND).map((s) => s.test));
+export const TEST_MAPS = new Set([...Object.values(SECOND).map((s) => s.test), PIRATE2[510].room, PIRATE2[520].room]);
 
 /**
  * The third job (level 70), the explorers' way: the chief in El Nath (Chief's Residence) for the test, the first
@@ -76,8 +86,19 @@ export function holyStoneQuiz() {
   return quiz;
 }
 
+/**
+ * The fourth job (level 120): five quests, the first from the chief in El Nath (a letter for the instructor in
+ * Leafre's Forest of the Priest), three of the instructor's stories, and their Hero's Quality (two things Manon and
+ * Griffey drop for it); then the instructor makes it the job and teaches its skills.
+ */
+export const FOURTH = {
+  warrior: { npc: 2081100, first: 6900 }, magician: { npc: 2081200, first: 6910 }, bowman: { npc: 2081300, first: 6920 },
+  thief: { npc: 2081400, first: 6930 }, pirate: { npc: 2081500, first: 6940 },
+};
+export const PRIEST_FOREST = 240010501;
+
 /** The steps it can do (each built and tried): an advancement past these waits until it is. */
-export const STEPS = new Set(['first', 'second', 'third']);
+export const STEPS = new Set(['first', 'second', 'third', 'fourth']);
 
 /**
  * The job it wants: { cls, branch } (branch the second job's, e.g. 230 for a Cleric). One that has a job wants its
@@ -119,9 +140,9 @@ export function jobStep(bot) {
   let step = null;
   const cls = classOf(job);
   if (job === 0) { const f = FIRST[want.cls]; if (f && level >= f.level) step = { kind: 'first', cls: want.cls, ...f }; }
-  else if (job % 100 === 0) { if (level >= 30 && SECOND[cls]) step = { kind: 'second', cls, job: want.branch }; }
+  else if (job % 100 === 0) { if (level >= 30 && (SECOND[cls] || (cls === 'pirate' && PIRATE2[want.branch]))) step = { kind: 'second', cls, job: want.branch }; }
   else if (job % 10 === 0) { if (level >= 70 && THIRD[cls]) step = { kind: 'third', cls, job: job + 1 }; }
-  else if (job % 10 === 1) { if (level >= 120) step = { kind: 'fourth', cls, job: job + 1 }; }
+  else if (job % 10 === 1) { if (level >= 120 && FOURTH[cls]) step = { kind: 'fourth', cls, job: job + 1 }; }
   return step && STEPS.has(step.kind) ? step : null;
 }
 

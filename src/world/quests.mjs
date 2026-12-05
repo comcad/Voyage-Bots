@@ -77,43 +77,63 @@ export function dropIndex() {
 
 let all = null;
 /** Every quest a bot can do, worked out once: [{ id, name, lvmin, lvmax, jobs, pre, interval, start, end, mobs, items, choose, exp }]. */
+/**
+ * One quest's record, or null when a bot can't do it: `where` says which maps count (its NPCs, its monsters).
+ */
+function questRecord(id, where, check, act, info, now) {
+  const vic = where;
+  const c0 = check[id]?.['0'], c1 = check[id]?.['1'], qi = info[id] || {};
+  if (!c0 || !c1 || !qi.name || id > 32767 || (id >= 1200 && id <= 1399)) return null;
+  if (num(qi.autoStart) || num(qi.autoComplete) || num(qi.autoPreComplete)) return null;
+  if (!c0.npc || !c1.npc) return null;
+  if (Object.keys(c0).some((k) => !START_OK.has(k)) || Object.keys(c1).some((k) => !END_OK.has(k))) return null;
+  if ((c0.startscript || c1.endscript) && !SCRIPTED[id]) return null;
+  if ((c0.end && num(c0.end) < now) || (c0.start && num(c0.start) > now)) return null;
+  const start = num(c0.npc), end = num(c1.npc);
+  const sMaps = npcMaps(start).filter(vic), eMaps = npcMaps(end).filter(vic);
+  if (!sMaps.length || !eMaps.length) return null;
+  const given = new Set(list(act[id]?.['0']?.item).filter((i) => num(i.count) > 0).map((i) => num(i.id)));
+  const mobs = list(c1.mob).map((m) => ({ id: num(m.id), count: num(m.count), maps: mobMaps(num(m.id)).filter(vic) }));
+  const items = list(c1.item).filter((i) => num(i.count) > 0).map((i) => {
+    const item = num(i.id), from = (dropIndex()[item] || []).filter((d) => mobMaps(d.mob).some(vic) && (!d.quest || d.quest === id)).sort((a, b) => b.chance - a.chance);
+    return { id: item, count: num(i.count), given: given.has(item), mob: from[0]?.mob || 0, maps: from[0] ? mobMaps(from[0].mob).filter(vic) : [] };
+  });
+  // (one that asks only for a word, or for other quests done first, is taken too)
+  const endQuests = list(c1.quest).map((q) => ({ id: num(q.id), state: num(q.state) }));
+  if (mobs.some((m) => !m.maps.length) || items.some((i) => !i.given && !i.maps.length)) return null;
+  const a1 = act[id]?.['1'] || {};
+  return {
+    id, name: String(qi.name), lvmin: num(c0.lvmin), lvmax: num(c0.lvmax), jobs: list(c0.job).map(Number),
+    pre: list(c0.quest).map((q) => ({ id: num(q.id), state: num(q.state) })), interval: c0.interval !== undefined ? num(c0.interval) : null,
+    start: { npc: start, maps: sMaps }, end: { npc: end, maps: eMaps }, mobs, items, endQuests,
+    startScript: !!c0.startscript, endScript: !!c1.endscript, use: SCRIPTED[id]?.use || [],
+    choose: list(a1.item).filter((i) => num(i.prop) < 0).map((i) => ({ id: num(i.id), job: num(i.job), gender: i.gender === undefined ? 2 : num(i.gender) })),
+    rewardItems: list(a1.item).filter((i) => num(i.count) > 0).map((i) => num(i.id)),
+    exp: num(a1.exp),
+  };
+}
+
 export function botQuests() {
   if (all) return all;
   all = [];
   const check = readAsset('Quest/Check.img.json') || {}, act = readAsset('Quest/Act.img.json') || {}, info = readAsset('Quest/QuestInfo.img.json') || {};
   const now = Number(new Date().toISOString().slice(0, 13).replace(/\D/g, ''));
   for (const id of Object.keys(check).filter((k) => /^\d+$/.test(k)).map(Number)) {
-    const c0 = check[id]?.['0'], c1 = check[id]?.['1'], qi = info[id] || {};
-    if (!c0 || !c1 || !qi.name || id > 32767 || (id >= 1200 && id <= 1399)) continue;
-    if (num(qi.autoStart) || num(qi.autoComplete) || num(qi.autoPreComplete)) continue;
-    if (!c0.npc || !c1.npc) continue;
-    if (Object.keys(c0).some((k) => !START_OK.has(k)) || Object.keys(c1).some((k) => !END_OK.has(k))) continue;
-    if ((c0.startscript || c1.endscript) && !SCRIPTED[id]) continue;
-    if ((c0.end && num(c0.end) < now) || (c0.start && num(c0.start) > now)) continue;
-    const start = num(c0.npc), end = num(c1.npc);
-    const sMaps = npcMaps(start).filter(vic), eMaps = npcMaps(end).filter(vic);
-    if (!sMaps.length || !eMaps.length) continue;
-    const given = new Set(list(act[id]?.['0']?.item).filter((i) => num(i.count) > 0).map((i) => num(i.id)));
-    const mobs = list(c1.mob).map((m) => ({ id: num(m.id), count: num(m.count), maps: mobMaps(num(m.id)).filter(vic) }));
-    const items = list(c1.item).filter((i) => num(i.count) > 0).map((i) => {
-      const item = num(i.id), from = (dropIndex()[item] || []).filter((d) => mobMaps(d.mob).some(vic)).sort((a, b) => b.chance - a.chance);
-      return { id: item, count: num(i.count), given: given.has(item), mob: from[0]?.mob || 0, maps: from[0] ? mobMaps(from[0].mob).filter(vic) : [] };
-    });
-    // (one that asks only for a word, or for other quests done first, is taken too)
-    const endQuests = list(c1.quest).map((q) => ({ id: num(q.id), state: num(q.state) }));
-    if (mobs.some((m) => !m.maps.length) || items.some((i) => !i.given && !i.maps.length)) continue;
-    const a1 = act[id]?.['1'] || {};
-    all.push({
-      id, name: String(qi.name), lvmin: num(c0.lvmin), lvmax: num(c0.lvmax), jobs: list(c0.job).map(Number),
-      pre: list(c0.quest).map((q) => ({ id: num(q.id), state: num(q.state) })), interval: c0.interval !== undefined ? num(c0.interval) : null,
-      start: { npc: start, maps: sMaps }, end: { npc: end, maps: eMaps }, mobs, items, endQuests,
-      startScript: !!c0.startscript, endScript: !!c1.endscript, use: SCRIPTED[id]?.use || [],
-      choose: list(a1.item).filter((i) => num(i.prop) < 0).map((i) => ({ id: num(i.id), job: num(i.job), gender: i.gender === undefined ? 2 : num(i.gender) })),
-      rewardItems: list(a1.item).filter((i) => num(i.count) > 0).map((i) => num(i.id)),
-      exp: num(a1.exp),
-    });
+    const q = questRecord(id, vic, check, act, info, now);
+    if (q) all.push(q);
   }
   return all;
+}
+
+const anywhere = new Map();
+/** A quest's record wherever its NPCs are (over the sea too), for one that will sail for it: the job quests. */
+export function questAnywhere(id) {
+  if (anywhere.has(id)) return anywhere.get(id);
+  const check = readAsset('Quest/Check.img.json') || {}, act = readAsset('Quest/Act.img.json') || {}, info = readAsset('Quest/QuestInfo.img.json') || {};
+  const now = Number(new Date().toISOString().slice(0, 13).replace(/\D/g, ''));
+  const q = questRecord(id, () => true, check, act, info, now);
+  anywhere.set(id, q);
+  return q;
 }
 
 /** The job bit Act's items name (1 beginner, 2 warrior, 4 magician, 8 bowman, 0x10 thief, 0x20 pirate). */

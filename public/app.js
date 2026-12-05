@@ -175,6 +175,7 @@ $('d-follow').addEventListener('click', () => order({ do: 'follow', player: $('d
 $('d-party').addEventListener('click', () => order({ do: 'party', player: $('d-player').value.trim() }));
 $('d-cc').addEventListener('click', () => order({ do: 'channel', channel: Number($('d-channel').value) }));
 $('d-stop').addEventListener('click', () => order({ do: 'stop' }));
+$('d-lead-btn').addEventListener('click', () => order({ do: 'lead', what: $('d-lead').value }));
 const sayNow = () => { const t = $('d-say').value.trim(); if (t) { order({ do: 'say', text: t }); $('d-say').value = ''; } };
 $('d-say-btn').addEventListener('click', sayNow);
 $('d-say').addEventListener('keydown', (e) => { if (e.key === 'Enter') sayNow(); });
@@ -211,13 +212,14 @@ $('open-settings').addEventListener('click', async () => {
   $('s-max').value = s.maxOnline; $('s-busy').value = s.busy; $('s-busy-v').textContent = s.busy; $('s-daily').checked = s.dailyLife;
   $('s-quiet').checked = s.quietHours.on; $('s-from').value = s.quietHours.from; $('s-to').value = s.quietHours.to;
   $('s-keepout').value = (s.keepOut || []).join(', ');
+  $('s-runs').checked = s.runs !== false;
   $('settings').showModal();
 });
 $('s-busy').addEventListener('input', () => { $('s-busy-v').textContent = $('s-busy').value; });
 $('settings').addEventListener('close', async () => {
   if ($('settings').returnValue !== 'save') return;
   try {
-    await api('/settings', { method: 'PUT', body: { maxOnline: Number($('s-max').value), busy: Number($('s-busy').value), dailyLife: $('s-daily').checked, quietHours: { on: $('s-quiet').checked, from: Number($('s-from').value), to: Number($('s-to').value) }, keepOut: $('s-keepout').value.split(/[\s,]+/).filter(Boolean).map(Number).filter((n) => n > 0) } });
+    await api('/settings', { method: 'PUT', body: { maxOnline: Number($('s-max').value), busy: Number($('s-busy').value), dailyLife: $('s-daily').checked, runs: $('s-runs').checked, quietHours: { on: $('s-quiet').checked, from: Number($('s-from').value), to: Number($('s-to').value) }, keepOut: $('s-keepout').value.split(/[\s,]+/).filter(Boolean).map(Number).filter((n) => n > 0) } });
     await api('/llm', { method: 'PUT', body: llmBody() });
     toast('Settings saved.');
   } catch (err) { toast(err.message, true); }
@@ -229,6 +231,7 @@ function live() {
   es.addEventListener('bots', (e) => { for (const s of JSON.parse(e.data)) { const old = bots.get(s.id); bots.set(s.id, { ...(old || {}), ...s, def: old?.def || s.def || {} }); if (!old) refresh(); } render(); if (current) showDetail(); });
   es.addEventListener('removed', (e) => { bots.delete(JSON.parse(e.data).id); render(); });
   es.addEventListener('botLog', (e) => { const l = JSON.parse(e.data); if (l.id === current) { const box = $('d-log'); const end = box.scrollTop + box.clientHeight >= box.scrollHeight - 20; box.append(logLine(l)); while (box.children.length > 300) box.firstChild.remove(); if (end) box.scrollTop = 1e9; } });
+  es.addEventListener('runs', () => loadRuns());
   es.addEventListener('log', (e) => { const box = $('service-log'); box.append(logLine(JSON.parse(e.data))); while (box.children.length > 300) box.firstChild.remove(); box.scrollTop = 1e9; });
 }
 
@@ -237,9 +240,10 @@ async function start() {
   options = await api('/options');
   fillSelect($('c-cls'), Object.keys(options.classes), (c) => c[0].toUpperCase() + c.slice(1));
   $('c-cls').value = 'warrior';
-  fillSelect($('c-role'), options.roles, (r) => ({ townsperson: 'Townsperson', grinder: 'Grinder', helper: 'Party quest helper', merchant: 'Free Market merchant' }[r] || r));
-  fillSelect($('d-role'), options.roles, (r) => ({ townsperson: 'Townsperson', grinder: 'Grinder', helper: 'Party quest helper', merchant: 'Free Market merchant' }[r] || r));
+  fillSelect($('c-role'), options.roles, (r) => ({ townsperson: 'Townsperson', grinder: 'Grinder', helper: 'Party quest helper', merchant: 'Free Market merchant', leader: 'Party leader (quests, bosses)' }[r] || r));
+  fillSelect($('d-role'), options.roles, (r) => ({ townsperson: 'Townsperson', grinder: 'Grinder', helper: 'Party quest helper', merchant: 'Free Market merchant', leader: 'Party leader (quests, bosses)' }[r] || r));
   fillSelect($('c-personality'), options.personalities); fillSelect($('d-personality'), options.personalities);
+  fillSelect($('d-lead'), options.runs || [], (r) => `${r.name} (${r.levels[0]}-${r.levels[1]})${r.auto ? '' : ' - not by itself yet'}`, (r) => `${r.kind}:${r.key}`);
   fillSelect($('c-home'), options.towns, (t) => t.name, (t) => t.id);
   lookOptions(); randomLook(); await jobOptions();
   $('c-name').value = (await api('/name')).name;
@@ -247,6 +251,25 @@ async function start() {
   const log = await api('/log');
   $('service-log').replaceChildren(...log.log.slice(-200).map(logLine)); $('service-log').scrollTop = 1e9;
   live();
+  loadRuns(); setInterval(loadRuns, 30000);
+}
+
+// ---------------------------------------------------------------- party quests and boss hunts
+const mins = (ms) => (ms < 60000 ? 'now' : ms < 3600000 ? `${Math.round(ms / 60000)} min` : `${(ms / 3600000).toFixed(1)} h`);
+async function loadRuns() {
+  let r;
+  try { r = await api('/runs'); } catch { return; }
+  const box = $('runs'), out = [];
+  out.push(el('p', { class: 'muted' }, r.on ? 'Bots get these up by themselves.' : 'Bots only lead when told to (Settings).'));
+  if (r.running.length) out.push(el('h3', {}, 'Under way'), el('ul', {}, ...r.running.map((x) => el('li', {}, `${x.name}, channel ${x.channel}: ${x.leader} leading (${x.state})${x.members.length ? `, with ${x.members.join(', ')}` : ''}`))));
+  if (r.history.length) {
+    out.push(el('h3', {}, 'Lately'));
+    out.push(el('ul', {}, ...r.history.slice(0, 10).map((h) => el('li', {}, `${new Date(h.ended).toLocaleTimeString()} ${h.name}, channel ${h.channel}, led by ${h.leader}: ${h.ok ? 'done' : 'not done'}${h.why ? ` (${h.why})` : ''}. `
+      + h.members.filter((m) => m.gained).map((m) => `${m.name} ${m.gained.meso >= 0 ? '+' : ''}${m.gained.meso} mesos${m.gained.items.length ? `, ${m.gained.items.slice(0, 4).map((i) => `${i.qty} ${i.name}`).join(', ')}${m.gained.items.length > 4 ? '...' : ''}` : ''}`).join('; ')))));
+  }
+  out.push(el('h3', {}, 'Bosses (next up, channels 1-3)'));
+  out.push(el('ul', {}, ...r.bosses.map((b) => el('li', {}, `${b.name} (${b.levels[0]}-${b.levels[1]}): ${b.channels.map((c) => `ch ${c.channel} ${mins(c.up)}`).join(', ')}`))));
+  box.replaceChildren(...out);
 }
 
 api('/session').then((s) => (s.in ? start() : showSignin())).catch((e) => { console.error(e); showSignin(); });

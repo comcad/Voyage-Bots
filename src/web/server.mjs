@@ -117,7 +117,8 @@ async function api(service, req, res, url) {
       send(res, 200, {
         classes: Object.fromEntries(Object.entries(CLASSES).map(([k, c]) => [k, { first: c.job, branches: c.branches.map((b) => ({ job: b.job, name: jobName(b.job), third: b.job ? b.job + 1 : 0, thirdName: b.job ? jobName(b.job + 1) : '' })) }])),
         jobs: Object.fromEntries([0, 100, 110, 111, 120, 121, 130, 131, 200, 210, 211, 220, 221, 230, 231, 300, 310, 311, 320, 321, 400, 410, 411, 420, 421, 500, 510, 511, 520, 521].map((j) => [j, jobName(j)])),
-        personalities: Object.keys(PERSONALITIES), roles: ['townsperson', 'grinder', 'helper', 'merchant'],
+        personalities: Object.keys(PERSONALITIES), roles: ['townsperson', 'grinder', 'helper', 'merchant', 'leader'],
+        runs: service.runs.choices(),
         looks: { 0: starterOptions(0), 1: starterOptions(1) }, lookNames: lookNames([starterOptions(0), starterOptions(1)]),
         towns: TOWNS.filter((id) => getMap(id)).map((id) => ({ id, name: mapName(id) })),
       });
@@ -170,6 +171,8 @@ async function api(service, req, res, url) {
       }
     }
     if (route === '/log' && method === 'GET') { send(res, 200, { log: service.logs }); return; }
+    // party quests and boss hunts: under way, the last ones done, and what the bots know of the bosses
+    if (route === '/runs' && method === 'GET') { send(res, 200, { ...service.runs.summary(), bosses: service.bosses.summary() }); return; }
     // the language model: its settings (never the key), changing them, and a test reply
     if (route === '/llm' && method === 'GET') { send(res, 200, { settings: service.settings.llm, providers: PROVIDERS, status: service.llm.status() }); return; }
     if (route === '/llm' && method === 'PUT') {
@@ -200,6 +203,7 @@ async function api(service, req, res, url) {
       if (b.maxOnline !== undefined) s.maxOnline = Math.max(0, Math.min(500, Math.round(Number(b.maxOnline) || 0)));
       if (b.busy !== undefined) s.busy = Math.max(0.2, Math.min(2, Number(b.busy) || 1));
       if (b.dailyLife !== undefined) s.dailyLife = !!b.dailyLife;
+      if (b.runs !== undefined) s.runs = !!b.runs;
       if (Array.isArray(b.keepOut)) s.keepOut = [...new Set(b.keepOut.map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 50);
       if (b.quietHours) s.quietHours ={ on: !!b.quietHours.on, from: Math.max(0, Math.min(23, Math.round(Number(b.quietHours.from) || 0))), to: Math.max(0, Math.min(23, Math.round(Number(b.quietHours.to) || 0))) };
       service.store.save();

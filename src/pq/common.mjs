@@ -34,6 +34,57 @@ export function helpersHere(brain, lead) { return membersHere(brain).filter((m) 
 /** Has a stage's clear come since `since` (only the stage it was asked on: the last one's is still in the list)? */
 export const clearedSince = (brain, since) => (brain.effects || []).some((e) => e.at >= since && /clear/i.test(e.name));
 
+/** The service's bot playing a character (by id), or null (a person, or a character this service doesn't run). */
+export function botOf(brain, charId) {
+  for (const b of brain.bot.service?.bots?.values?.() || []) if (b.charId === charId) return b;
+  return null;
+}
+
+/**
+ * The leader's side of a stage that brings it items: it picks up what the others leave for it (or what lies about)
+ * until it has `want` (a number, or a function for one that changes) or `most` seconds have gone; meanwhile it fights
+ * close by, as a leader does. `near`: how far off a drop it goes for; `fight(m)`: which monsters it takes on;
+ * `before()`: a step of the stage's own taken first each time (returning the seconds it took, or 0).
+ */
+export function* collect(brain, itemId, want, most = 600, { near = Infinity, reach = 300, fight = () => true, before = null } = {}) {
+  const bot = brain.bot, b = brain.body;
+  const need = () => (typeof want === 'function' ? want() : want);
+  let t = 0;
+  while (bot.count(itemId) < need() && t < most) {
+    if (before) { const s = yield* before(); if (s) { t += s; continue; } }
+    const d = [...bot.drops.values()].find((x) => x.id === itemId && Math.abs(x.x - b.x) < near && Math.abs(x.y - b.y) < (near === Infinity ? Infinity : 200) && (x.tried || 0) < 8);
+    if (d) { const t0 = b.now; yield* brain.walk(d.x, d.y, 6, 10); yield* brain.wait(0.3); bot.combat.pickup(d); yield* brain.wait(0.5); t += (b.now - t0) / 1000 + 0.8; continue; }
+    const m = brain.pickMob((q) => fight(q) && Math.abs(q.x - b.x) < reach && Math.abs(q.y - b.y) < (reach > 300 ? 200 : 120));
+    if (m) { const t0 = b.now; yield* brain.fight(m, 8); t += (b.now - t0) / 1000 + 0.1; }
+    else t += yield* brain.waitFor(1);
+  }
+  return bot.count(itemId) >= need();
+}
+
+/**
+ * The leader asks the stage's NPC each time the others call for a check (in party chat), until `done(text)` says the
+ * answer is right, the stage's clear shows, or `most` seconds go by. With nobody asking for a minute and a half it
+ * asks anyway, unless `onlyAsked`. `onAnswer(text)`: what it says of each try.
+ */
+export function* checks(brain, npcId, mapId, { most = 1200, onlyAsked = false, done = () => false, onAnswer = null } = {}) {
+  const since = Date.now();
+  // (only what is asked here: a "check" said for an earlier stage is done with)
+  let asked = brain.checkAsked || 0;
+  while (brain.map.id === mapId && Date.now() - since < most * 1000) {
+    let w = 0;
+    while ((brain.checkAsked || 0) <= asked && (onlyAsked || w < 90) && !clearedSince(brain, since) && brain.map.id === mapId && Date.now() - since < most * 1000) w += yield* brain.waitFor(1);
+    if (clearedSince(brain, since)) return true;
+    if (brain.map.id !== mapId || (brain.checkAsked || 0) <= asked && onlyAsked) break;
+    asked = brain.checkAsked || 0;
+    yield* brain.waitFor(rand(1, 2.5));
+    const p = yield* brain.talkTo(npcId, 60), text = (p?.text || '').replace(/#\w/g, '');
+    if (p) yield* brain.answer(p, 1);
+    if (done(text)) return true;
+    onAnswer?.(text);
+  }
+  return clearedSince(brain, since);
+}
+
 const plural = (word, n) => (n === 1 ? word : word.endsWith('s') ? `${word}es` : `${word}s`);
 
 /**

@@ -22,7 +22,7 @@ import { registerPq } from './index.mjs';
 import { rand, chance } from '../bot/brain.mjs';
 import { reactorDone } from '../world/reactors.mjs';
 import { navFor } from '../world/nav.mjs';
-import { giveItems, clearedSince, helpersHere } from './common.mjs';
+import { giveItems, clearedSince, helpersHere, membersHere, botOf, collect, checks } from './common.mjs';
 
 const CLOUD = 4001063, WALKWAY_PIECE = 4001050, CELLION_KEY = 4001074, LOUNGE_PIECE = 4001052, EAK = 2013001;
 const SEED = 4001053, PIXIE_DROP = 4001054, ROOT = 4001055, DARK_DROP = 4001074, MINERVA = 2013002, LP_FIRST = 4001056;
@@ -30,6 +30,8 @@ const STATUE_PIECES = [4001044, 4001045, 4001046, 4001047, 4001048, 4001049];
 const CLOUD_BOX = 2002001, STORAGE_BOXES = (id) => id >= 2001002 && id <= 2001015, LP_BOX_FIRST = 2002004, MUSIC = 2008006;
 const STONE3 = 2002011, STONE4 = 2002012, STONE6 = 2002013, LEVER = 2008007, POTS = [2001000, 2001001], PIXIE_POT = 2001016, ROOT_POT = 2002003;
 const ROOM_BOX = 2002002;
+const ENTRY_NPC = 2013000, EAK_LIGHT = 2006000, MINERVA_STATUE = 2006001, SCARS = (id) => id >= 2008000 && id <= 2008005;
+const CENTER = 920010100, GARDEN = 920010800, CLEAR = 920011300;
 const LOUNGE_ROWS = [['r4rp11', 'r4rp12', 'r4rp13'], ['r4rp21', 'r4rp22', 'r4rp23']];
 const CLIMB_ROWS = Array.from({ length: 16 }, (_, r) => [1, 2, 3, 4].map((c) => `rp${String(r + 1).padStart(2, '0')}${c}`));
 
@@ -82,6 +84,143 @@ const opq = {
     if (from === 920010100) return DOORS[to] || null;
     if (DOORS[from]) return 'st00';
     return null;
+  },
+
+  info: { key: 'opq', name: 'Orbis PQ', short: 'OPQ', levels: [51, 70], party: [5, 6], recruit: 200080101, npc: ENTRY_NPC, auto: true },
+
+  /**
+   * The leader's part, room by room from the center tower: the clouds at the entrance put down on Eak's light; each
+   * room's yield taken to Eak for its statue piece (with his word on each try at the platforms and the levers passed on
+   * in party chat: "one right", "none right"); the pieces on the statue; in the garden, out of Papa Pixie's way until
+   * the others bring the Root of Life; the root on Minerva's statue, her word, and the prize. Returns { ok, reached, why }.
+   */
+  *lead(brain) {
+    const bot = brain.bot, at = (id) => brain.map.id === id;
+    const eak = function* () { const p = yield* brain.talkTo(EAK, 120); if (p) yield* brain.answer(p, 1); return p; };
+    const pieces = () => STATUE_PIECES.filter((id) => bot.count(id) > 0);
+    // (never the boss while one of the others still stands: the leader dying, or getting up after, ends the quest for
+    // everyone; with all of them down and the boss nearly done, the leader finishes it)
+    const othersUp = () => membersHere(brain).some((m) => m.id !== bot.charId && (botOf(brain, m.id)?.body ? !botOf(brain, m.id).body.dead : true));
+    const safe = (q) => !q.kind?.boss;
+    const finishBoss = function* () {
+      const boss = [...bot.mobs.values()].find((q) => q.kind?.boss);
+      if (!boss || othersUp() || (boss.hpPct ?? 100) >= 20) return 0;
+      const t0 = brain.body.now; yield* brain.fight(boss, 10); return (brain.body.now - t0) / 1000 + 0.1;
+    };
+    const room = function* (door, mapId) {
+      if (!at(CENTER)) return false;
+      for (let tries = 0; tries < 3 && at(CENTER); tries++) yield* brain.takePortal(door);
+      if (!at(mapId)) { bot.log(`could not get into the tower's room ${mapId}`, 'warn'); return false; }
+      yield* eak();
+      return true;
+    };
+    const back = function* () { yield* brain.waitFor(rand(1.5, 3)); for (let tries = 0; tries < 3 && !at(CENTER); tries++) yield* brain.takePortal('st00'); };
+    const word = (text) => {
+      let w = null;
+      if (/^one of/i.test(text)) w = chance(0.5) ? 'eak says one is right' : 'one right';
+      else if (/all of the platforms|both of the pushed/i.test(text)) w = chance(0.5) ? 'eak says none right' : 'none right, both wrong';
+      else if (/exactly/i.test(text)) w = /levers/i.test(text) ? 'not 2 levers pushed' : 'not 3 on the platforms';
+      if (w) brain.speak(w, { party: true, now: true });
+    };
+    let reached = 'entrance';
+    if (!at(920010000)) return { ok: false, reached, why: 'not at the entrance' };
+    bot.setActivity('leading the Orbis PQ: the entrance');
+    // the entrance: the clouds the others bring, put down on Eak's light; his word; up into the tower
+    yield* collect(brain, CLOUD, 20, 420, { reach: 300 });
+    const light = [...bot.reactors.values()].find((r) => r.id === EAK_LIGHT);
+    if (light) yield* brain.workReactor(light, { until: () => [...bot.npcs.values()].some((x) => x.id === EAK), most: 30 });
+    if ([...bot.npcs.values()].some((x) => x.id === EAK)) { yield* eak(); yield* brain.waitFor(3); }
+    for (let tries = 0; tries < 3 && at(920010000); tries++) yield* brain.takePortal('in00');
+    if (!at(CENTER)) return { ok: false, reached, why: 'could not get up into the tower' };
+    // the walkway: 30 pieces for Eak
+    reached = 'walkway'; bot.setActivity('leading the Orbis PQ: the walkway');
+    if (yield* room('in00', 920010200)) {
+      const ok = yield* collect(brain, WALKWAY_PIECE, 30, 900, { reach: 300 });
+      bot.log(`walkway: ${bot.count(WALKWAY_PIECE)}/30 pieces${ok ? '' : ' (not all)'}`);
+      yield* eak();
+      yield* back();
+    }
+    // the storage: the others open the boxes; Eak's piece once the room is empty
+    reached = 'storage'; bot.setActivity('leading the Orbis PQ: the storage');
+    if (yield* room('in01', 920010300)) {
+      for (let tries = 0; tries < 60 && at(920010300) && !pieces().includes(4001045); tries++) {
+        yield* collect(brain, 4001045, 1, 20, { reach: 300 });
+        if (!bot.mobs.list.size && !bot.drops.size) { yield* brain.waitFor(2); yield* eak(); }
+      }
+      yield* back();
+    }
+    // the lobby: the others put the day's record on the music player; Eak's box; its piece
+    reached = 'lobby'; bot.setActivity('leading the Orbis PQ: the lobby');
+    if (yield* room('in02', 920010400)) {
+      const music = () => [...bot.reactors.values()].find((r) => r.id === MUSIC);
+      for (let t = 0; t < 600 && at(920010400) && (music()?.state ?? 0) === 0;) t += yield* brain.waitFor(2);
+      yield* eak();
+      yield* collect(brain, 4001046, 1, 300, { reach: 300 });
+      yield* back();
+    }
+    // the sealed room: three of the others on the platforms; Eak's word on each try; the box at the top
+    reached = 'sealed room'; bot.setActivity('leading the Orbis PQ: the sealed room');
+    if (yield* room('in03', 920010500)) {
+      const ok = yield* checks(brain, EAK, 920010500, { most: 900, onlyAsked: true, done: (t) => /right combination/i.test(t), onAnswer: word });
+      if (ok) yield* collect(brain, 4001047, 1, 300, { reach: 300 });
+      yield* back();
+    }
+    // the lounge: 40 pieces from its four rooms
+    reached = 'lounge'; bot.setActivity('leading the Orbis PQ: the lounge');
+    if (yield* room('in04', 920010600)) {
+      const ok = yield* collect(brain, LOUNGE_PIECE, 40, 1200, { reach: 300 });
+      bot.log(`lounge: ${bot.count(LOUNGE_PIECE)}/40 pieces${ok ? '' : ' (not all)'}`);
+      yield* eak();
+      yield* back();
+    }
+    // the climb: two of the others up to the levers; Eak's word on each try; the box at the bottom
+    reached = 'climb'; bot.setActivity('leading the Orbis PQ: the climb');
+    if (yield* room('in05', 920010700)) {
+      const ok = yield* checks(brain, EAK, 920010700, { most: 1200, onlyAsked: true, done: (t) => /right combination/i.test(t), onAnswer: word });
+      if (ok) yield* collect(brain, 4001049, 1, 300, { reach: 300 });
+      yield* back();
+    }
+    // the statue: every piece on its scar, then Eak takes the party to the garden
+    reached = 'statue'; bot.setActivity('leading the Orbis PQ: the statue');
+    if (!at(CENTER)) return { ok: false, reached, why: 'lost on the way back to the center tower' };
+    bot.log(`statue pieces held: ${pieces().join(' ') || 'none'}`);
+    const scars = () => [...bot.reactors.values()].filter((x) => SCARS(x.id)).sort((a, b) => a.y - b.y);
+    for (let round = 0; round < 3 && !scars().every((x) => x.state >= 1); round++) {
+      for (const r of scars()) {
+        const st = r.kind.states[r.state];
+        if (st?.type !== 100) continue;
+        if (!bot.count(st.item)) {
+          const d = [...bot.drops.values()].find((x) => x.id === st.item);
+          if (!d) continue;
+          yield* brain.walk(d.x, d.y, 6, 30); yield* brain.wait(0.3); bot.combat.pickup(d); yield* brain.wait(0.8);
+          if (!bot.count(st.item)) continue;
+        }
+        yield* brain.workReactor(r, { until: () => r.state !== 0, most: 40 });
+      }
+    }
+    if (!scars().every((x) => x.state >= 1)) return { ok: false, reached, why: 'the statue is not whole' };
+    yield* eak();
+    for (let t = 0; t < 10 && at(CENTER);) t += yield* brain.waitFor(1);
+    // the garden: out of Papa Pixie's way, up by a pot, until the others bring the Root of Life; out with it
+    reached = 'garden'; bot.setActivity('leading the Orbis PQ: the garden');
+    if (at(GARDEN)) {
+      yield* brain.walk(200, -338, 20, 60);
+      const ok = yield* collect(brain, ROOT, 1, 1500, { reach: 300, fight: safe, before: finishBoss });
+      if (!ok) return { ok: false, reached, why: 'no Root of Life from the garden' };
+      for (let tries = 0; tries < 3 && at(GARDEN); tries++) yield* brain.takePortal('in00');
+    }
+    // Minerva: the root on her statue, her word, out to the prize
+    reached = 'Minerva'; bot.setActivity('leading the Orbis PQ: Minerva');
+    if (at(CENTER) && bot.count(ROOT)) {
+      const r = [...bot.reactors.values()].find((x) => x.id === MINERVA_STATUE);
+      if (r) yield* brain.workReactor(r, { until: () => this.minervaHere(brain), most: 60 });
+      for (let t = 0; t < 10 && !this.minervaHere(brain);) t += yield* brain.waitFor(1);
+      yield* brain.waitFor(rand(3, 5));
+      yield* this.talkThrough(brain, MINERVA, CENTER);
+    }
+    if (at(CLEAR)) { reached = 'prize'; yield* this.talkThrough(brain, MINERVA, CLEAR); }
+    const ok = !stageOf(brain.map.id) && (reached === 'prize' || reached === 'Minerva');
+    return { ok, reached, why: ok ? 'cleared' : `ended at ${reached}` };
   },
 
   *run(brain, lead, s) {

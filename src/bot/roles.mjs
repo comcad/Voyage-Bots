@@ -1,8 +1,9 @@
 /**
  * The roles a bot plays, and the orders every role takes from the page: go to a map, follow a player, join a player's
- * party. The townsperson lives in brain.mjs, the grinder in grind.mjs, the party-quest helper here (its quests in pq/).
+ * party. The townsperson lives in brain.mjs, the grinder in grind.mjs, the party-quest helper and the leader here (the
+ * quests in pq/, leading in leading.mjs, bosses in hunting.mjs).
  */
-import { Brain, TownBrain, rand, chance } from './brain.mjs';
+import { Brain, TownBrain, rand, chance, pick } from './brain.mjs';
 import { GrindBrain, Fighting } from './grind.mjs';
 import { line, asks } from './chat.mjs';
 import { pqFor } from '../pq/index.mjs';
@@ -13,6 +14,9 @@ import { isFm, fmPlace, FM_ROOMS, ENTRANCE } from './market.mjs';
 import { ShopKeeping } from './pshop.mjs';
 import { HiredMerchanting } from './hired.mjs';
 import { mapName } from '../world/maps.mjs';
+import { BossFighting } from './hunting.mjs';
+import { Leading } from './leading.mjs';
+import { bossByKey } from '../world/bosses.mjs';
 import '../pq/kpq.mjs';
 import '../pq/lpq.mjs';
 import '../pq/opq.mjs';
@@ -160,7 +164,9 @@ const Orders = (Base) => class extends Base {
         const member = bot.party?.members?.find((m) => m.name.toLowerCase() === name.toLowerCase());
         // (not where a party quest's doors are scripts: there the party list says which room they went into, while where
         // they were last seen can be a door they only walked past)
-        if (lastSeen && lastSeen.map === this.map.id && Date.now() - lastSeen.at < 15000 && !pqFor(this.map.id)?.hasWays) {
+        // (the party list knowing where they went already: the way there, not a guess at the portal)
+        const known = member && member.map > 0 && member.map !== this.map.id;
+        if (!known && lastSeen && lastSeen.map === this.map.id && Date.now() - lastSeen.at < 15000 && !pqFor(this.map.id)?.hasWays) {
           const portal = this.map.portals.filter((p) => p.pn && (p.tm !== 999999999 || p.script)).map((p) => ({ p, d: Math.hypot(p.x - lastSeen.x, p.y - lastSeen.y) })).sort((a, b) => a.d - b.d)[0];
           lastSeen = null;
           if (portal && portal.d < 120) {
@@ -198,10 +204,13 @@ export class Grinder extends Orders(GrindBrain) {}
 /**
  * A party-quest helper: hangs around town waiting to be asked; says yes to a party invite from whoever its settings
  * allow (anyone, or the names listed); in a party it sticks with the leader, and in a party quest it does the stage's
- * job (pq/).
+ * job (pq/). One going along on a bots' run (a party quest or a boss hunt another bot gets up) goes to where the party
+ * meets and takes that leader's invite; on a boss hunt it fights the boss where the leader finds it.
  */
-export class Helper extends Orders(Shopping(Fighting(TownBrain))) {
+export class Helper extends Orders(BossFighting(Shopping(Fighting(TownBrain)))) {
   acceptsInvite(name) {
+    const run = this.bot.def.joinRun;
+    if (run && Date.now() < run.until && run.leader.toLowerCase() === String(name).toLowerCase()) return true;
     const allow = this.bot.def.helpWith || 'anyone';
     if (this.bot.service?.isBotName?.(name)) return false;
     return allow === 'anyone' || String(allow).toLowerCase().split(/[\s,]+/).includes(name.toLowerCase());
@@ -218,7 +227,7 @@ export class Helper extends Orders(Shopping(Fighting(TownBrain))) {
   }
 
   /** Waiting about town it stops to talk; in a party it keeps with the leader (and answers on the way). */
-  stopsToTalk() { return !this.leader() && super.stopsToTalk(); }
+  stopsToTalk() { return !this.leader() && !this.bot.def.joinRun && super.stopsToTalk(); }
 
   leader() {
     const p = this.bot.party;
@@ -226,29 +235,70 @@ export class Helper extends Orders(Shopping(Fighting(TownBrain))) {
     return p.members?.find((m) => m.id === p.leader) || null;
   }
 
+  /** The bots' run it is going along on, still under way (or null). */
+  myRun() {
+    const j = this.bot.def.joinRun;
+    return j && Date.now() < j.until && this.bot.service?.runs?.get(j.id) ? j : null;
+  }
+
   *main() {
     const bot = this.bot;
     for (;;) {
       const lead = this.leader();
+      // (left on a party quest's map with no leader - its bonus or exit after the party broke up - out the way it has)
+      const stuck = !lead && pqFor(this.map.id);
+      if (stuck) { yield* stuck.run(this, { id: -1, name: '' }); yield* this.wait(2); continue; }
       if (!lead) {
-        // waiting to be asked: about town, as a townsperson does
         if (this.lifeCheck()) return;
+        // going along on a bots' run: to where the party meets, for the leader's invite
+        const run = this.myRun();
+        if (run) { yield* this.goToRun(run); continue; }
+        // (out on a map with monsters, as after a boss hunt: back to its town to wait, as it doesn't hunt meanwhile)
+        if (this.map.mobSpawns.length && !this.map.town && this.map.returnMap !== this.map.id) {
+          bot.setActivity('back to town');
+          if (!(yield* this.travel(this.map.returnMap))) yield* this.wait(10);
+          continue;
+        }
         // (stocked up while waiting: a party quest takes potions)
         if (this.needsShopping()) { yield* this.restock(); continue; }
         bot.setActivity('waiting for a party');
         const town = super.main();
         let t = 0, keys = {};
-        while (!this.leader() && t < 20) { const dt = yield keys; t += dt; keys = town.next(dt).value || {}; }
+        while (!this.leader() && !this.myRun() && t < 20) { const dt = yield keys; t += dt; keys = town.next(dt).value || {}; }
         bot.walker?.stop();
         continue;
       }
-      // in a party: a party quest's stage when we are in one, else with the leader
+      // in a party: a party quest's stage when we are in one, a boss hunt's boss when it is here, else with the leader
       const pq = pqFor(this.map.id);
       if (pq) { yield* pq.run(this, lead); continue; }
-      yield* this.follow(lead.name, { leader: true, close: 120, until: () => this.leader()?.name !== lead.name || !!pqFor(this.map.id) });
+      const j = this.bot.def.joinRun, hunt = j?.kind === 'boss' ? bossByKey(j.key) : null;
+      if (hunt && this.bossHere(hunt)) { yield* this.fightBoss(hunt); continue; }
+      yield* this.follow(lead.name, { leader: true, close: 120, until: () => this.leader()?.name !== lead.name || !!pqFor(this.map.id) || (!!hunt && !!this.bossHere(hunt)) });
     }
   }
+
+  /** To where the run's party meets, then close to its leader, a word that it is here, and about until the invite. */
+  *goToRun(run) {
+    const bot = this.bot;
+    if (this.map.id !== run.meet) {
+      bot.setActivity(`going to join ${run.leader}'s ${run.name}`);
+      if (!(yield* this.travel(run.meet))) { bot.service?.runs?.leave(bot, 'no way to where the party meets'); yield* this.wait(5); return; }
+    }
+    bot.setActivity(`waiting for ${run.leader}'s invite`);
+    const o = [...bot.others.values()].find((p) => p.name.toLowerCase() === run.leader.toLowerCase());
+    if (o) {
+      if (this.saidHere !== run.id) { this.saidHere = run.id; this.speak(pick(['me', 'here', 'im here', `${run.leader} inv`, 'inv pls', 'me pls'])); }
+      if (Math.hypot(o.x - this.body.x, o.y - this.body.y) > 160) { const s = this.spotNear(o.x, o.y, 100); if (s) yield* this.walk(s.x, s.y, 20, 30); }
+    }
+    for (let t = 0; t < 8 && !this.leader();) t += yield {};
+  }
 }
+
+/**
+ * A leader: gets a party quest or a boss hunt up and takes the party through it (leading.mjs), then back to its own
+ * role. A bot whose own role this is leads one run after another, training in between when nothing fits.
+ */
+export class Leader extends Orders(Leading(BossFighting(Shopping(Fighting(TownBrain))))) {}
 
 /**
  * A merchant: lives in the Free Market. Most stand about its Entrance calling out now and then what they sell and what
@@ -327,6 +377,7 @@ export function brainFor(bot) {
     case 'helper': return new Helper(bot);
     case 'grinder': return new Grinder(bot);
     case 'merchant': return new Merchant(bot);
+    case 'leader': return new Leader(bot);
     default: return new Townsperson(bot);
   }
 }

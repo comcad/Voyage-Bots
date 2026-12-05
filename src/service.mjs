@@ -14,6 +14,8 @@ import { Llm } from './llm.mjs';
 import { nameIn, TALK_X, TALK_Y } from './bot/chat.mjs';
 import { MarketBoard, GOODS, parseAd, isFm } from './bot/market.mjs';
 import { notePrice } from './world/prices.mjs';
+import { RunBoard } from './bot/runs.mjs';
+import { BossBoard } from './world/bosses.mjs';
 
 /** How often a bot steps (ms): where a real player is, as smoothly as a game's frames; elsewhere, slower. */
 const WATCHED_MS = 30, ALONE_MS = 80;
@@ -30,6 +32,8 @@ export class BotService {
     this.llm = new Llm(this);
     this.llm.apply();
     this.market = new MarketBoard(this);   // the Free Market's offers and wants
+    this.runs = new RunBoard(this);        // party quests and boss hunts the bots get up
+    this.bosses = new BossBoard();         // what the bots have seen of the field bosses
     this.chatPicks = new Map();   // a line said in a map's chat -> the bot it is for (worked out once, for every bot that hears it)
     this.convos = new Map();      // a person's name (lowercase) -> { id: the bot they are talking with, until }
   }
@@ -193,12 +197,12 @@ export class BotService {
       name, gender, cls, level, job, accountName, accountId: acc.id,
       starter: starterLook(gender, spec.look || {}),
       personality: PERSONALITIES[spec.personality] ? spec.personality : 'friendly',
-      role: ['townsperson', 'grinder', 'helper', 'merchant'].includes(spec.role) ? spec.role : 'townsperson',
+      role: ['townsperson', 'grinder', 'helper', 'merchant', 'leader'].includes(spec.role) ? spec.role : 'townsperson',
       homeMap, channel: Math.max(0, Number(spec.channel) || 0),
       helpWith: spec.helpWith || 'anyone',
     };
     // (helpers, and some of the others, wear the pieces that give jump: a party quest's climbs ask for it)
-    def.setup = makeSetup({ cls, level, job, map: homeMap, potions: def.role === 'helper' ? 150 : 0, mobility: def.role === 'helper' || Math.random() < 0.3, gender });
+    def.setup = makeSetup({ cls, level, job, map: homeMap, potions: def.role === 'helper' || def.role === 'leader' ? 150 : 0, mobility: def.role === 'helper' || def.role === 'leader' || Math.random() < 0.3, gender });
     // (a merchant starts like anyone of its level: what it sells it gets by playing and trading; it has a few
     // things it is after)
     if (def.role === 'merchant') def.wants = [...GOODS].sort(() => Math.random() - 0.5).slice(0, 3 + Math.floor(Math.random() * 3)).map((g) => g.id);
@@ -269,7 +273,10 @@ export class BotService {
     setTimeout(() => { if (bot.state === 'offline') this.login(id).catch((e) => bot.log(`could not log back in: ${e.message}`, 'warn')); }, 8000 + Math.random() * 7000);
   }
 
-  /** Orders from the page: go (to a map), follow (a player), party (join a player's: ask them for an invite), role, stop. */
+  /**
+   * Orders from the page: go (to a map), follow (a player), party (join a player's: ask them for an invite), lead (get
+   * a party quest or boss hunt up: `what` "pq:kpq", "boss:mano"), role, stop.
+   */
   command(id, order) {
     const bot = this.bots.get(id);
     if (!bot) throw new Error('no such bot');
@@ -283,6 +290,21 @@ export class BotService {
       case 'say': bot.say(String(order.text || '')); break;
       case 'stop': bot.def.doing = null; this.store.save(); bot.brain = brainFor(bot); break;
       case 'channel': bot.changeChannel(Number(order.channel) - 1); break;
+      case 'lead': {
+        const [kind, key] = String(order.what || '').split(':');
+        const spec = this.runs.spec(kind, key);
+        if (!spec) throw new Error('lead what?');
+        const lv = bot.stats.level || bot.def.level || 1;
+        if (lv < spec.levels[0] || lv > spec.levels[1]) throw new Error(`${spec.name} is for levels ${spec.levels[0]}-${spec.levels[1]}; ${bot.name} is ${lv}`);
+        if (this.runs.runOf(bot)) throw new Error(`${bot.name} is already on a run`);
+        if (bot.party) bot.ch?.partyLeave();
+        if (this.runs.active(kind, key, bot.channel, bot)) throw new Error(`another party is already after the ${spec.name} on this channel`);
+        bot.def.lead = { kind, key };
+        this.runs.claim(bot, kind, key);
+        if (bot.def.role === 'leader') bot.brain = brainFor(bot);
+        else this.switchRole(bot, 'leader', 90, `told to get a ${spec.name} up`);
+        break;
+      }
       default: if (!order.role) throw new Error('what should it do?');
     }
   }

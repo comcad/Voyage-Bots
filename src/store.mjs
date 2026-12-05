@@ -13,6 +13,8 @@ export const DEFAULT_SETTINGS = {
   quietHours: { on: false, from: 2, to: 8 },   // local hours when the daily life logs everyone out
   dailyLife: false,         // bots log in and out by themselves through the day
   keepOut: [104040000],     // maps bots never go to on their own
+  runs: true,               // bots get party quests and boss hunts up among themselves, to earn
+  maxRuns: 3,               // runs being got up or under way at once, at most
   llm: { ...DEFAULT_LLM },  // talking through a language model (llm.mjs)
 };
 

@@ -12,9 +12,9 @@
 import { registerPq } from './index.mjs';
 import { rand, chance } from '../bot/brain.mjs';
 import { line } from '../bot/chat.mjs';
-import { membersHere, giveItems, standOnSpots } from './common.mjs';
+import { membersHere, giveItems, standOnSpots, collect, checks } from './common.mjs';
 
-const CLOTO = 9020001, NELLA = 9020002, COUPON = 4001007, PASS = 4001008;
+const LAKELIS = 9020000, CLOTO = 9020001, NELLA = 9020002, COUPON = 4001007, PASS = 4001008;
 const STAGES = { 103000800: 1, 103000801: 2, 103000802: 3, 103000803: 4, 103000804: 5, 103000805: 'bonus', 103000890: 'exit' };
 /** Stage 1's questions, by words in them, and their answers. */
 const QUESTIONS = [
@@ -32,7 +32,70 @@ const SPOT_WORDS = { 2: 'rope', 3: 'platform', 4: 'barrel' };
 
 const kpq = {
   name: 'Kerning PQ',
+  // (bots get four together, though three may go in: with three the leader would have to hold a rope or a platform
+  // too, and check with Cloto from there)
+  info: { key: 'kpq', name: 'Kerning PQ', short: 'KPQ', levels: [21, 30], party: [4, 4], recruit: 103000000, npc: LAKELIS, auto: true },
   stageOf(mapId) { const s = STAGES[mapId]; return s ? { quest: 'kpq', stage: s } : null; },
+
+  /**
+   * The leader's part: stage 1 a pass from each of the others, handed to Cloto; stages 2-4 Cloto asked whenever the
+   * others call for a check; stage 5 ten passes to Cloto. Then the prize (Cloto again, as everyone does), a few
+   * minutes of the bonus stage, and out through Nella. Returns { ok, reached, why }.
+   */
+  *lead(brain) {
+    const bot = brain.bot;
+    let reached = 0;
+    for (const s of [1, 2, 3, 4, 5]) {
+      const mapId = 103000800 + s - 1;
+      for (let t = 0; brain.map.id !== mapId; ) {
+        if (!STAGES[brain.map.id] || brain.map.id === 103000890) return { ok: false, reached, why: `out of the quest after stage ${reached}` };
+        t += yield* brain.waitFor(1);
+        if (t > 150) return { ok: false, reached, why: `stage ${s} didn't open` };
+      }
+      reached = s;
+      bot.setActivity(`leading the Kerning PQ: stage ${s}`);
+      bot.log(`Kerning PQ stage ${s}`);
+      if (s === 1) {
+        // (a pass from each of the others; meanwhile it fights near where it stands: its kills drop coupons too)
+        const ok = yield* collect(brain, PASS, () => membersHere(brain).length - 1, 900, { reach: 500 });
+        bot.log(`stage 1: ${bot.count(PASS)} passes${ok ? '' : ' (not all)'}`);
+        const p = yield* brain.talkTo(CLOTO, 120);
+        if (p) yield* brain.answer(p, 1);
+      } else if (s <= 4) {
+        const p = yield* brain.talkTo(CLOTO, 120);
+        if (p) yield* brain.answer(p, 1);
+        const ok = yield* checks(brain, CLOTO, mapId, { most: 900, done: (text) => /hurry on to the next stage/i.test(text) });
+        if (!ok) return { ok: false, reached, why: `stage ${s} not solved` };
+      } else {
+        const ok = yield* collect(brain, PASS, 10, 900, { reach: 500 });
+        bot.log(`stage 5: ${bot.count(PASS)} passes${ok ? '' : ' (not all)'}`);
+        if (!ok) return { ok: false, reached, why: 'stage 5: not ten passes' };
+        let p = yield* brain.talkTo(CLOTO, 120);
+        if (p) yield* brain.answer(p, 1);
+        yield* brain.waitFor(rand(2, 4));
+        // the prize, and on to the bonus stage
+        p = yield* brain.talkTo(CLOTO, 60);
+        if (p) { bot.log('the prize from Cloto'); yield* brain.answer(p, 1); }
+        continue;
+      }
+      yield* brain.waitFor(rand(1.5, 3));
+      for (let tries = 0; tries < 3 && brain.map.id === mapId; tries++) yield* brain.takePortal('next00');
+    }
+    for (let t = 0; brain.map.id !== 103000805 && brain.map.id === 103000804 && t < 30; ) t += yield* brain.waitFor(1);
+    if (brain.map.id === 103000805) {
+      // the bonus stage: a few minutes' hunting, then Nella
+      bot.setActivity('Kerning PQ: the bonus stage');
+      if (chance(0.5)) brain.speak(line('pqDone', {}, bot.name), { party: true });
+      const until = Date.now() + rand(150, 270) * 1000;
+      while (brain.map.id === 103000805 && Date.now() < until) {
+        const m = brain.pickMob();
+        if (m) { yield* brain.fight(m, 20); yield* brain.loot(300); } else yield* brain.wait(2);
+      }
+      for (let tries = 0; tries < 3 && brain.map.id === 103000805; tries++) { const page = yield* brain.talkTo(NELLA, 60); if (page) yield* brain.answer(page, 1); yield* brain.wait(3); }
+    }
+    if (brain.map.id === 103000890) yield* this.leave(brain);
+    return { ok: true, reached: 5, why: 'cleared' };
+  },
 
   *run(brain, lead, s) {
     const bot = brain.bot;

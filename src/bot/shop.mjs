@@ -27,7 +27,7 @@ const isStarOrBullet = (id) => [207, 233].includes(Math.floor(id / 10000));
 export const Shopping = (Base) => class extends Base {
   /** The potion of its level: Red to 14, Orange to 34, White after. */
   potionKind() { const lv = this.bot.stats.level || 1; return lv < 15 ? RED : lv < 35 ? ORANGE : WHITE; }
-  wantPotions() { return this.bot.def.role === 'helper' ? 150 : 80; }
+  wantPotions() { return this.bot.def.role === 'helper' || this.bot.def.role === 'leader' ? 150 : 80; }
   ammoKind() { const w = this.bot.combat.weapon; return w ? AMMO_FOR[Math.floor(w.id / 10000) % 100] || null : null; }
 
   /** Time to shop: potions or ammunition running low (or the bag nearly full of drops), with mesos to spend. */

@@ -13,6 +13,7 @@ import { Combat } from './combat.mjs';
 import { reactorKind } from '../world/reactors.mjs';
 import { pqFor } from '../pq/index.mjs';
 import { TradeDesk } from './trade.mjs';
+import { bossById, bossesOn } from '../world/bosses.mjs';
 
 const LOG_KEEP = 200;
 
@@ -128,6 +129,7 @@ export class Bot {
     this.others.clear(); this.mobs.clear(); this.drops.clear(); this.npcs.clear(); this.reactors.clear(); this.merchants.clear();
     this.setActivity('offline');
     this.log(why);
+    this.service?.runs?.gone?.(this);
     this.service?.onBotChange?.(this);
   }
 
@@ -170,6 +172,15 @@ export class Bot {
     setTimeout(() => { if (this.map === map) this.ch?.mapLoaded(); }, 300 + Math.random() * 700);
     this.brain?.mapChanged?.(map);
     this.service?.onBotChange?.(this);
+    // a boss's map: whether it is up, noted once the map's monsters have shown up
+    if (bossesOn(map.id).length) setTimeout(() => { if (this.map === map && this.state === 'online') this.lookForBoss(); }, 4000);
+  }
+
+  /** Tells the boss board whether this map's bosses are here (what the bots know of when they come back). */
+  lookForBoss() {
+    const board = this.service?.bosses;
+    if (!board || !this.map) return;
+    for (const b of bossesOn(this.map.id)) board.seen(b, this.map.id, this.channel, [...this.mobs.values()].some((m) => m.id === b.id));
   }
 
   // ------------------------------------------------------------------ what the server tells us
@@ -248,12 +259,24 @@ export class Bot {
     b.seat = null;
     this.ch?.cancelChair(-1);
   }
-  on_spawnMob(d) { this.mobs.spawn(d); }
+  on_spawnMob(d) {
+    this.mobs.spawn(d);
+    const b = bossById(d.id);
+    if (b && this.map && b.maps.includes(this.map.id)) this.service?.bosses?.seen(b, this.map.id, this.channel, true);
+  }
+  /** A notice on the map: a boss's ("Mano appeared") says it came back just now. */
+  on_notice(type, text) {
+    if (type !== 6 || !this.map) return;
+    for (const b of bossesOn(this.map.id)) if (String(text).toLowerCase().includes(b.name.toLowerCase())) { this.service?.bosses?.spawned(b, this.map.id, this.channel); this.log(`notice: ${text}`); }
+  }
   on_controlMob(d) { this.mobs.control(d); }
   on_stopControl(oid) { this.mobs.stopControl(oid); }
   on_moveMob(oid, start, moves) { this.mobs.moved(oid, start, moves); }
   on_mobMoveResponse(oid) { this.mobs.answered(oid); }
-  on_killMob(oid) { this.mobs.killed(oid); if (process.env.VB_DEBUG) { this.kills = (this.kills || 0) + 1; if (this.kills % 5 === 0) this.log(`debug: ${this.kills} monsters died on the map`); } }
+  on_killMob(oid) {
+    const dead = this.mobs.get(oid), b = dead && bossById(dead.id);
+    if (b && this.map && b.maps.includes(this.map.id)) { this.bossKilledAt = Date.now(); this.service?.bosses?.killed(b, this.map.id, this.channel); }
+    this.mobs.killed(oid); if (process.env.VB_DEBUG) { this.kills = (this.kills || 0) + 1; if (this.kills % 5 === 0) this.log(`debug: ${this.kills} monsters died on the map`); } }
   on_mobHp(oid, pct) { const m = this.mobs.get(oid); if (m) { m.hpPct = pct; m.unanswered = 0; } }
   /** A boss's health bar (bosses get this, for every hit by anyone, instead of the HP bar above). */
   on_bossHp(oid, hp, max) { const m = this.mobs.get(oid); if (m) { m.hpPct = max > 0 ? Math.round((hp * 100) / max) : 0; m.unanswered = 0; } }

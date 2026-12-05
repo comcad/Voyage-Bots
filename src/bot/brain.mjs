@@ -8,6 +8,7 @@ import { navFor } from '../world/nav.mjs';
 import { routeBetween } from '../world/route.mjs';
 import { line, answer, asks, typingDelay, nameIn, TALK_X } from './chat.mjs';
 import { stockValue } from './market.mjs';
+import { pqFor } from '../pq/index.mjs';
 
 export const rand = (a, b) => a + Math.random() * (b - a);
 export const chance = (p) => Math.random() < p;
@@ -196,13 +197,18 @@ export class Brain {
   /**
    * Whether to take up another role for a while, as a player's day goes: a merchant with next to nothing to sell and
    * few mesos goes out hunting; a hunter whose bag fills with things worth selling goes to the Free Market; a helper
-   * that's broke hunts a while; each back to its own role after. True when it switched (the plan in hand ends there).
+   * that's broke hunts a while; each back to its own role after. Now and then one out to earn gets a party quest or a
+   * boss hunt up (it leads it; others come along as helpers for it). True when it switched (the plan in hand ends there).
    */
   lifeCheck() {
     const bot = this.bot, d = bot.def, svc = bot.service;
     if (!svc?.switchRole || d.manualRole) return false;
+    // (not on a party quest's maps: its own role couldn't find the way out)
+    if (this.map && pqFor(this.map.id)) return false;
     const base = d.baseRole || d.role, value = stockValue(bot), meso = bot.meso || 0, over = !!d.roleUntil && Date.now() > d.roleUntil;
     const to = (role, minutes, why) => { svc.switchRole(bot, role, minutes, why); return true; };
+    const inRun = !!(d.joinRun && Date.now() < d.joinRun.until && svc.runs?.get(d.joinRun.id));
+    if (d.joinRun && !inRun) d.joinRun = null;
     if (d.role === 'merchant') {
       if (base !== 'merchant' && (value < 15000 || over)) return to(base, 0, 'sold what it had');
       if (value < 20000 && meso < 50000) return to('grinder', rand(45, 90), 'nothing left to sell and short of mesos: out to hunt and quest');
@@ -211,7 +217,18 @@ export class Brain {
       if (base === 'helper' && (over || meso >= 30000)) return to('helper', 0, 'mesos enough again');
       if (base !== 'merchant' && value >= 150000 && Math.random() < 0.5) return to('merchant', rand(20, 40), 'a bag of things worth selling: off to the Free Market');
     } else if (d.role === 'helper') {
-      if (!this.leader?.() && meso < 5000 && (bot.combat?.potionCount?.() ?? 99) < 20) return to('grinder', rand(30, 60), 'broke and out of potions: hunting for a while');
+      // (a helper only for a bots' run: its own role again once that is over)
+      if (base !== 'helper' && !this.leader?.() && !inRun) return to(base, 0, 'back from the party');
+      if (!inRun && !this.leader?.() && meso < 5000 && (bot.combat?.potionCount?.() ?? 99) < 20) return to('grinder', rand(30, 60), 'broke and out of potions: hunting for a while');
+    }
+    // a party quest or a boss hunt of its own, now and then (the board says whether one fits and is worth it)
+    if (d.role === base && (base === 'grinder' || base === 'helper') && !bot.party && !inRun) {
+      const go = svc.runs?.pickLead(bot);
+      if (go) {
+        d.lead = go;
+        const what = svc.runs.spec(go.kind, go.key);
+        return to('leader', 90, `getting a ${what?.name || 'run'} up, to earn`);
+      }
     }
     return false;
   }

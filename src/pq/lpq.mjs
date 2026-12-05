@@ -19,11 +19,14 @@ import { registerPq } from './index.mjs';
 import { rand, chance } from '../bot/brain.mjs';
 import { line } from '../bot/chat.mjs';
 import { reactorDone } from '../world/reactors.mjs';
-import { helpersHere, giveItems, standOnSpots, clearedSince } from './common.mjs';
+import { helpersHere, giveItems, standOnSpots, clearedSince, collect, checks } from './common.mjs';
 
 const PASS = 4001022, KEY = 4001023, ROMBOT_DROP = 4001156;
 const TRAP = 2200002, STONE7 = 2201002, STONE9 = 2201003;
-const EXIT_NPC = 2040035, OUT_NPC = 2040047;
+const EXIT_NPC = 2040035, OUT_NPC = 2040047, ENTRY_NPC = 2040034;
+/** Each stage's sign (the leader hands it the passes), and how many passes it wants. */
+const SIGN = { 1: 2040036, 2: 2040037, 3: 2040038, 4: 2040039, 5: 2040040, 7: 2040042, 8: 2040043, 9: 2040044 };
+const PASSES = { 1: 25, 2: 15, 3: 32, 4: 6, 5: 24, 7: 3 };
 const FIRST = 922010100;
 const ROOMS = { 4: ['in01', 'in02', 'in03', 'in04', 'in05'], 5: ['in01', 'in02', 'in03', 'in04', 'in05', 'in06'] };
 
@@ -48,6 +51,70 @@ const nearest = (list, b) => list.sort((p, q) => Math.hypot(p.x - b.x, (p.y - b.
 const lpq = {
   name: 'Ludibrium PQ',
   stageOf(mapId) { const s = stageOf(mapId); return s ? { quest: 'lpq', stage: s } : null; },
+
+  // (not got up by the bots themselves: stage 5's first room can't be climbed out of yet)
+  // (six: stage 8 wants five on its boxes while the leader checks)
+  info: { key: 'lpq', name: 'Ludibrium PQ', short: 'LPQ', levels: [35, 50], party: [6, 6], recruit: 221024500, npc: ENTRY_NPC, auto: false },
+
+  /**
+   * The leader's part: each stage's passes to its sign; stage 6 climbed; stage 8 the sign asked whenever the others
+   * call for a check; stage 9 Alishar's key to the sign; then the bonus and the prize at the exit. { ok, reached, why }.
+   */
+  *lead(brain) {
+    const bot = brain.bot;
+    const sign = function* (n) { const p = yield* brain.talkTo(SIGN[n], 120); if (p) yield* brain.answer(p, 1); return p; };
+    // (stage 2's trap takes everyone into its room: up and out at its top, as players do; the passes come after)
+    const trap = function* () { if (brain.map.id !== 922010201) return 0; yield* brain.waitFor(rand(4, 8)); yield* brain.takePortal('out00'); return 30; };
+    let reached = 0;
+    for (let n = 1; n <= 9; n++) {
+      for (let t = 0; brain.map.id !== stageMap(n); ) {
+        if (brain.map.id >= 922011000 && brain.map.id <= 922011100) break;
+        if (!stageOf(brain.map.id) || brain.map.id === 922010000) return { ok: false, reached, why: `out of the quest after stage ${reached}` };
+        t += yield* brain.waitFor(1);
+        if (t > 150) return { ok: false, reached, why: `stage ${n} didn't open` };
+      }
+      if (brain.map.id >= 922011000) break;
+      reached = n;
+      bot.setActivity(`leading the Ludibrium PQ: stage ${n}`);
+      bot.log(`Ludibrium PQ stage ${n}`);
+      if (PASSES[n]) {
+        yield* sign(n);
+        const ok = yield* collect(brain, PASS, PASSES[n], 1500, { near: 600, reach: 300, before: trap });
+        bot.log(`stage ${n}: ${bot.count(PASS)}/${PASSES[n]} passes${ok ? '' : ' (not all)'}`);
+        if (brain.map.id === 922010201) { yield* brain.takePortal('out00'); yield* brain.waitFor(2); }
+        if (!ok) return { ok: false, reached, why: `stage ${n}: not all the passes` };
+        yield* sign(n);
+      } else if (n === 6) {
+        for (let tries = 0; tries < 4 && brain.map.id === stageMap(6); tries++) yield* brain.takePortal('next00');
+        continue;
+      } else if (n === 8) {
+        yield* sign(8);
+        const ok = yield* checks(brain, SIGN[8], stageMap(8), { most: 1800, done: (text) => /hurry/i.test(text) });
+        if (!ok) return { ok: false, reached, why: 'stage 8 not solved' };
+      } else if (n === 9) {
+        yield* sign(9);
+        const ok = yield* collect(brain, KEY, 1, 1500, { near: 600, reach: 300 });
+        if (!ok) return { ok: false, reached, why: "stage 9: no key from Alishar" };
+        yield* sign(9);
+        for (let t = 0; t < 20 && brain.map.id === stageMap(9);) t += yield* brain.waitFor(1);
+        break;
+      }
+      yield* brain.waitFor(rand(1.5, 3));
+      for (let tries = 0; tries < 3 && brain.map.id === stageMap(n); tries++) yield* brain.takePortal('next00');
+    }
+    // the bonus (a minute of boxes), then the prize at the exit
+    for (let t = 0; t < 150 && brain.map.id !== 922011100;) {
+      if (brain.map.id === 922011000) { const box = boxes(bot)[0]; if (box) { yield* brain.breakReactor(box, 10); t += 10; continue; } if (bot.combat.drops(500).length) { yield* brain.loot(500); t += 3; continue; } }
+      t += yield* brain.waitFor(1);
+    }
+    if (brain.map.id === 922011100) {
+      yield* brain.waitFor(rand(3, 6));
+      let p = yield* brain.talkTo(EXIT_NPC, 60);
+      for (let i = 0; p && i < 3; i++) p = yield* brain.answer(p, 1);
+      return { ok: true, reached: 9, why: 'cleared' };
+    }
+    return { ok: false, reached, why: `ended after stage ${reached}` };
+  },
 
   *run(brain, lead, s) {
     const bot = brain.bot;

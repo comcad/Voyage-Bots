@@ -214,6 +214,9 @@ export const Leading = (Base) => class extends Base {
       if (!(yield* this.runOnChannel('pq', key, other, `the ${info.name} is taken on channel ${bot.channel + 1}`, say))) return { ok: false, why: 'another party is getting one up' };
     }
     const run = this.run = svc.runs.open(bot, svc.runs.spec('pq', key));
+    // (the people whose call for a party got it to lead one: invited first, once they are here)
+    for (const n of bot.def.lead?.invite || []) (this.joiners ??= new Set()).add(String(n).toLowerCase());
+    if (this.joiners?.size) this.speak(pick([`${[...bot.def.lead.invite].join(' ')} making ${info.short} party, inv coming`, `ok ill make a ${info.short} party, inv`, `making ${info.short}, inviting`]));
     if (!(yield* this.gather(run))) return { ok: false, why: 'not enough for a party' };
     // the quest's NPC starts it for the party
     run.state = 'starting';

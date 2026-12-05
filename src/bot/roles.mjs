@@ -10,7 +10,7 @@ import { pqFor, pqByKey } from '../pq/index.mjs';
 import { findPlace } from '../world/places.mjs';
 import { Questing } from './questing.mjs';
 import { Shopping } from './shop.mjs';
-import { isFm, fmPlace, FM_ROOMS, ENTRANCE, spare } from './market.mjs';
+import { isFm, fmPlace, FM_ROOMS, ENTRANCE, spare, ats } from './market.mjs';
 import { itemInfo, itemName } from '../world/items.mjs';
 import { ShopKeeping } from './pshop.mjs';
 import { HiredMerchanting } from './hired.mjs';
@@ -408,8 +408,40 @@ export class Helper extends Orders(BossFighting(Shopping(Fighting(TownBrain)))) 
   }
 
   event(name, a) {
-    if (name === 'chat') this.heardChannel(a[0]);
+    if (name === 'chat') { this.heardChannel(a[0]); this.heardJ(a[0]); }
     super.event(name, a);
+  }
+  /** Someone at its party quest's NPC calling for a party for it ("J>KPQ@@@@"): who, when, and whether a person. */
+  heardJ(m) {
+    const bot = this.bot, want = this.seeking(), info = want && pqByKey(want.key)?.info;
+    if (!info || !m || m.id === bot.charId || this.map?.id !== info.recruit) return;
+    const j = /^\s*j\s*>\s*([a-z]+)/i.exec(String(m.text || ''));
+    const o = bot.others.get(m.id);
+    if (!j || !o || j[1].toLowerCase() !== info.short.toLowerCase()) return;
+    (this.jHeard ??= new Map()).set(o.id, { name: o.name, person: !o.bot, at: Date.now() });
+  }
+  /**
+   * Waiting at the NPC with others calling for the same party quest, or a person calling for one: it gets the party up
+   * itself and leads it, as a player tired of waiting does, the person invited first. One of those waiting does (the
+   * first to claim the quest's lobby, any thread's), and not while a party for it is being got up on this channel.
+   */
+  *takeLead(want, info) {
+    const bot = this.bot, svc = bot.service, d = bot.def, now = Date.now();
+    if (!svc?.runs || now - (this.leadLook || 0) < 15000) return false;
+    this.leadLook = now;
+    for (const [id, h] of this.jHeard || []) if (now - h.at > 4 * 60000 || !bot.others.has(id)) this.jHeard.delete(id);
+    const heard = [...(this.jHeard?.values() || [])], people = heard.filter((h) => h.person);
+    // (a crowd of bots only when the bots get runs up among themselves, and room for another run; a person, always)
+    const crowd = heard.length >= Math.max(2, info.party[0] - 2) && svc.settings?.runs !== false && svc.runs.runs.size < (Number(svc.settings?.maxRuns) || 3);
+    if ((!people.length && !crowd) || svc.runs.active('pq', want.key, bot.channel, bot)) return false;
+    if (!people.length && !chance(0.35)) return false;   // (not every one of them at the same moment)
+    if (!(yield* svc.runs.claimAcross(bot, 'pq', want.key))) return false;
+    svc.runs.claim(bot, 'pq', want.key);
+    d.lead = { kind: 'pq', key: want.key, invite: people.map((h) => h.name) };
+    this.stopSeeking(null);
+    const why = people.length ? `${people.map((h) => h.name).join(', ')} called for ${an(info.short)} party` : `${heard.length} others waiting for ${an(info.short)} party`;
+    svc.switchRole(bot, 'leader', 60, `${why}: getting one up itself`);
+    return true;
   }
   /**
    * Someone at its party quest's NPC naming another channel for that quest ("kpq busy here, going ch2", "kpq on ch3"):
@@ -519,8 +551,10 @@ export class Helper extends Orders(BossFighting(Shopping(Fighting(TownBrain)))) 
         }
       }
     }
+    // (enough calling for one here, or a person calling: it gets the party up itself)
+    if (yield* this.takeLead(want, info)) return;
     bot.setActivity(`looking for ${an(info.short)} party`);
-    if (Date.now() - (this.lastJCall || 0) > rand(30, 70) * 1000) { this.lastJCall = Date.now(); bot.say(`J>${info.short}@@@@@@@@`); }
+    if (Date.now() - (this.lastJCall || 0) > rand(30, 70) * 1000) { this.lastJCall = Date.now(); bot.say(`J>${info.short}${ats(bot)}`); }
     for (let t = 0; t < 6 && !this.leader();) t += yield {};
     if (Date.now() > want.until && !this.leader()) this.stopSeeking('nobody asked it along');
   }

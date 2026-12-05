@@ -181,7 +181,16 @@ export function priceWords(n) {
   if (n >= 1000) return `${+(n / 1000).toFixed(n % 1000 && n < 10000 ? 1 : 0)}k`;
   return String(n);
 }
-const ats = () => '@'.repeat(4 + Math.floor(Math.random() * 6));
+/**
+ * The run of @s players put after a line they call out again and again ("J>KPQ@@@@", "S>Elixirs 2k ea@@@@@@"): the game
+ * won't take the same line twice running, so each time a different number of them than the bot's last.
+ */
+export function ats(bot, least = 3, most = 12) {
+  let n;
+  do n = least + Math.floor(Math.random() * (most - least + 1)); while (n === bot?.lastAts && most > least);
+  if (bot) bot.lastAts = n;
+  return '@'.repeat(n);
+}
 export const FM_ROOMS = Array.from({ length: 22 }, (_, i) => 910000001 + i);
 export const isFm = (map) => map >= 910000000 && map <= 910000022;
 export const roomNumber = (map) => map - 910000000;
@@ -213,10 +222,11 @@ export class MarketBoard {
     this.ads.set(`${bot.id}:${side}:${g.id}`, ad);
     const each = g.value < 100000 && qty > 1 ? ' ea' : '';
     const lines = side === 'S'
-      ? [`S>${g.ad} ${priceWords(price)}${each}${ats()}`, `S>${g.ad}${qty > 1 && !g.set ? ` x${qty}` : ''} ${priceWords(price)}${each}${ats()}`, `S>${g.ad} pm offers${ats()}`]
-      : [`B>${g.ad}${ats()}${ats()}`, `B>${g.ad} ${priceWords(price)}${each}${ats()}`, `B>${g.ad} pm me${ats()}`];
+      ? [`S>${g.ad} ${priceWords(price)}${each}`, `S>${g.ad}${qty > 1 && !g.set ? ` x${qty}` : ''} ${priceWords(price)}${each}`, `S>${g.ad} pm offers`]
+      : [`B>${g.ad}`, `B>${g.ad} ${priceWords(price)}${each}`, `B>${g.ad} pm me`];
     setTimeout(() => this.match(ad), rand(4000, 12000));
-    return pick(lines).slice(0, 70);
+    // (the line, then its @s: a different number of them than its last ad)
+    return pick(lines).slice(0, 60) + ats(bot, 4, 9);
   }
 
   /** Whether a bot is free to deal (not in one already, not in a trade window). */

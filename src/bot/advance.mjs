@@ -10,34 +10,6 @@ import { questAnywhere } from '../world/quests.mjs';
 import { classOf, jobName } from './looks.mjs';
 import { mapName } from '../world/maps.mjs';
 import { an } from './runs.mjs';
-import { routeBetween } from '../world/route.mjs';
-
-/**
- * The ships between Victoria Island, Orbis and Leafre: where the ticket is sold (and the seller's menu choice, for
- * Orbis's booth), who lets you aboard and where, the ticket, its price, and where the ride ends.
- */
-const LEGS = [
-  { name: 'the ship to Orbis', seller: [101000300, 1032007], board: [101000300, 1032008], ticket: 4031045, cost: 5000, to: 200000100 },
-  { name: 'the ship to Ellinia', seller: [200000100, 2012000, /ellinia/i], board: [200000111, 2012001], ticket: 4031047, cost: 5000, to: 101000300 },
-  { name: 'the cabin to Leafre', seller: [200000100, 2012000, /leafre/i], board: [200000131, 2012021], ticket: 4031331, cost: 30000, to: 240000100 },
-  { name: 'the cabin to Orbis', seller: [240000100, 2082000], board: [240000110, 2082001], ticket: 4031045, cost: 30000, to: 200000100 },
-];
-/**
- * NPCs that take you on where no portal does (`pick`: their menu's choice): Orbis Station's platform usher, to the
- * Ellinia and Leafre platforms; Jeff in Ice Valley II, up to Sharp Cliff (the Holy Ground's way), from level 50.
- */
-const GATES = [
-  { name: 'the platform usher', at: 200000100, npc: 2012006, pick: /ellinia/i, to: 200000110 },
-  { name: 'the platform usher', at: 200000100, npc: 2012006, pick: /leafre/i, to: 200000130 },
-  { name: 'Jeff', at: 211040200, npc: 2030000, to: 211040300, level: 50 },
-];
-/**
- * Aboard: the ships' waiting rooms, decks and cabins (Ellinia and Orbis boats, Orbis and Leafre cabins), where one is
- * carried on until the ride ends: no way out on foot.
- */
-const AFLOAT = new Set([101000301, 200090010, 200090011, 200000112, 200090000, 200090001, 200000132, 240000111, 200090200, 200090210]);
-/** Each way over: a ship (a ticket bought where it is sold; aboard where it leaves, on foot or by a gate) or a gate. */
-const HOPS = [...LEGS.map((l) => ({ ship: l, from: [l.seller[0]], board: l.board[0], to: l.to })), ...GATES.map((g) => ({ gate: g, from: [g.at], to: g.to, level: g.level }))];
 
 /** A menu page's choices: [{ n, text }] from its #L<n># ... #l parts. */
 export function menuOf(text = '') {
@@ -97,71 +69,8 @@ export class JobSeeker extends Townsperson {
     return bot.stats.job === step.job;
   }
 
-  /** To a map (true once there): on foot, or by ship when it is over the sea. */
-  *goTo(m) {
-    // (aboard, as after coming back into the game in a waiting room or on a deck: carried on until it lands)
-    for (let t = 0; AFLOAT.has(this.map.id) && this.map.id !== m && t < 1500 && this.bot.state === 'online';) { this.bot.setActivity('on the ship'); t += yield* this.waitFor(2); }
-    if (this.map.id === m) return true;
-    const avoid = this.keepAway?.() || this.settings.keepOut || [];
-    const can = (a, b) => a === b || !!routeBetween(a, b, avoid);
-    if (can(this.map.id, m)) return yield* this.travel(m);
-    // (ships and gates, up to three of them: Victoria to the Holy Ground is the ship to Orbis, then Jeff)
-    const level = this.bot.stats.level || 1;
-    let plans = [{ at: this.map.id, hops: [] }], plan = null;
-    // (a ship's deck reached on foot from where its ticket is sold, or by a gate: Orbis's platforms)
-    const deck = (a, b) => can(a, b) || GATES.some((g) => (!g.level || level >= g.level) && can(a, g.at) && can(g.to, b));
-    for (let depth = 0; depth < 3 && !plan && plans.length; depth++) {
-      const next = [];
-      for (const p of plans) for (const h of HOPS) {
-        if (p.hops.includes(h) || (h.level && level < h.level) || !h.from.every((f) => can(p.at, f)) || (h.board && !deck(h.from[0], h.board))) continue;
-        const q = { at: h.to, hops: [...p.hops, h] };
-        if (can(h.to, m)) { plan = q.hops; break; }
-        next.push(q);
-      }
-      plans = next;
-    }
-    if (!plan) return false;
-    for (const h of plan) if (!(yield* (h.ship ? this.ride(h.ship) : this.gate(h.gate)))) return false;
-    return this.map.id === m || (yield* this.travel(m));
-  }
-  /** An NPC who takes it on: to them, through their talk (yes), and over. */
-  *gate(g) {
-    const bot = this.bot;
-    if (!(yield* this.travel(g.at))) return false;
-    yield* this.wait(rand(1, 3));
-    bot.setActivity(`asking ${g.name} to let it through`);
-    yield* this.converse(g.npc, { choose: (opts) => (g.pick ? opts.find((o) => g.pick.test(o.text))?.n ?? null : null) });
-    for (let t = 0; t < 5 && this.map.id !== g.to; t++) yield* this.wait(1);
-    if (this.map.id !== g.to) bot.log(`${g.name} didn't let it through`, 'warn');
-    return this.map.id === g.to;
-  }
-  /** A ship: the ticket (bought if it has none), aboard once the gate opens, and the ride to its end. */
-  *ride(leg) {
-    const bot = this.bot;
-    if (bot.count(leg.ticket) < 1) {
-      if ((bot.meso || 0) < leg.cost) { bot.log(`not enough mesos for ${leg.name} (${leg.cost})`, 'warn'); return false; }
-      bot.setActivity(`buying a ticket for ${leg.name}`);
-      if (!(yield* this.travel(leg.seller[0]))) return false;
-      yield* this.wait(rand(1, 3));
-      yield* this.converse(leg.seller[1], { choose: (opts) => (leg.seller[2] ? opts.find((o) => leg.seller[2].test(o.text))?.n ?? null : null) });
-      for (let t = 0; t < 4 && bot.count(leg.ticket) < 1; t++) yield* this.wait(1);
-      if (bot.count(leg.ticket) < 1) { bot.log(`couldn't buy a ticket for ${leg.name}`, 'warn'); return false; }
-    }
-    if (!(yield* this.goTo(leg.board[0]))) return false;
-    // (the gate opens a while before each ride: asked again until it lets it on)
-    const station = this.map.id;
-    for (let tries = 0; tries < 40 && this.map.id === station; tries++) {
-      bot.setActivity(`waiting for ${leg.name}`);
-      yield* this.converse(leg.board[1]);
-      for (let t = 0; t < 4 && this.map.id === station; t++) yield* this.wait(1);
-      if (this.map.id === station) yield* this.wait(rand(25, 35));
-    }
-    if (this.map.id === station) { bot.log(`couldn't get on ${leg.name}`, 'warn'); return false; }
-    bot.log(`on ${leg.name}`);
-    bot.setActivity(`on ${leg.name}`);
-    for (let t = 0; t < 1500 && this.map.id !== leg.to && bot.state === 'online'; ) t += yield* this.waitFor(2);
-    return this.map.id === leg.to;
-  }
+  /** To a map (true once there): on foot, or over the sea by ship and the NPCs who take you on (Brain.travel plans it). */
+  *goTo(m) { return this.map.id === m || (yield* this.travel(m)); }
 
   /**
    * The second job: the instructor's letter, the tester, the test (30 Dark Marbles, then the colleague inside for the

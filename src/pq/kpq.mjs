@@ -133,7 +133,13 @@ const kpq = {
         if (page) {
           if (/hand the pass to your party leader/i.test(page.text)) { passed = true; break; }
           const q = QUESTIONS.find(([re]) => re.test(page.text));
-          if (q) { answer = q[1]; brain.kpqNeed = answer; bot.log(`Cloto wants ${answer} coupons`); brain.speak(`i need ${answer}`, { party: true }); }
+          if (q) {
+            answer = q[1]; brain.kpqNeed = answer; bot.log(`Cloto wants ${answer} coupons`); brain.speak(`i need ${answer}`, { party: true });
+            // (what it needs, known to the party's other bots whatever their thread; their coupons dropped for it taken)
+            const need = answer;
+            brain.partyNeed = { item: COUPON, need };
+            brain.wantsFromParty = (id) => id === COUPON && bot.count(PASS) === 0 && bot.count(COUPON) < need;
+          }
           yield* brain.answer(page, 1);
         }
         if (answer === null) { yield* brain.wait(3); continue; }
@@ -174,6 +180,7 @@ const kpq = {
       if (bot.count(PASS) > 0) { passed = true; brain.kpqNeed = 0; bot.log('got a pass from Cloto'); }
       else if (page && /not the right answer/i.test(page.text)) { answer = null; }
     }
+    brain.partyNeed = null; brain.wantsFromParty = null;
     if (bot.count(PASS) > 0) yield* this.givePasses(brain, lead);
     brain.kpqNeed = 0;
     // then, as players do, help whoever is still short of coupons: hunt, and bring them what drops; with nobody
@@ -191,6 +198,7 @@ const kpq = {
           if (it && Math.abs(brain.body.x - o.x) < 90 && Math.abs(brain.body.y - o.y) < 60) {
             bot.ch?.moveItem(4, it.slot, 0, it.qty || 1);
             brain.leftFor = { x: brain.body.x, y: brain.body.y, until: Date.now() + 60000, to: short.charId };
+            if (short.person) brain.broughtTo.set(short.name.toLowerCase(), (brain.broughtTo.get(short.name.toLowerCase()) || 0) + (it.qty || 1));
             bot.log(`dropped ${it.qty || 1} coupons for ${short.name}`);
             if (chance(0.5)) brain.speak(`${short.name} coupons here`, { party: true });
             yield* brain.wait(rand(1, 2));
@@ -204,21 +212,35 @@ const kpq = {
     }
   },
 
-  /** A test for the coupons another bot of the party left for this one a moment ago (null when there are none). */
+  /**
+   * A test for the coupons the others brought this one: left for it a moment ago by a bot of its thread, or dropped by
+   * anyone in its party (a bot of another thread, a person).
+   */
   giftTest(brain) {
     const bot = brain.bot, now = Date.now(), spots = [];
     for (const b of bot.service?.bots?.values?.() || []) { const l = b.brain?.leftFor; if (b !== bot && l && l.to === bot.charId && now < l.until) spots.push(l); }
-    if (!spots.length) return null;
-    return (d) => d.id === COUPON && spots.some((l) => Math.abs(d.x - l.x) < 150 && Math.abs(d.y - l.y) < 80);
+    const party = new Set((bot.party?.members || []).map((m) => m.id));
+    return (d) => d.id === COUPON && (spots.some((l) => Math.abs(d.x - l.x) < 150 && Math.abs(d.y - l.y) < 80) || (d.playerDrop && d.dropper !== bot.charId && party.has(d.dropper)));
   },
 
-  /** A party member on this stage still short of coupons (one of these bots, whose needs it knows), or null. */
+  /**
+   * A party member on this stage still short of coupons, { name, charId, person }, or null: a bot, any thread's, by
+   * what it still needs (service.needOf); a person by what they said in party chat ("i need 25"), until this bot has
+   * brought them that many or they say they are done (Orders.partyLine).
+   */
   shortOfCoupons(brain) {
-    const bot = brain.bot, p = bot.party;
+    const bot = brain.bot, p = bot.party, svc = bot.service;
     if (!p) return null;
-    for (const b of bot.service?.bots?.values?.() || []) {
-      if (b === bot || b.party?.id !== p.id || b.map?.id !== 103000800 || !b.brain?.kpqNeed) continue;
-      if (b.count(PASS) === 0 && b.count(COUPON) < b.brain.kpqNeed) return b;
+    brain.broughtTo ??= new Map();
+    for (const m of p.members || []) {
+      if (m.id === bot.charId || (m.map && m.map !== 103000800)) continue;
+      if (svc?.isBotName?.(m.name)) {
+        const n = svc.needOf?.(m.id);
+        if (n && n.item === COUPON && n.map === 103000800 && n.have < n.need) return { name: m.name, charId: m.id };
+        continue;
+      }
+      const h = brain.heardNeed?.get(m.name.toLowerCase());
+      if (h && Date.now() - h.at < 15 * 60000 && (brain.broughtTo.get(m.name.toLowerCase()) || 0) < h.n) return { name: m.name, charId: m.id, person: true };
     }
     return null;
   },

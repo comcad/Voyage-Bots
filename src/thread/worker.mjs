@@ -49,10 +49,12 @@ parentPort.on('message', async (m) => {
 });
 
 // where its bots are, twice a second, for the main thread to tell which bot a person's line is for (and how many
-// people, not bots, each one sees about it: how crowded its map is)
+// people, not bots, each one sees about it: how crowded its map is; and what each still needs on a party quest's
+// stage, for its party's other bots to help with)
 setInterval(() => {
   const people = (b) => { let n = 0; for (const o of b.others.values()) if (!o.bot) n++; return n; };
-  post({ t: 'where', bots: svc.online().filter((b) => b.body && b.map).map((b) => [b.id, b.map.id, b.channel, Math.round(b.body.x), Math.round(b.body.y), b.charId || 0, people(b)]) });
+  const need = (b) => { const n = b.brain?.partyNeed; return n ? [n.item, n.need, b.count(n.item)] : 0; };
+  post({ t: 'where', bots: svc.online().filter((b) => b.body && b.map).map((b) => [b.id, b.map.id, b.channel, Math.round(b.body.x), Math.round(b.body.y), b.charId || 0, people(b), need(b)]) });
 }, 500);
 
 svc.start();

@@ -15,6 +15,7 @@ import { itemInfo, itemName } from '../world/items.mjs';
 import { ShopKeeping } from './pshop.mjs';
 import { HiredMerchanting } from './hired.mjs';
 import { dealWords, parseSide } from './trade.mjs';
+import { HP_POTIONS } from './combat.mjs';
 import { mapName } from '../world/maps.mjs';
 import { routeBetween } from '../world/route.mjs';
 import { townOf, townsFrom, trainingMaps, TOWNS } from '../world/training.mjs';
@@ -239,6 +240,47 @@ const Orders = (Base) => class extends Base {
       if (bot.state === 'online' && was && this.gen === this.giftGen) this.gen = was;
       this.giftGen = null;
     }
+  }
+  event(name, a) {
+    // (a party member's line: what they still need on a party quest's stage, or that they are out of potions)
+    if (name === 'groupChat' && a[0]?.mode === 1 && a[0].name !== this.bot.name) this.partyLine(a[0].name, String(a[0].text || ''));
+    super.event(name, a);
+  }
+  /**
+   * A party member's line, as players help each other in a party: a person saying how many of something they need on
+   * a party quest's stage ("i need 25", kept for the stage's helpers to bring them) or that they are done; anyone out
+   * of potions and asking for some.
+   */
+  partyLine(name, text) {
+    const n = name.toLowerCase();
+    if (!this.bot.service?.isBotName?.(name)) {
+      const need = /\bneed\s+(\d{1,2})\b/i.exec(text);
+      if (need && pqFor(this.map?.id)) { (this.heardNeed ??= new Map()).set(n, { n: Number(need[1]), at: Date.now() }); this.broughtTo?.delete(n); }
+      else if (/\b(got (it|them|em|my pass|enough)|i'?m good|done|thats enough)\b/i.test(text)) this.heardNeed?.delete(n);
+    }
+    if (/\b(pots?|potions?)\b/i.test(text) && /\b(out|anyone|any|spare|need|some)\b/i.test(text) && !/\b(i have|i got|ill give|i can give|here|thanks?|thx|ty)\b/i.test(text)) this.potsAsked(name);
+  }
+  /**
+   * A party member out of potions and asking: some of its own dropped at their feet (Orders.dropFor), when it has more
+   * than it needs itself (a third of what it likes to carry, 30 at least). One of the party gives (the first to claim
+   * it, any thread's); not while it stands on a stage's spot, fights for its life or is busy giving or trading.
+   */
+  async potsAsked(name) {
+    const bot = this.bot, svc = bot.service, c = bot.combat;
+    if (bot.state !== 'online' || this.body?.dead || this.giftGen || bot.trade?.room || (this.map && this.spotReady?.mapId === this.map.id)) return;
+    const keep = Math.max(30, Math.round((this.wantPotions?.() || 80) / 3)), have = c.potionCount();
+    if (have - keep < 10 || (bot.stats.maxHp && bot.stats.hp < bot.stats.maxHp * 0.3)) return;
+    if (svc?.claimLine && !(await svc.claimLine(`pots:${bot.party?.id}:${name.toLowerCase()}:${Math.floor(Date.now() / 120000)}`, bot.id))) return;
+    const counts = new Map();
+    for (const [slot, it] of Object.entries(bot.inventory?.[2] || {})) if (it && Number(slot) > 0 && HP_POTIONS.has(it.id)) counts.set(it.id, (counts.get(it.id) || 0) + (it.qty || 1));
+    const [id, n] = [...counts].sort((a, b) => b[1] - a[1])[0] || [];
+    if (!id || this.giftGen) return;
+    const qty = Math.min(30, n, have - keep);
+    bot.log(`giving ${name} ${qty} ${itemName(id)}: they are out of potions`);
+    this.speak(pick(['ill drop u some', 'sec, dropping some', 'i got u', 'here ill give u some']), { party: true });
+    const was = this.gen, g = this.dropFor(name, { meso: 0, items: [{ id, qty }] }, was);
+    this.giftGen = g;
+    this.switchTo(g);
   }
   orderParty(name) {
     this.expectInviteFrom = { name, until: Date.now() + 180000 };

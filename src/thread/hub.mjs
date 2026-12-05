@@ -58,7 +58,9 @@ export class Hub {
     // (a claim whose bot is out of the game, or hours old, is let go)
     const now = Date.now();
     for (const [k, c] of this.runClaims) if (now - c.at > 2 * 3600000 || this.bots.get(c.botId)?.sum.state === 'offline') this.runClaims.delete(k);
-    const m = { t: 'roster', names, charIds, online: this.onlineCount(), runs: [...this.runClaims].map(([k, c]) => [k, c.botId]), crowd: this.crowd(now) };
+    // (what each bot still needs on a party quest's stage: [charId, map, item, need, have])
+    const needs = [...this.where.values()].filter((w) => w.need && now - w.at < 5000).map((w) => [w.charId, w.map, ...w.need]);
+    const m = { t: 'roster', names, charIds, online: this.onlineCount(), runs: [...this.runClaims].map(([k, c]) => [k, c.botId]), crowd: this.crowd(now), needs };
     for (const w of this.workers) w.postMessage(m);
   }
 
@@ -89,7 +91,7 @@ export class Hub {
         break;
       case 'defs': for (const d of m.defs) this.keep(d); this.store.save(); break;
       case 'forget': this.drop(m.id); break;
-      case 'where': { const now = Date.now(); for (const [id, map, ch, x, y, charId, people] of m.bots) this.where.set(id, { map, ch, x, y, charId, people: people || 0, at: now }); break; }
+      case 'where': { const now = Date.now(); for (const [id, map, ch, x, y, charId, people, need] of m.bots) this.where.set(id, { map, ch, x, y, charId, people: people || 0, need: need || null, at: now }); break; }
       case 'ask': w.postMessage({ t: 'answer', id: m.id, value: m.q === 'listener' ? this.listenerFor(m.data) : m.q === 'claim' ? this.claimLine(m.data.key, m.data.botId) : m.q === 'runClaim' ? this.claimRun(m.data) : null }); break;
       case 'runRelease': { const k = `${m.kind}:${m.key}:${m.channel}`; if (this.runClaims.get(k)?.botId === m.botId) this.runClaims.delete(k); break; }
       case 'talking': this.talkingWith(m.name, m.botId); break;

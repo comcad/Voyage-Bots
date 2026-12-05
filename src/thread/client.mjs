@@ -12,6 +12,7 @@ export class HubClient {
     this.online = 0;            // bots in the game, in all the threads
     this.runClaims = new Map(); // "kind:key:channel" -> the bot (id) whose run has it, any thread's (as of the last roster)
     this.crowd = new Map();     // "map:channel" -> how many are there: every thread's bots, and the people they see
+    this.needs = new Map();     // character id -> { map, item, need, have }: what a bot still needs on a party quest's stage
     this.seq = 0;
     this.waiting = new Map();   // question id -> its answer's resolve
   }
@@ -26,7 +27,7 @@ export class HubClient {
     });
   }
   answered(m) { const fn = this.waiting.get(m.id); if (fn) { this.waiting.delete(m.id); fn(m.value); } }
-  roster(m) { this.names = new Set(m.names); this.charIds = new Set(m.charIds); this.online = m.online; this.runClaims = new Map(m.runs || []); this.crowd = new Map(m.crowd || []); }
+  roster(m) { this.names = new Set(m.names); this.charIds = new Set(m.charIds); this.online = m.online; this.runClaims = new Map(m.runs || []); this.crowd = new Map(m.crowd || []); this.needs = new Map((m.needs || []).map(([charId, map, item, need, have]) => [charId, { map, item, need, have }])); }
 
   /**
    * A party quest's lobby or a field boss on a channel is one for the whole server: a bot's run claims it here, first

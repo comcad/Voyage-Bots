@@ -107,6 +107,18 @@ export class BotService {
   }
   /** A bot of this thread on its way to a map on a channel (counted there at once: see crowdOn). */
   movingTo(map, ch) { (this.movedTo ??= new Map()); const k = `${map}:${ch}`; this.movedTo.set(k, [...(this.movedTo.get(k) || []), Date.now()]); }
+  /**
+   * What a bot (by character, any thread's) still needs on a party quest's stage, { map, item, need, have }, or null:
+   * for its party's other bots to bring it.
+   */
+  needOf(charId) {
+    for (const b of this.bots.values()) {
+      if (b.charId !== charId) continue;
+      const n = b.brain?.partyNeed;
+      return n && b.map ? { map: b.map.id, item: n.item, need: n.need, have: b.count(n.item) } : null;
+    }
+    return this.hub?.needs?.get(charId) || null;
+  }
   /** The world's channels (0-based), as the login server listed them. */
   channels() { return Array.from({ length: Math.max(1, this.channelCount || 1) }, (_, i) => i); }
 

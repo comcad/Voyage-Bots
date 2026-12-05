@@ -133,7 +133,11 @@ export const Fighting = (Base) => class extends Base {
     const chair = bot.combat.find(3, (id) => Math.floor(id / 10000) === 301);
     const seated = !!(chair && this.body.fh && !this.body.vx);
     if (seated) bot.ch?.useChair(chair.id);
-    for (let t = 0; t < 240 && s.hp < s.maxHp * 0.8 && bot.combat.potionCount() === 0 && !this.body.dead; t += 5) yield* this.wait(5);
+    for (let t = 0; t < 240 && s.hp < s.maxHp * 0.8 && bot.combat.potionCount() === 0 && !this.body.dead; t += 5) {
+      // (potions a party member dropped for it, picked up)
+      if (bot.combat.drops(400).length) { if (seated) bot.ch?.cancelChair(-1); yield* this.loot(400); if (seated && bot.combat.potionCount() === 0) bot.ch?.useChair(chair.id); continue; }
+      yield* this.wait(5);
+    }
     if (seated) bot.ch?.cancelChair(-1);
   }
 

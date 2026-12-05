@@ -22,7 +22,7 @@ const RANGED = new Set([45, 46, 47, 49]);
 // what each ranged weapon shoots: bows their arrows (206 0xxx), crossbows theirs (206 1xxx), claws stars, guns bullets
 const AMMO = { 45: (id) => Math.floor(id / 1000) === 2060, 46: (id) => Math.floor(id / 1000) === 2061, 47: (id) => Math.floor(id / 10000) === 207, 49: (id) => Math.floor(id / 10000) === 233 };
 const pad8 = (n) => String(n).padStart(8, '0');
-const HP_POTIONS = new Set([2000000, 2000001, 2000002, 2000004, 2000005, 2001000, 2001001, 2001002, 2002000, 2022000, 2022003]);
+export const HP_POTIONS = new Set([2000000, 2000001, 2000002, 2000004, 2000005, 2001000, 2001001, 2001002, 2002000, 2022000, 2022003]);
 const MP_POTIONS = new Set([2000003, 2000004, 2000005, 2000006, 2001000, 2001001, 2001002]);
 
 let standard = null;
@@ -313,10 +313,10 @@ export class Combat {
       if (gifts.some((l) => near(d, l))) continue;
       // (junk it dropped itself a while ago: left where it lies)
       if (d.playerDrop && d.dropper === bot.charId && (bot.junked?.get(d.id) || 0) > now) continue;
-      // (what a player put down - on a reactor, for someone - is theirs: only what was left for this bot is taken, and
-      // potions a party member drops while it is short of them)
-      const pots = d.playerDrop && partyIds.has(d.dropper) && (HP_POTIONS.has(d.id) || MP_POTIONS.has(d.id)) && this.potionCount() < 30;
-      if (d.playerDrop && d.dropper !== bot.charId && !pots && !forMe.some((l) => near(d, l))) continue;
+      // (what a player put down - on a reactor, for someone - is theirs: only what was left for this bot is taken; and
+      // from a party member, potions while it is short of them, or what it is collecting for a party quest's stage)
+      const fromParty = d.playerDrop && partyIds.has(d.dropper) && (((HP_POTIONS.has(d.id) || MP_POTIONS.has(d.id)) && this.potionCount() < 30) || !!bot.brain?.wantsFromParty?.(d.id));
+      if (d.playerDrop && d.dropper !== bot.charId && !fromParty && !forMe.some((l) => near(d, l))) continue;
       const mine = d.owner === bot.charId || d.type >= 2 || (d.type === 1 && (partyIds.has(d.owner) || d.owner === bot.party?.id)) || now - d.seen > 15000;
       if (mine) out.push(d);
     }

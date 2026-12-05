@@ -102,8 +102,18 @@ export class Connection {
     const body = this.out.crypt(encryptBytes(Uint8Array.from(data)));
     const packet = new Uint8Array(4 + body.length);
     packet.set(header); packet.set(body, 4);
-    this.sock.write(packet);
+    // (sent with the rest of this moment's in one write: each write is a call into the system, and a bot controlling a
+    // map's monsters sends many at once)
+    (this.queue ??= []).push(packet);
+    if (!this.flushing) { this.flushing = true; setImmediate(() => this.flush()); }
+  }
+  flush() {
+    this.flushing = false;
+    const q = this.queue;
+    this.queue = [];
+    if (this.closed || !q?.length) return;
+    this.sock.write(q.length === 1 ? q[0] : Buffer.concat(q));
   }
 
-  close() { this.sock.destroy(); }
+  close() { this.flush(); this.sock.destroy(); }
 }

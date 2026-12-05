@@ -11,7 +11,7 @@
 import { typingDelay } from './chat.mjs';
 import { jobName } from './looks.mjs';
 import { trainingSpots } from '../world/training.mjs';
-import { mapName } from '../world/maps.mjs';
+import { mapName, getMap } from '../world/maps.mjs';
 import { findPlace } from '../world/places.mjs';
 import { sellable, wanted, priceWords, good, isFm } from './market.mjs';
 import { pqFor } from '../pq/index.mjs';
@@ -203,7 +203,7 @@ export class SocialBoard {
 
   /**
    * What `who` agreed to with `to`, done: training together (a party when both can be in one; `to`, who asked, leads to
-   * the spot), going along with them a while, heading somewhere, or a trade.
+   * the spot), going somewhere together (`to` leads, `who` keeps with them), or a trade.
    */
   carryOut(x) {
     const { who, to } = x, keepOut = this.service.settings.keepOut || [];
@@ -213,12 +213,23 @@ export class SocialBoard {
       const spot = x.spot || named || trainingSpots(level, to.map.id, keepOut, to.def.fmFrom)[0]?.id;
       if (!spot) { who.say(pick(['wait where do we even go lol', 'hmm idk where to go'])); return; }
       this.trainTogether(to, who, spot);
-    } else if (x.do === 'follow') {
-      // (a while, as a player tags along, then its own way again; the while kept with the task, over a relog too)
-      who.brain.orderFollow?.(to.name, rand(180, 480));
-    } else if (x.do === 'go') {
-      const place = x.place ? findPlace(x.place, who.map.id, keepOut) : null;
-      if (place) who.brain.orderGo?.(place);
+    } else if (x.do === 'follow' || x.do === 'go') {
+      // off somewhere together: the one who asked leads (where the chat said; with nowhere said, to hunt where suits
+      // them both), the one who said yes keeps with them (a while, then its own way again, kept over a relog too);
+      // never the two of them following each other
+      // ("let's go to kerning": the town; "follow me to ant tunnel": its hunting grounds)
+      const named = x.place ? findPlace(x.place, to.map.id, keepOut, { training: x.do !== 'go' }) : null, map = named ? getMap(named) : null;
+      const hunting = map && !map.town && map.mobSpawns.filter((sp) => !sp.hide).length >= 5;
+      if (!named || hunting) {
+        const level = Math.min(who.stats.level || 1, to.stats.level || 1);
+        const spot = named || trainingSpots(level, to.map.id, keepOut, to.def.fmFrom)[0]?.id;
+        if (spot) { this.trainTogether(to, who, spot); return; }
+      }
+      if (named && to.brain.following !== who.name) {
+        to.log(`leading ${who.name} to ${mapName(named)}`);
+        to.brain.orderGo?.(named);
+        who.brain.orderFollow?.(to.name, rand(300, 600));
+      } else if (to.brain.following !== who.name) who.brain.orderFollow?.(to.name, rand(180, 480));
     } else if (x.do === 'trade') {
       if (x.deal) {
         // (the built-in deal: who sells the items to `to` for the mesos)

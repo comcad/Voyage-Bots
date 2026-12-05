@@ -214,10 +214,11 @@ export class RunBoard {
    * A bot that wants to go on a party quest: off to its NPC, to stand there calling "J>KPQ@@@@@@@@" now and then until
    * someone invites it (a person, or a bot getting one up), for `minutes` at most (roles.mjs, Helper).
    */
-  seek(bot, key, minutes = 40, why = null) {
+  seek(bot, key, minutes = 40, why = null, channel = null) {
     const svc = this.service, d = bot.def, q = pqByKey(key);
     if (!q || busyWith(bot)) return false;
-    d.lookingFor = { key, until: Date.now() + minutes * MIN };
+    // (`channel`: a leader's who asked it along, where it should call; else channel 1, where most look - roles.mjs)
+    d.lookingFor = { key, until: Date.now() + minutes * MIN, ...(channel !== null && channel !== undefined ? { channel } : {}) };
     const said = why || `wants to do ${an(q.info.short)}: off to stand by its NPC`;
     if (d.role !== 'helper') svc.switchRole(bot, 'helper', minutes + 5, said);
     else bot.log(said);
@@ -238,7 +239,7 @@ export class RunBoard {
       const keen = b.def.role === 'helper' ? 1 : b.def.role === 'grinder' ? 0.6 : 0.4;
       if (Date.now() - (b.def.lastRun || 0) < 30 * MIN || Math.random() > keen) { b.log(`passed on ${run.leaderName}'s ${run.name}`); continue; }
       // (a party quest: off to its NPC to call for a party there, where the leader, or anyone, can invite it)
-      if (run.kind === 'pq') { if (!this.seeking(b, run.key)) this.seek(b, run.key, 40); yes++; continue; }
+      if (run.kind === 'pq') { if (!this.seeking(b, run.key)) this.seek(b, run.key, 40, null, run.channel); yes++; continue; }
       this.join(b, run);
       yes++;
     }

@@ -199,6 +199,8 @@ export const Leading = (Base) => class extends Base {
     const bot = this.bot, svc = bot.service, pq = pqByKey(key), info = pq?.info, level = bot.stats.level || 1;
     if (!info?.recruit || !pq.lead) return { ok: false, why: `no party quest "${key}"` };
     if (level < info.levels[0] || level > info.levels[1]) return { ok: false, why: `level ${level} is not ${info.levels[0]}-${info.levels[1]}` };
+    // (channel 1 first when it is free there: most looking for a party wait there, so a party fills soonest)
+    if (bot.channel !== 0 && (svc.channelCount || 1) > 1 && !svc.runs.active('pq', key, 0, bot)) yield* this.toChannel(0, `most look for ${an(info.short)} party on channel 1`);
     const taken = svc.runs.active('pq', key, bot.channel, bot) || !(yield* svc.runs.claimAcross(bot, 'pq', key));
     // (taken on this channel: one where it isn't, if any)
     const other = taken ? this.freeChannel('pq', key) : null;

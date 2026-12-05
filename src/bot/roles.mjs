@@ -405,6 +405,16 @@ export class Helper extends Orders(BossFighting(Shopping(Fighting(TownBrain)))) 
    */
   *lookForPq(want) {
     const bot = this.bot, info = pqByKey(want.key).info;
+    // (where to call: the channel of a leader who asked it along, else channel 1, where most look for a party and so
+    // most are found; once a seek, as a crowd there or someone's word may send it on from there)
+    if (this.chFor !== want.until) {
+      this.chFor = want.until;
+      const home = Number.isInteger(want.channel) ? want.channel : 0;
+      if (bot.channel !== home && home < (bot.service?.channelCount || 1)) {
+        yield* this.toChannel(home, Number.isInteger(want.channel) ? `the party it was asked along to is on channel ${home + 1}` : `most look for ${an(info.short)} party on channel 1`);
+        this.atNpc = null;
+      }
+    }
     if (this.map.id !== info.recruit) {
       this.atNpc = null;
       bot.setActivity(`going to ${mapName(info.recruit)} for ${an(info.short)}`);

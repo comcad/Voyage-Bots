@@ -469,6 +469,8 @@ export class Bot {
       const s = Math.min(left, 1 / 30);
       left -= s;
       const inp = this.avoidDeadly(this.brain?.tick?.(s) || {});
+      // (its plan may have taken it out of the game, or onto another map being loaded: no body to move then)
+      if (!this.body) break;
       if (inp.portal) { this.useInnerPortal(inp.portal); continue; }
       this.body.step(s, inp);
     }
@@ -484,7 +486,7 @@ export class Bot {
    */
   avoidDeadly(inp) {
     const b = this.body;
-    if (inp.portal) return inp;
+    if (!b || inp.portal) return inp;
     // (by the gap between its body and ours: a big one reaches far past where it stands)
     const me = { left: b.x - 12, right: b.x + 12, top: b.y - 60, bottom: b.y };
     for (const m of this.mobs.values()) {

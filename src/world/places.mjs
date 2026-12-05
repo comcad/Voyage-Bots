@@ -1,9 +1,10 @@
 /**
  * A place someone names in chat ("henesys hunting ground", "kc", "the ant tunnel") as a map: the one whose name fits
- * the words best among those a bot can walk to from where it is, never through a map left out.
+ * the words best among those a bot can get to from where it is (on foot, or by ship), never through a map left out.
  */
 import { allMapNames, getMap } from './maps.mjs';
 import { routeBetween } from './route.mjs';
+import { voyage } from './ships.mjs';
 
 /** What players call places for short. */
 const ALIASES = {
@@ -40,11 +41,12 @@ export function findPlace(name, from, avoid = [], { training = false } = {}) {
   scored.sort((a, b) => b.score - a.score);
   let best = null;
   for (const c of scored.slice(0, 12)) {
-    const route = routeBetween(from, c.id, [...skip]);
-    if (!route) continue;
+    // (on foot, or over the sea by ship, a little behind one as good on this side)
+    const route = routeBetween(from, c.id, [...skip]), over = !route && voyage(from, c.id, { avoid: [...skip] });
+    if (!route && !over) continue;
     const map = training ? getMap(c.id) : null;
     const hunt = map && map.mobSpawns.filter((s) => !s.hide).length >= 5 ? 1.5 : 0;
-    const score = c.score + hunt - route.length * 0.05;
+    const score = c.score + hunt - (route ? route.length * 0.05 : 1 + over.length * 0.5);
     if (!best || score > best.score) best = { id: c.id, score };
   }
   return best?.id ?? null;

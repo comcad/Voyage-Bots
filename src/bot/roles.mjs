@@ -15,7 +15,8 @@ import { ShopKeeping } from './pshop.mjs';
 import { HiredMerchanting } from './hired.mjs';
 import { mapName } from '../world/maps.mjs';
 import { routeBetween } from '../world/route.mjs';
-import { townOf, townsFrom, trainingMaps } from '../world/training.mjs';
+import { townOf, townsFrom, trainingMaps, TOWNS } from '../world/training.mjs';
+import { voyage } from '../world/ships.mjs';
 import { BossFighting } from './hunting.mjs';
 import { Leading } from './leading.mjs';
 import { bossByKey } from '../world/bosses.mjs';
@@ -247,8 +248,17 @@ export class Townsperson extends Orders(Questing(Shopping(Fighting(TownBrain))))
     if (!this.map.town || Date.now() < (d.townSince || 0) + (d.stayFor || 30) * 60000) return false;
     const keepOut = this.keepAway(), level = bot.stats.level || d.level || 1;
     // (not one whose way there leads through monsters that could take it down in a few touches)
-    const safe = (to) => (routeBetween(this.map.id, to, keepOut, 40, d.fmFrom) || []).every((h) => h.portal.tm === to || !this.risky(h.portal.tm));
-    const towns = townsFrom(this.map.id, keepOut, d.fmFrom).filter((t) => t.id !== this.map.id && safe(t.id));
+    const safe = (to, from = this.map.id) => (routeBetween(from, to, keepOut, 40, from === this.map.id ? d.fmFrom : null) || []).every((h) => h.portal.tm === to || !this.risky(h.portal.tm));
+    let towns = townsFrom(this.map.id, keepOut, d.fmFrom).filter((t) => t.id !== this.map.id && safe(t.id));
+    // (now and then, with mesos to spare, one over the sea: a ship (or two) away, counted as a long walk)
+    if ((bot.meso || 0) > 40000 && chance(0.3)) {
+      const near = new Set(towns.map((t) => t.id));
+      for (const t of TOWNS) {
+        if (t === this.map.id || near.has(t)) continue;
+        const plan = voyage(this.map.id, t, { avoid: keepOut, level, meso: (bot.meso || 0) / 3, has: (id) => bot.count(id) > 0, fmExit: d.fmFrom });
+        if (plan && safe(t, plan[plan.length - 1].to)) towns.push({ id: t, hops: 12 * plan.length });
+      }
+    }
     if (!towns.length) return false;
     const weight = towns.map((t) => (trainingMaps(level, t.id, keepOut).length ? 2 : 1) / (1 + t.hops / 8));
     let r = Math.random() * weight.reduce((a, b) => a + b, 0), to = towns[0];

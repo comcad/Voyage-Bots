@@ -5,7 +5,8 @@
  * helper in their own files.
  */
 import { navFor } from '../world/nav.mjs';
-import { getMap } from '../world/maps.mjs';
+import { getMap, mapName } from '../world/maps.mjs';
+import { voyage, canWalk, gateTo } from '../world/ships.mjs';
 import { mobKind } from '../world/mobs.mjs';
 import { line, answer, asks, proposes, typingDelay, nameIn, TALK_X } from './chat.mjs';
 import { stockValue } from './market.mjs';
@@ -73,9 +74,13 @@ export class Brain {
     if (w.state === 'walking') w.stop();
     return w.state === 'arrived';
   }
-  /** Goes to another map through its portals, walking to each and taking it. True once there. */
+  /**
+   * Goes to another map through its portals, walking to each and taking it; over the sea by ship (voyage) where there
+   * is no way on foot. True once there.
+   */
   *travel(target, avoid = this.settings.keepOut || []) {
     target = Number(target);
+    const keep = this.keepPlan;
     this.keepPlan = true;
     try {
       // (maps it keeps dying on: round them for a while, where there is another way)
@@ -88,6 +93,11 @@ export class Brain {
           const exit = portalIndex().get(FM_ENTRANCE)?.find((p) => p.script === 'market00');
           route = this.map.id === FM_ENTRANCE ? (exit ? [{ map: FM_ENTRANCE, portal: exit }] : null) : routeBetween(this.map.id, FM_ENTRANCE);
         }
+        // (no way on foot: over the sea, by the ships, rides and gates it can pay for)
+        if (!route?.length && !this.voyaging) {
+          const went = yield* this.voyage(target, [...avoid, ...shy]);
+          if (went !== null) return went;
+        }
         if (!route?.length) {
           const kept = shy.length && routeBetween(this.map.id, target, avoid.filter((m) => m !== target), 40, this.bot.def.fmFrom);
           this.bot.log(kept ? `not going through ${shy.map((m) => getMap(m)?.name || m).join(', ')} again for now` : `no way from ${this.map.name} to map ${target}`, 'warn');
@@ -98,7 +108,110 @@ export class Brain {
         if (!(yield* this.takePortal(route[0].portal.pn))) return false;
       }
       return this.map.id === target;
-    } finally { this.keepPlan = false; }
+    } finally { this.keepPlan = keep; }
+  }
+
+  /**
+   * Over the sea to a map it can't walk to: the ships, rides and gates `voyage` (ships.mjs) plans, each in turn, then on
+   * foot to the map. null when there is no such way it can pay for; else whether it got there.
+   */
+  *voyage(target, avoid = this.keepAway()) {
+    const bot = this.bot;
+    const plan = voyage(this.map.id, target, { avoid, level: bot.stats.level || 1, meso: Math.max(0, (bot.meso || 0) - 500), has: (id) => bot.count(id) > 0, fmExit: bot.def.fmFrom });
+    if (!plan) return null;
+    const keep = this.keepPlan;
+    this.voyaging = true; this.keepPlan = true;
+    try {
+      bot.log(`off to ${mapName(target)} over the sea: ${plan.map((h) => h.leg.name).join(', then ')}`);
+      for (const h of plan) {
+        const ok = h.kind === 'ship' ? yield* this.sail(h.leg) : h.kind === 'ride' ? yield* this.hire(h.leg) : yield* this.askThrough(h.leg);
+        if (!ok) return false;
+      }
+      return this.map.id === target || (yield* this.travel(target, avoid));
+    } finally { this.voyaging = false; this.keepPlan = keep; }
+  }
+  /** To a map on this side of the sea: on foot, or through one of the gates (Orbis's platforms). */
+  *reachVia(m) {
+    if (this.map.id === m) return true;
+    const avoid = this.keepAway(), fmExit = this.bot.def.fmFrom;
+    if (canWalk(this.map.id, m, avoid, fmExit)) return yield* this.travel(m, avoid);
+    const g = gateTo(this.map.id, m, { avoid, level: this.bot.stats.level || 1, fmExit });
+    return !!g && (yield* this.askThrough(g)) && (yield* this.travel(m, avoid));
+  }
+  /**
+   * Talks an NPC's script through: next on its pages, yes to its questions, `pick` on a menu (its number, or a pattern
+   * its text fits; none ends the talk). False when it couldn't get to them.
+   */
+  *talkThrough(npcId, pick) {
+    let page = yield* this.talkTo(npcId);
+    if (!page) return false;
+    for (let i = 0; page && i < 16; i++) {
+      if (page.type === 4) {
+        const opts = [...String(page.text || '').matchAll(/#L(\d+)#(.*?)(?=#l|#L|\r|\n|$)/g)].map((m) => ({ n: Number(m[1]), text: m[2] }));
+        const o = pick instanceof RegExp ? opts.find((x) => pick.test(x.text)) : opts.find((x) => x.n === pick);
+        if (!o) { yield* this.answer(page, 0); return true; }
+        page = yield* this.answer(page, 1, o.n);
+      } else if (page.type === 2 || page.type === 3) { yield* this.answer(page, 0); return true; }
+      else page = yield* this.answer(page, 1);
+    }
+    return true;
+  }
+  /**
+   * A ship: the ticket (bought where it is sold, if it has none), to the deck, asked aboard until the gate lets it on
+   * (it opens a while before each sailing), into the cabin once under way if there is one, and the ride to its end.
+   */
+  *sail(s) {
+    const bot = this.bot;
+    if (bot.count(s.ticket) < 1) {
+      if ((bot.meso || 0) < s.cost + 200) { bot.log(`not enough mesos for ${s.name} (${s.cost})`, 'warn'); return false; }
+      bot.setActivity(`buying a ticket for ${s.name}`);
+      if (!(yield* this.reachVia(s.seller[0]))) return false;
+      yield* this.wait(rand(1, 3));
+      yield* this.talkThrough(s.seller[1], s.seller[2]);
+      for (let t = 0; t < 4 && bot.count(s.ticket) < 1; t++) yield* this.wait(1);
+      if (bot.count(s.ticket) < 1) { bot.log(`couldn't buy a ticket for ${s.name}`, 'warn'); return false; }
+    }
+    if (!(yield* this.reachVia(s.board[0]))) return false;
+    const station = this.map.id;
+    for (let tries = 0; tries < 40 && this.map.id === station && bot.state === 'online'; tries++) {
+      bot.setActivity(`waiting for ${s.name}`);
+      yield* this.talkThrough(s.board[1], s.board[2]);
+      for (let t = 0; t < 4 && this.map.id === station; t++) yield* this.wait(1);
+      if (this.map.id === station) yield* this.wait(rand(25, 35));
+    }
+    if (this.map.id === station) { bot.log(`couldn't get on ${s.name}`, 'warn'); return false; }
+    bot.log(`on ${s.name}`);
+    for (let t = 0; t < 1500 && this.map.id !== s.to && bot.state === 'online';) {
+      bot.setActivity(`on ${s.name}`);
+      const cabin = s.cabins?.[this.map.id];
+      if (cabin) yield* this.travel(cabin);
+      yield* this.wait(2); t += 2;
+    }
+    if (this.map.id !== s.to) bot.log(`${s.name} didn't get it there`, 'warn');
+    return this.map.id === s.to;
+  }
+  /** A ride paid on the spot (the crane, the dolphin, the camel): to its keeper, the fare, and the ride to its end. */
+  *hire(r) {
+    const bot = this.bot;
+    if ((bot.meso || 0) < r.cost + 200) { bot.log(`not enough mesos for ${r.name} (${r.cost})`, 'warn'); return false; }
+    if (!(yield* this.reachVia(r.at))) return false;
+    bot.setActivity(`taking ${r.name}`);
+    yield* this.wait(rand(1, 3));
+    yield* this.talkThrough(r.npc, r.pick);
+    for (let t = 0; t < 120 && this.map.id !== r.to && bot.state === 'online';) { yield* this.wait(2); t += 2; }
+    if (this.map.id !== r.to) bot.log(`${r.name} didn't take it`, 'warn');
+    return this.map.id === r.to;
+  }
+  /** Someone who takes it on where no portal goes (Orbis's platform usher): to them, their menu's choice, and over. */
+  *askThrough(g) {
+    const bot = this.bot;
+    if (this.map.id !== g.at && !(yield* this.travel(g.at))) return false;
+    bot.setActivity(`asking ${g.name} to take it on`);
+    yield* this.wait(rand(1, 2.5));
+    yield* this.talkThrough(g.npc, g.pick);
+    for (let t = 0; t < 6 && this.map.id !== g.to; t++) yield* this.wait(1);
+    if (this.map.id !== g.to) bot.log(`${g.name} didn't take it on`, 'warn');
+    return this.map.id === g.to;
   }
   /** The maps it keeps dying on, kept away from for now (Bot.diedHere). */
   shyOf() { const now = Date.now(); return Object.entries(this.bot.def.avoidMaps || {}).filter(([, until]) => until > now).map(([m]) => Number(m)); }

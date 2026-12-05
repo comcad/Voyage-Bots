@@ -5,6 +5,12 @@
  * every ladder and rope both ways (and from one rope across to the next), and in water a swim to the platforms near. A route is then the quickest chain of those, walking along platforms between them.
  * Built once per map and kept.
  */
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { Worker } from 'node:worker_threads';
+import { config } from '../config.mjs';
 import { PHYS } from './physics.mjs';
 import { Body } from './body.mjs';
 import { swimKeys } from './swim.mjs';
@@ -34,14 +40,15 @@ function platforms(fh) {
 
 export class NavGraph {
   /** `move`: the speed and jump (1 = 100%) of the body the ways are tried with: a higher jump finds more of them. */
-  constructor(map, move = { speed: 1, jump: 1 }) {
+  constructor(map, move = { speed: 1, jump: 1 }, edges = null) {
     this.map = map;
     this.move = move;
     const p = platforms(map.fh);
     this.platformOf = p.of;
     this.platforms = p.list;
     this.edges = [];      // { from, fx, to, tx, kind, dir, cost, ladder? }
-    this.build();
+    // (found before and kept: taken as they are)
+    if (edges) { this.edges = edges; this.edges.forEach((e, i) => { e.idx = i; }); } else this.build();
     this.out = this.platforms.map(() => []);
     for (const e of this.edges) this.out[e.from].push(e);
   }
@@ -378,14 +385,65 @@ export class NavGraph {
   }
 }
 
+/**
+ * The ways round a map are found by trying every move with the physics: up to a few seconds for a big map, and all
+ * the bots stand still meanwhile (it runs where they all do). So they are kept on disk, in a folder of their own for
+ * this code and the physics' (a change to either finds them again), and the maps around the towns are found ahead
+ * in the background (warmNav).
+ */
+const CODE = (() => {
+  const h = crypto.createHash('sha1');
+  for (const f of ['nav.mjs', 'body.mjs', 'physics.mjs', 'swim.mjs', 'maps.mjs']) { try { h.update(fs.readFileSync(fileURLToPath(new URL(f, import.meta.url)))); } catch { /* none */ } }
+  return h.digest('hex').slice(0, 10);
+})();
+const navDir = () => path.join(config.data, 'cache', `nav-${CODE}`);
+const navFile = (id, speed, jump) => path.join(navDir(), `${id}_${speed}_${jump}.json`);
+/** Speed and jump in tenths, down (a body a little faster than the one the ways were found for takes them as well). */
+const tenth = (v) => Math.max(0.5, Math.floor((v ?? 1) * 10 + 1e-6) / 10);
+
 const graphs = new Map();
 /**
- * The ways round a map for a body of this speed and jump (`who`: a Body, or { speed, jump }; 100% each when left out),
- * built the first time they are asked for and kept.
+ * The ways round a map for a body of this speed and jump (`who`: a Body, or { speed, jump }; 100% each when left out):
+ * kept once found, from the disk when they were found before, else found now (and kept there too).
  */
 export function navFor(map, who = null) {
-  const speed = Math.round((who?.speed ?? 1) * 100) / 100, jump = Math.round((who?.jump ?? 1) * 100) / 100;
+  const speed = tenth(who?.speed), jump = tenth(who?.jump);
   const key = `${map.id}:${speed}:${jump}`;
-  if (!graphs.has(key)) graphs.set(key, new NavGraph(map, { speed, jump }));
-  return graphs.get(key);
+  let g = graphs.get(key);
+  if (g) return g;
+  const file = navFile(map.id, speed, jump);
+  try { g = new NavGraph(map, { speed, jump }, JSON.parse(fs.readFileSync(file, 'utf8'))); } catch { g = null; }
+  if (!g) {
+    const t0 = Date.now();
+    g = new NavGraph(map, { speed, jump });
+    const ms = Date.now() - t0;
+    if (ms > 200 && !process.env.VB_NAV_WORKER) console.warn(`[nav] ${map.id} (${speed}/${jump}) found in ${ms} ms`);
+    keep(file, g.edges);
+  }
+  graphs.set(key, g);
+  return g;
+}
+function keep(file, edges) {
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(edges.map(({ fails, failAt, idx, ...e }) => e)));
+    fs.renameSync(tmp, file);
+  } catch { /* kept in memory only */ }
+}
+
+/**
+ * The ways round these maps (100% speed and jump) found ahead, in a thread of their own, for those not on the disk
+ * yet; the folders older code left are cleared. Done once at start.
+ */
+export function warmNav(ids) {
+  try {
+    for (const d of fs.readdirSync(path.join(config.data, 'cache'))) if (/^nav-[0-9a-f]+$/.test(d) && d !== `nav-${CODE}`) fs.rmSync(path.join(config.data, 'cache', d), { recursive: true, force: true });
+  } catch { /* no cache folder yet */ }
+  const todo = ids.filter((id) => !fs.existsSync(navFile(id, 1, 1)));
+  if (!todo.length) return null;
+  const w = new Worker(new URL('./navwarm.mjs', import.meta.url), { workerData: { ids: todo }, env: { ...process.env, VB_NAV_WORKER: '1' } });
+  w.on('error', (e) => console.warn(`[nav] the background finding stopped: ${e.message}`));
+  w.unref();
+  return todo.length;
 }

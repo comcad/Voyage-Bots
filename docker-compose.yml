@@ -25,3 +25,6 @@ services:
       # The bots, their settings, and caches built from the assets (never committed)
       - ./data:/app/data
     restart: unless-stopped
+    # stopping, every bot is logged out cleanly, a few at a time (most of a minute for a few hundred): not cut off
+    # after Docker's usual ten seconds, which can leave accounts marked as logged in on the game server
+    stop_grace_period: 3m

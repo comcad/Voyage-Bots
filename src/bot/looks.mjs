@@ -119,7 +119,8 @@ export const classOf = (job) => (job === 0 ? 'beginner' : ['beginner', 'warrior'
 const JOB_NAMES = { 0: 'Beginner', 100: 'Warrior', 110: 'Fighter', 111: 'Crusader', 120: 'Page', 121: 'White Knight', 130: 'Spearman', 131: 'Dragon Knight',
   200: 'Magician', 210: 'Wizard (F/P)', 211: 'Mage (F/P)', 220: 'Wizard (I/L)', 221: 'Mage (I/L)', 230: 'Cleric', 231: 'Priest', 300: 'Bowman', 310: 'Hunter', 311: 'Ranger',
   320: 'Crossbowman', 321: 'Sniper', 400: 'Thief', 410: 'Assassin', 411: 'Hermit', 420: 'Bandit', 421: 'Chief Bandit', 500: 'Pirate', 510: 'Brawler', 511: 'Marauder',
-  520: 'Gunslinger', 521: 'Outlaw' };
+  520: 'Gunslinger', 521: 'Outlaw', 112: 'Hero', 122: 'Paladin', 132: 'Dark Knight', 212: 'Arch Mage (F/P)', 222: 'Arch Mage (I/L)',
+  232: 'Bishop', 312: 'Bowmaster', 322: 'Marksman', 412: 'Night Lord', 422: 'Shadower', 512: 'Buccaneer', 522: 'Corsair' };
 export const jobName = (job) => JOB_NAMES[job] || `Job ${job}`;
 
 /** The job a character of this class has at this level (a branch picked at random, or the one given). */

@@ -33,8 +33,11 @@ export const Leading = (Base) => class extends Base {
   /** Someone on the map answered the call ("me", "inv pls", "can i join"): a person of the run's level is invited. */
   answered(m) {
     const o = this.bot.others.get(m.id), run = this.run;
-    if (!o || o.bot || !run || Date.now() - (this.lastCall || 0) > 3 * MIN) return;
-    if (!/^\s*(me+|meee*|\+1|inv|invite|join|can i (join|come)|i('ll| will) (go|join|come)|me pls|me please)\b|\b(inv|invite) me\b|\bcan i join\b/i.test(m.text)) return;
+    if (!o || o.bot || !run) return;
+    // ("J>KPQ@@@@": someone looking for that party quest's party, whenever they say it)
+    const j = /^\s*j\s*>\s*([a-z]+)/i.exec(m.text);
+    const wants = j ? j[1].toLowerCase() === String(run.short).toLowerCase() : Date.now() - (this.lastCall || 0) <= 3 * MIN && /^\s*(me+|meee*|\+1|inv|invite|join|can i (join|come)|i('ll| will) (go|join|come)|me pls|me please)\b|\b(inv|invite) me\b|\bcan i join\b/i.test(m.text);
+    if (!wants) return;
     if (o.level && (o.level < run.levels[0] || o.level > run.levels[1])) { this.speak(`sorry ${run.short} is ${run.levels[0]}-${run.levels[1]}`); return; }
     (this.joiners ??= new Set()).add(o.name.toLowerCase());
     this.bot.log(`${o.name} answered the call`);
@@ -122,7 +125,8 @@ export const Leading = (Base) => class extends Base {
       // bots asked along, a few at a time, as many as there is still room for
       if (now - lastAsk > 20000) {
         lastAsk = now;
-        const coming = [...run.joined].filter((id) => !party.some((m) => m.id === svc.bots.get(id)?.charId)).length;
+        const coming = [...run.joined].filter((id) => !party.some((m) => m.id === svc.bots.get(id)?.charId)).length
+          + (run.kind === 'pq' ? svc.runs.seekers(run.key, run.channel).filter((b) => !run.joined.has(b.id)).length : 0);
         const room = want - here.length - coming - (this.joiners?.size || 0);
         if (room > 0) svc.runs.recruit(run, Math.min(room, 3), bot);
       }
@@ -130,9 +134,12 @@ export const Leading = (Base) => class extends Base {
       for (const o of bot.others.values()) {
         if (party.some((m) => m.id === o.id) || now - (invited.get(o.id) || 0) < 20000) continue;
         const b = botOf(this, o.id);
-        if (!(b ? run.joined.has(b.id) : this.joiners?.has(o.name.toLowerCase()))) continue;
+        // (bots going along, bots calling J> for this party quest here, and people who answered or called)
+        const seeker = !!b && run.kind === 'pq' && svc.runs.seeking(b, run.key);
+        if (!(b ? run.joined.has(b.id) || seeker : this.joiners?.has(o.name.toLowerCase()))) continue;
         if (!seen.has(o.id)) seen.set(o.id, now + rand(2, 7) * 1000);
         if (now < seen.get(o.id)) continue;
+        if (seeker && !run.joined.has(b.id)) svc.runs.join(b, run);
         invited.set(o.id, now);
         bot.ch?.partyInvite(o.name);
         bot.log(`invited ${o.name}`);

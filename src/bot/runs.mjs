@@ -170,6 +170,30 @@ export class RunBoard {
    * Asks bots along until the run has `want` of them: each one asked weighs it (a helper waiting for a party always
    * goes; one out hunting or about town, often enough). Those who say yes are on their way. Returns how many said yes.
    */
+  /** A party quest of its level for a bot to go looking for (one whose levels it is in), or null. */
+  pqToSeek(bot) {
+    const lv = bot.stats.level || bot.def.level || 1;
+    const fits = allPqs().filter((q) => lv >= q.info.levels[0] && lv <= q.info.levels[1]);
+    return fits.length ? fits[Math.floor(Math.random() * fits.length)].info.key : null;
+  }
+  /**
+   * A bot that wants to go on a party quest: off to its NPC, to stand there calling "J>KPQ@@@@@@@@" now and then until
+   * someone invites it (a person, or a bot getting one up), for `minutes` at most (roles.mjs, Helper).
+   */
+  seek(bot, key, minutes = 40, why = null) {
+    const svc = this.service, d = bot.def, q = pqByKey(key);
+    if (!q) return false;
+    d.lookingFor = { key, until: Date.now() + minutes * MIN };
+    const said = why || `wants to do ${an(q.info.short)}: off to stand by its NPC`;
+    if (d.role !== 'helper') svc.switchRole(bot, 'helper', minutes + 5, said);
+    else bot.log(said);
+    svc.store.save();
+    return true;
+  }
+  /** Is the bot looking for a party for this party quest (at its NPC or on its way), and in none yet? */
+  seeking(bot, key) { const l = bot.def.lookingFor; return !!(l && l.key === key && Date.now() < l.until && !bot.party); }
+  /** The bots on this channel looking for a party for this party quest. */
+  seekers(key, channel) { return [...this.service.bots.values()].filter((b) => b.state === 'online' && b.channel === channel && this.seeking(b, key)); }
   recruit(run, want, leader) {
     const spec = { levels: run.levels, meet: run.meet };
     let yes = 0;
@@ -179,6 +203,8 @@ export class RunBoard {
       run.asked.add(b.id);
       const keen = b.def.role === 'helper' ? 1 : b.def.role === 'grinder' ? 0.6 : 0.4;
       if (Date.now() - (b.def.lastRun || 0) < 30 * MIN || Math.random() > keen) { b.log(`passed on ${run.leaderName}'s ${run.name}`); continue; }
+      // (a party quest: off to its NPC to call for a party there, where the leader, or anyone, can invite it)
+      if (run.kind === 'pq') { if (!this.seeking(b, run.key)) this.seek(b, run.key, 40); yes++; continue; }
       this.join(b, run);
       yes++;
     }

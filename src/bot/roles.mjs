@@ -6,7 +6,7 @@
 import { Brain, TownBrain, rand, chance, pick } from './brain.mjs';
 import { GrindBrain, Fighting } from './grind.mjs';
 import { line, asks } from './chat.mjs';
-import { pqFor } from '../pq/index.mjs';
+import { pqFor, pqByKey } from '../pq/index.mjs';
 import { findPlace } from '../world/places.mjs';
 import { Questing } from './questing.mjs';
 import { Shopping } from './shop.mjs';
@@ -20,6 +20,7 @@ import { voyage } from '../world/ships.mjs';
 import { BossFighting } from './hunting.mjs';
 import { Leading } from './leading.mjs';
 import { bossByKey } from '../world/bosses.mjs';
+import { an } from './runs.mjs';
 import '../pq/kpq.mjs';
 import '../pq/lpq.mjs';
 import '../pq/opq.mjs';
@@ -282,8 +283,52 @@ export class Helper extends Orders(BossFighting(Shopping(Fighting(TownBrain)))) 
     const run = this.bot.def.joinRun;
     if (run && Date.now() < run.until && run.leader.toLowerCase() === String(name).toLowerCase()) return true;
     const allow = this.bot.def.helpWith || 'anyone';
+    const named = allow === 'anyone' || String(allow).toLowerCase().split(/[\s,]+/).includes(name.toLowerCase());
+    // (calling J> at a party quest's NPC: whoever invites it, a bot getting one up or a person it may help)
+    if (this.seeking()) return named || !!this.bot.service?.isBotName?.(name);
     if (this.bot.service?.isBotName?.(name)) return false;
-    return allow === 'anyone' || String(allow).toLowerCase().split(/[\s,]+/).includes(name.toLowerCase());
+    return named;
+  }
+
+  /** The party quest it is looking for a party for (d.lookingFor), still wanted and not in a party, or null. */
+  seeking() {
+    const l = this.bot.def.lookingFor;
+    return l && Date.now() < l.until && !this.bot.party && pqByKey(l.key) ? l : null;
+  }
+  /** No longer looking (`why` for its log); not again for a while. */
+  stopSeeking(why) {
+    const d = this.bot.def;
+    this.atNpc = null;
+    if (!d.lookingFor) return;
+    delete d.lookingFor;
+    d.lastLook = Date.now();
+    if (why) this.bot.log(`stopped looking for a party quest: ${why}`);
+    this.bot.service?.store?.save?.();
+  }
+  /**
+   * Looking for a party quest's party, as players do: to its NPC, standing in front of it, "J>KPQ@@@@@@@@" now and then,
+   * until someone invites it (the invite is taken, acceptsInvite) or it has waited long enough.
+   */
+  *lookForPq(want) {
+    const bot = this.bot, info = pqByKey(want.key).info;
+    if (this.map.id !== info.recruit) {
+      this.atNpc = null;
+      bot.setActivity(`going to ${mapName(info.recruit)} for ${an(info.short)}`);
+      if (!(yield* this.travel(info.recruit))) { this.stopSeeking(`no way to ${mapName(info.recruit)}`); yield* this.wait(5); return; }
+    }
+    const npc = [...bot.npcs.values()].find((n) => n.id === info.npc);
+    if (npc && this.atNpc !== want.key) {
+      // (a step or two to one side of it, as people stand about there)
+      const s = this.reachableNear(npc.x + rand(-70, 70), npc.y) || this.spotNear(npc.x, npc.y, 90);
+      if (s) yield* this.walk(s.x, s.y, 15, 60);
+      yield* this.face(npc.x);
+      this.atNpc = want.key;
+      this.lastJCall = 0;
+    }
+    bot.setActivity(`looking for ${an(info.short)} party`);
+    if (Date.now() - (this.lastJCall || 0) > rand(30, 70) * 1000) { this.lastJCall = Date.now(); bot.say(`J>${info.short}@@@@@@@@`); }
+    for (let t = 0; t < 6 && !this.leader();) t += yield {};
+    if (Date.now() > want.until && !this.leader()) this.stopSeeking('nobody asked it along');
   }
 
   async request(from, text, kind) {
@@ -323,6 +368,16 @@ export class Helper extends Orders(BossFighting(Shopping(Fighting(TownBrain)))) 
         // going along on a bots' run: to where the party meets, for the leader's invite
         const run = this.myRun();
         if (run) { yield* this.goToRun(run); continue; }
+        // wanting a party quest (asked along, or a helper by trade whose level one fits): at its NPC calling for a party
+        const d = bot.def, svc = bot.service;
+        if (!this.seeking() && d.lookingFor) this.stopSeeking(d.lookingFor.until <= Date.now() ? 'nobody asked it along' : null);
+        if (!this.seeking() && (d.baseRole || d.role) === 'helper' && svc?.runs && Date.now() - (d.lastLook || 0) > (this.lookGap ??= rand(8, 20)) * 60000 && Date.now() - (d.lastRun || 0) > 20 * 60000) {
+          this.lookGap = null;
+          const key = svc.runs.pqToSeek(bot);
+          if (key) svc.runs.seek(bot, key, rand(25, 45));
+        }
+        const want = this.seeking();
+        if (want) { yield* this.lookForPq(want); continue; }
         // (out on a map with monsters, as after a boss hunt: back to its town to wait, as it doesn't hunt meanwhile)
         if (this.map.mobSpawns.length && !this.map.town && this.map.returnMap !== this.map.id) {
           bot.setActivity('back to town');
@@ -338,6 +393,8 @@ export class Helper extends Orders(BossFighting(Shopping(Fighting(TownBrain)))) 
         bot.walker?.stop();
         continue;
       }
+      // (in a party now: no longer looking)
+      if (bot.def.lookingFor) this.stopSeeking(null);
       // (a party whose leader is offline - one left from long ago - left after a minute, as a player would)
       if (this.leaderOffline()) { bot.log(`left ${lead.name}'s party: they are offline`); bot.ch?.partyLeave(); this.offlineSince = 0; yield* this.wait(2); continue; }
       // in a party: a party quest's stage when we are in one, a boss hunt's boss when it is here, else with the leader

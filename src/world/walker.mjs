@@ -111,7 +111,9 @@ export class Walker {
     }
     if (this.phase === 'approach') {
       if (!b.fh) return {};
-      if (this.nav.platformAt(b.fh) !== e.from) { this.path = null; return on(); }
+      // (off the platform before getting to the way's start: slid off a small icy ledge, say. That counts against the
+      // way, so a route that keeps doing it gives way to another)
+      if (this.nav.platformAt(b.fh) !== e.from) { this.nav.failed(e); this.path = null; return on(); }
       // a jump to the side on the move, as a player jumps without stopping: as soon as one from here, at this speed,
       // lands where the way leads (walking its way, or standing)
       if ((e.kind === 'jump' && e.dir) || e.kind === 'run') {

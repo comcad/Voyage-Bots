@@ -192,7 +192,8 @@ async function api(service, req, res, url) {
       if (b.maxOnline !== undefined) s.maxOnline = Math.max(0, Math.min(500, Math.round(Number(b.maxOnline) || 0)));
       if (b.busy !== undefined) s.busy = Math.max(0.2, Math.min(2, Number(b.busy) || 1));
       if (b.dailyLife !== undefined) s.dailyLife = !!b.dailyLife;
-      if (b.quietHours) s.quietHours = { on: !!b.quietHours.on, from: Math.max(0, Math.min(23, Math.round(Number(b.quietHours.from) || 0))), to: Math.max(0, Math.min(23, Math.round(Number(b.quietHours.to) || 0))) };
+      if (Array.isArray(b.keepOut)) s.keepOut = [...new Set(b.keepOut.map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 50);
+      if (b.quietHours) s.quietHours ={ on: !!b.quietHours.on, from: Math.max(0, Math.min(23, Math.round(Number(b.quietHours.from) || 0))), to: Math.max(0, Math.min(23, Math.round(Number(b.quietHours.to) || 0))) };
       service.store.save();
       service.log('settings changed');
       send(res, 200, s);

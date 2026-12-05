@@ -431,6 +431,21 @@ export class Helper extends Orders(BossFighting(Shopping(Fighting(TownBrain)))) 
     const l = this.bot.def.lookingFor;
     return l && Date.now() < l.until && !this.bot.party && pqByKey(l.key) ? l : null;
   }
+  /**
+   * Where to wait for a party quest's party: along the floor people wait on there (info.waitAt { x1, x2, y }), or about
+   * its NPC; of a few spots tried, the one furthest from everyone else there, so those waiting spread out.
+   */
+  waitSpot(info, npc) {
+    const a = info.waitAt, others = [...this.bot.others.values()];
+    let best = null, bestGap = -1;
+    for (let i = 0; i < 12; i++) {
+      const s = a ? this.reachableNear(rand(a.x1, a.x2), a.y) : this.reachableNear(npc.x + rand(-220, 220), npc.y);
+      if (!s || (a && Math.abs(s.y - a.y) > 20)) continue;
+      const gap = others.reduce((g, o) => Math.min(g, Math.abs(o.x - s.x) + Math.abs(o.y - s.y) * 2), 9999);
+      if (gap > bestGap) { bestGap = gap; best = s; }
+    }
+    return best || this.spotNear(npc.x, npc.y, 90);
+  }
   /** No longer looking (`why` for its log); not again for a while. */
   stopSeeking(why) {
     const d = this.bot.def;
@@ -464,12 +479,18 @@ export class Helper extends Orders(BossFighting(Shopping(Fighting(TownBrain)))) 
     }
     const npc = [...bot.npcs.values()].find((n) => n.id === info.npc);
     if (npc && this.atNpc !== want.key) {
-      // (a step or two to one side of it, as people stand about there)
-      const s = this.reachableNear(npc.x + rand(-70, 70), npc.y) || this.spotNear(npc.x, npc.y, 90);
+      // (somewhere about it to wait, apart from the others waiting, as people stand about there)
+      const s = this.waitSpot(info, npc);
       if (s) yield* this.walk(s.x, s.y, 15, 60);
       yield* this.face(npc.x);
       this.atNpc = want.key;
       this.lastJCall = 0;
+      this.shiftAt = Date.now() + rand(90, 240) * 1000;
+    } else if (npc && Date.now() > (this.shiftAt || 0)) {
+      // (a few steps to somewhere else along there now and then, as a person waiting does)
+      this.shiftAt = Date.now() + rand(90, 240) * 1000;
+      const s = this.waitSpot(info, npc);
+      if (s && Math.abs(s.x - this.body.x) > 40) { yield* this.walk(s.x, s.y, 15, 30); yield* this.face(npc.x); }
     }
     // (invited while on its way or walking up: no call)
     if (bot.party || !this.seeking()) return;

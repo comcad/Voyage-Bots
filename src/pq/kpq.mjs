@@ -34,7 +34,8 @@ const kpq = {
   name: 'Kerning PQ',
   // (bots get four together, though three may go in: with three the leader would have to hold a rope or a platform
   // too, and check with Cloto from there)
-  info: { key: 'kpq', name: 'Kerning PQ', short: 'KPQ', levels: [21, 30], party: [4, 4], recruit: 103000000, npc: LAKELIS, auto: true },
+  // (waitAt: the floor in front of the sewer pipes, below Lakelis, where those looking for a party wait about)
+  info: { key: 'kpq', name: 'Kerning PQ', short: 'KPQ', levels: [21, 30], party: [4, 4], recruit: 103000000, npc: LAKELIS, auto: true, waitAt: { x1: -1020, x2: -690, y: 486 } },
   stageOf(mapId) { const s = STAGES[mapId]; return s ? { quest: 'kpq', stage: s } : null; },
 
   /**

@@ -7,7 +7,9 @@ import { itemInfo } from '../world/items.mjs';
 import { notePrice } from '../world/prices.mjs';
 import { townsFrom } from '../world/training.mjs';
 import { storeItems, storeKeepers } from '../world/stores.mjs';
-import { keeps as marketKeeps, noteSold } from './market.mjs';
+import { keeps as marketKeeps, noteSold, isFm } from './market.mjs';
+import { priceOf } from '../world/prices.mjs';
+import { pqFor } from '../pq/index.mjs';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -58,6 +60,60 @@ export const Shopping = (Base) => class extends Base {
       if (k) return { map: k.map, npc: k.npc };
     }
     return null;
+  }
+
+  /**
+   * What it carries that is no use to it and worth next to nothing: of an item a store pays under `cheap` mesos for
+   * (1: nothing at all) and the market has never priced, what is over what it keeps (for its quests, its potions and
+   * ammunition, the gear it works toward). Use and etc items only; whole stacks first, the cheapest first.
+   * [{ tab, slot, id, qty }]
+   */
+  junk(cheap = 1) {
+    const bot = this.bot, keep = marketKeeps(bot), out = [];
+    for (const tab of [2, 4]) {
+      const stacks = new Map();
+      for (const [slot, it] of Object.entries(bot.inventory?.[tab] || {})) {
+        if (!it || Number(slot) <= 0) continue;
+        if (!stacks.has(it.id)) stacks.set(it.id, []);
+        stacks.get(it.id).push({ slot: Number(slot), qty: it.qty || 1 });
+      }
+      for (const [id, list] of stacks) {
+        const info = itemInfo(id), each = info.price || 0;
+        if (info.cash || info.quest || priceOf(id).seen > 0) continue;
+        let over = list.reduce((n, s) => n + s.qty, 0) - (keep.get(id) || 0);
+        for (const s of list.sort((a, b) => a.qty - b.qty)) {
+          const qty = Math.min(s.qty, over);
+          if (qty <= 0) break;
+          if (each * qty < cheap) out.push({ tab, slot: s.slot, id, qty, whole: qty === s.qty, worth: each * qty });
+          over -= qty;
+        }
+      }
+    }
+    return out.sort((a, b) => (b.whole - a.whole) || (a.worth - b.worth));
+  }
+  /**
+   * Its bag cleared of junk, as a player clears theirs: dropped where it stands, a few stacks a moment apart (not in
+   * the Free Market or a party quest), and not picked up again (combat.drops).
+   */
+  *dropJunk(most = 6, cheap = 1) {
+    const bot = this.bot, b = this.body;
+    if (!this.map || isFm(this.map.id) || pqFor(this.map.id)) return 0;
+    const list = this.junk(cheap).slice(0, most);
+    if (!list.length) return 0;
+    let u = 0; while ((!b.fh || b.ladder) && u < 2) u += yield {};
+    if (!b.fh) return 0;
+    bot.setActivity('clearing out its bag');
+    const names = [];
+    bot.junked ??= new Map();
+    for (const j of list) {
+      b.flush();
+      bot.ch?.moveItem(j.tab, j.slot, 0, j.qty);
+      bot.junked.set(j.id, Date.now() + 10 * 60000);
+      names.push(`${j.qty > 1 ? `${j.qty} ` : ''}${itemInfo(j.id).name}`);
+      yield* this.wait(rand(0.6, 1.4));
+    }
+    bot.log(`dropped what it had no use for: ${names.join(', ')}`);
+    return list.length;
   }
 
   /** To the store, the selling and the buying, and out again. True when it got to shop. */
@@ -131,6 +187,8 @@ export const Shopping = (Base) => class extends Base {
     bot.ch?.shopLeave();
     this.shop = null;
     bot.log(`shopped: ${sold} sold, ${bought} bought, mesos ${meso0} -> ${bot.meso}`);
+    // (what no store would take, out of a bag that is filling up)
+    if (bot.freeSlots(4) < 6 || bot.freeSlots(2) < 4) yield* this.dropJunk();
     // (nothing it could sell or afford: not back for a while, rather than in and out of the store)
     if (!sold && !bought) bot.noShopUntil = Date.now() + rand(8, 15) * 60000;
     return true;

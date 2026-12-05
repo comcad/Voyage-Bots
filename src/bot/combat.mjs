@@ -311,6 +311,8 @@ export class Combat {
       // (one it has failed to reach or pick up three times is left alone)
       if (Math.abs(d.x - b.x) > range || Math.abs(d.y - b.y) > dy || bot.brain?.noLoot?.has(d.id) || (d.tried || 0) > 2) continue;
       if (gifts.some((l) => near(d, l))) continue;
+      // (junk it dropped itself a while ago: left where it lies)
+      if (d.playerDrop && d.dropper === bot.charId && (bot.junked?.get(d.id) || 0) > now) continue;
       // (what a player put down - on a reactor, for someone - is theirs: only what was left for this bot is taken)
       if (d.playerDrop && d.dropper !== bot.charId && !forMe.some((l) => near(d, l))) continue;
       const mine = d.owner === bot.charId || d.type >= 2 || (d.type === 1 && (partyIds.has(d.owner) || d.owner === bot.party?.id)) || now - d.seen > 15000;

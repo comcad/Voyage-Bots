@@ -10,10 +10,11 @@ import { pqFor, pqByKey } from '../pq/index.mjs';
 import { findPlace } from '../world/places.mjs';
 import { Questing } from './questing.mjs';
 import { Shopping } from './shop.mjs';
-import { isFm, fmPlace, FM_ROOMS, ENTRANCE } from './market.mjs';
+import { isFm, fmPlace, FM_ROOMS, ENTRANCE, spare } from './market.mjs';
+import { itemInfo, itemName } from '../world/items.mjs';
 import { ShopKeeping } from './pshop.mjs';
 import { HiredMerchanting } from './hired.mjs';
-import { dealWords } from './trade.mjs';
+import { dealWords, parseSide } from './trade.mjs';
 import { mapName } from '../world/maps.mjs';
 import { routeBetween } from '../world/route.mjs';
 import { townOf, townsFrom, trainingMaps, TOWNS } from '../world/training.mjs';
@@ -158,6 +159,7 @@ const Orders = (Base) => class extends Base {
       else if (bot.trade.deal) this.speak(pick([`so ${dealWords(bot.trade.deal)}`, `k ${dealWords(bot.trade.deal)}`, `${dealWords(bot.trade.deal)}, opening trade`]));
       return;
     }
+    if (what === 'give') return this.giveTo(from, a.give);
     // (keeping with a party's leader, or off for its next job: it doesn't wander off with someone on the way)
     if (this.leader?.() || this.onJob) return;
     const keepOut = this.settings.keepOut || [];
@@ -168,6 +170,75 @@ const Orders = (Base) => class extends Base {
     else if (what === 'go' && place) { bot.log(`going to ${mapName(place)}, as agreed with ${from}`); this.orderGo(place); }
     else if (what === 'train' && place) { bot.log(`going to train at ${mapName(place)}, as agreed with ${from}`); this.orderTrain(place); }
     else if (what === 'train') { bot.log(`training with ${from}, as agreed`); this.orderTrainWith(from); }
+  }
+  /**
+   * Something it said it would give them, dropped at their feet as a player does: only what it has and can spare (not
+   * its potions, ammunition, quest items or the gear it works toward, and nothing that can't be traded, as that is gone
+   * once dropped), mesos too. Then back to what it was doing.
+   */
+  giveTo(name, words) {
+    const bot = this.bot, carried = new Set();
+    for (const tab of [1, 2, 3, 4]) for (const [slot, it] of Object.entries(bot.inventory?.[tab] || {})) if (it && Number(slot) > 0) carried.add(it.id);
+    const side = parseSide(words, [...carried]);
+    const no = (lines, why) => { bot.log(`said it would give ${name} ${words || 'something'} but ${why}`); this.speak(pick(lines)); };
+    if (!side) return no(['oh wait i dont have that lol', 'hmm actually i dont have that', 'nvm i dont have it'], 'it has none');
+    if (!side.meso && !side.items.length) return no(['give u what?', 'what do u want?'], 'it was not clear what');
+    for (const i of side.items) {
+      if (bot.count(i.id) < i.qty) return no(['oh wait i dont have that many', 'hmm i dont have that many lol'], 'it has too few');
+      if (itemInfo(i.id).tradeBlock || itemInfo(i.id).quest) return no(['oh that one cant be dropped sorry', 'cant drop that one, its untradeable'], 'it cannot be traded');
+      if (spare(bot, i.id) < i.qty) return no(['actually i need that, sorry', 'wait i still need those lol'], 'it needs it');
+    }
+    if (side.meso && side.meso < 10) side.meso = 10;
+    if (side.meso > (bot.meso || 0)) return no(['oh wait i dont have that many mesos', 'hmm im too broke for that lol'], 'it has too few mesos');
+    const was = this.gen, g = this.dropFor(name, side, was);
+    this.giftGen = g;
+    this.switchTo(g);
+  }
+  *dropFor(name, side, was) {
+    const bot = this.bot, b = this.body, n = name.toLowerCase();
+    const them = () => [...bot.others.values()].find((p) => p.name.toLowerCase() === n);
+    const what = [...side.items.map((i) => `${i.qty > 1 ? `${i.qty} ` : ''}${itemName(i.id)}`), side.meso ? `${side.meso} mesos` : ''].filter(Boolean).join(', ');
+    try {
+      bot.setActivity(`giving ${name} ${what}`);
+      // (they may be on their way: a minute to turn up here)
+      let o = them();
+      for (let t = 0; !o && t < 60 && bot.state === 'online';) { t += yield* this.waitFor(1); o = them(); }
+      if (!o) { bot.log(`was to give ${name} ${what}, but they never came`); this.speak(pick(['come find me and ill drop it', 'where r u? come here and ill drop it'])); return; }
+      // next to them, facing them, standing on a floor
+      if (Math.hypot(o.x - b.x, o.y - b.y) > 60) {
+        const spot = this.spotNear(o.x + (o.x > b.x ? -35 : 35), o.y, 20) || { x: o.x, y: o.y };
+        yield* this.walk(spot.x, spot.y, 20, 10);
+        o = them() || o;
+      }
+      yield* this.face(o.x);
+      let u = 0; while ((!b.fh || b.ladder) && u < 1.5) u += yield {};
+      b.flush();
+      yield* this.wait(rand(0.3, 0.7));
+      for (const i of side.items) {
+        const tab = Math.floor(i.id / 1000000);
+        let left = i.qty;
+        for (const [slot, it] of Object.entries(bot.inventory?.[tab] || {})) {
+          if (left <= 0) break;
+          if (!it || it.id !== i.id || Number(slot) <= 0) continue;
+          const take = Math.min(left, it.qty || 1);
+          bot.ch?.moveItem(tab, Number(slot), 0, take);
+          left -= take;
+          yield* this.wait(rand(0.4, 0.9));
+        }
+      }
+      for (let m = side.meso; m >= 10; m -= 50000) {
+        bot.ch?.dropMeso(Math.min(m, 50000));
+        yield* this.wait(rand(0.4, 0.9));
+      }
+      // (left there for them: not picked up again by it or any other bot)
+      this.leftFor = { x: b.x, y: b.y, until: Date.now() + 120000, to: o.id };
+      bot.log(`dropped ${what} for ${name}`);
+      this.speak(pick(['here u go', 'there u go', 'dropped it', 'its on the ground for u', 'here']));
+      yield* this.wait(rand(1, 2));
+    } finally {
+      if (bot.state === 'online' && was && this.gen === this.giftGen) this.gen = was;
+      this.giftGen = null;
+    }
   }
   orderParty(name) {
     this.expectInviteFrom = { name, until: Date.now() + 180000 };

@@ -317,6 +317,8 @@ export class ChannelSession {
   distributeSp(skillId) { this.send(new Writer(C.DISTRIBUTE_SP).int(Date.now() | 0).int(skillId)); }
   useItem(slot, itemId) { this.send(new Writer(C.USE_ITEM).int(Date.now() | 0).short(slot).int(itemId)); }
   /** Moves an item within its tab; to 0 drops it (qty of it). */
+  /** Mesos dropped where it stands (10 to 50,000 at a time, as the server takes them). */
+  dropMeso(amount) { this.send(new Writer(C.MESO_DROP).int(Date.now() | 0).int(amount)); }
   moveItem(tab, from, to, qty = 1) { this.send(new Writer(C.ITEM_MOVE).int(Date.now() | 0).byte(tab).short(from).short(to).short(qty)); }
   pickup(oid, pos) { this.send(new Writer(C.ITEM_PICKUP).byte(0).int(Date.now() | 0).pos(pos).int(oid).int(0)); }
   healOverTime(hp, mp) { this.send(new Writer(C.HEAL_OVER_TIME).zero(8).short(hp).short(mp).byte(0)); }

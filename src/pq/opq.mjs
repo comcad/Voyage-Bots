@@ -99,12 +99,13 @@ const opq = {
     const eak = function* () { const p = yield* brain.talkTo(EAK, 120); if (p) yield* brain.answer(p, 1); return p; };
     const pieces = () => STATUE_PIECES.filter((id) => bot.count(id) > 0);
     // (never the boss while one of the others still stands: the leader dying, or getting up after, ends the quest for
-    // everyone; with all of them down and the boss nearly done, the leader finishes it)
+    // everyone; with all of them down there is nothing left to lose, and the leader takes it on)
     const othersUp = () => membersHere(brain).some((m) => m.id !== bot.charId && (botOf(brain, m.id)?.body ? !botOf(brain, m.id).body.dead : true));
     const safe = (q) => !q.kind?.boss;
     const finishBoss = function* () {
       const boss = [...bot.mobs.values()].find((q) => q.kind?.boss);
-      if (!boss || othersUp() || (boss.hpPct ?? 100) >= 20) return 0;
+      if (!boss || othersUp()) return 0;
+      bot.setActivity('leading the Orbis PQ: the others are down, at Papa Pixie');
       const t0 = brain.body.now; yield* brain.fight(boss, 10); return (brain.body.now - t0) / 1000 + 0.1;
     };
     const room = function* (door, mapId) {

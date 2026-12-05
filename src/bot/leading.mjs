@@ -199,13 +199,16 @@ export const Leading = (Base) => class extends Base {
     const bot = this.bot, svc = bot.service, pq = pqByKey(key), info = pq?.info, level = bot.stats.level || 1;
     if (!info?.recruit || !pq.lead) return { ok: false, why: `no party quest "${key}"` };
     if (level < info.levels[0] || level > info.levels[1]) return { ok: false, why: `level ${level} is not ${info.levels[0]}-${info.levels[1]}` };
+    // (got up for those waiting where it is - d.lead.here, Helper.takeLead -: it stays with them, no channel change or
+    // trip to the store)
+    const here = !!bot.def.lead?.here;
     // (channel 1 first when it is free there: most looking for a party wait there, so a party fills soonest)
-    if (bot.channel !== 0 && (svc.channelCount || 1) > 1 && !svc.runs.active('pq', key, 0, bot)) yield* this.toChannel(0, `most look for ${an(info.short)} party on channel 1`);
+    if (!here && bot.channel !== 0 && (svc.channelCount || 1) > 1 && !svc.runs.active('pq', key, 0, bot)) yield* this.toChannel(0, `most look for ${an(info.short)} party on channel 1`);
     const taken = svc.runs.active('pq', key, bot.channel, bot) || !(yield* svc.runs.claimAcross(bot, 'pq', key));
     // (taken on this channel: one where it isn't, if any)
     const other = taken ? this.freeChannel('pq', key) : null;
     if (taken && other === null) return { ok: false, why: 'another party is getting one up on every channel' };
-    if (this.needsShopping?.()) yield* this.restock();
+    if (!here && this.needsShopping?.()) yield* this.restock();
     bot.setActivity(`off to get ${an(info.short)} up`);
     if (this.map.id !== info.recruit && !(yield* this.travel(info.recruit))) return { ok: false, why: `no way to ${mapName(info.recruit)}` };
     // (at the quest's NPC, the ones waiting there told where it is getting one up, as a player would, and over it goes)

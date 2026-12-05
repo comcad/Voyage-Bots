@@ -437,7 +437,7 @@ export class Helper extends Orders(BossFighting(Shopping(Fighting(TownBrain)))) 
     if (!people.length && !chance(0.35)) return false;   // (not every one of them at the same moment)
     if (!(yield* svc.runs.claimAcross(bot, 'pq', want.key))) return false;
     svc.runs.claim(bot, 'pq', want.key);
-    d.lead = { kind: 'pq', key: want.key, invite: people.map((h) => h.name) };
+    d.lead = { kind: 'pq', key: want.key, invite: people.map((h) => h.name), here: true };
     this.stopSeeking(null);
     const why = people.length ? `${people.map((h) => h.name).join(', ')} called for ${an(info.short)} party` : `${heard.length} others waiting for ${an(info.short)} party`;
     svc.switchRole(bot, 'leader', 60, `${why}: getting one up itself`);

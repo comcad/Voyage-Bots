@@ -525,7 +525,8 @@ const opq = {
   /**
    * Is it time to call Papa Pixie with the Dark Nependeath's drop? Once only, by one bot (each call clears the garden and
    * brings a new Papa Pixie, and the pots bring no more monsters after the first); again only when the last one is
-   * gone and nobody has his drop: what the others hold is kept for that.
+   * gone and nobody has his drop: what the others hold is kept for that. (With nothing kept, the garden grows again:
+   * `gardenAgain`.)
    */
   callPixie(brain, rootPot) {
     const bot = brain.bot, mem = know(brain);
@@ -539,6 +540,24 @@ const opq = {
   },
 
   /**
+   * Papa Pixie gone without leaving his seed anywhere: the server grows the garden again, its used pots made new. Seen
+   * by a pot that had taken a seed standing empty again; seeds, and a new call, are wanted once more.
+   */
+  gardenAgain(brain) {
+    const bot = brain.bot, mem = know(brain), used = (mem.potsUsed ??= {});
+    if ([...bot.mobs.values()].some((m) => m.kind?.boss)) return false;
+    let again = false;
+    for (const r of reactorsOf(bot, (id) => POTS.includes(id))) {
+      if (r.state > 0) used[r.oid] = true;
+      else if (used[r.oid] && mem.pixieCalled) again = true;
+    }
+    if (!again) return false;
+    mem.pixieCalled = 0; mem.potsUsed = {};
+    bot.log('the garden grows again: seeds, and Papa Pixie once more');
+    return true;
+  },
+
+  /**
    * The garden: the Nependeaths fought for their seeds, a seed into each pot not yet sown (a Nependeath comes up, or a
    * Dark one); the Dark Nependeath's drop into one of the pots' other reactors brings Papa Pixie; his drop into the
    * last pot, which is then broken for the Root of Life; the root to the leader.
@@ -549,6 +568,7 @@ const opq = {
     while (brain.map.id === here) {
       if (this.apart(brain, lead)) { yield* this.withLeader(brain, lead); return; }
       if (bot.count(ROOT) > 0) { bot.setActivity('OPQ: the Root of Life to the leader'); yield* giveItems(brain, lead, ROOT, 'root'); continue; }
+      this.gardenAgain(brain);
       const rootPot = reactorsOf(bot, ROOT_POT)[0];
       if (rootPot && rootPot.state >= 1 && !reactorDone(rootPot) && !(rootPot.skip > 2)) { bot.setActivity('OPQ: the root pot'); if (!(yield* brain.breakReactor(rootPot, 40))) rootPot.skip = (rootPot.skip || 0) + 1; continue; }
       if (bot.count(PIXIE_DROP) > 0 && rootPot && rootPot.state === 0) { bot.setActivity('OPQ: Papa Pixie\'s drop in the pot'); yield* brain.dropOnReactor(rootPot, PIXIE_DROP, 60); yield* brain.wait(6); continue; }
@@ -577,7 +597,8 @@ const opq = {
         const m = brain.pickMob((x) => x === boss) || brain.pickMob();
         if (m) { bot.setActivity(m.kind?.boss ? 'OPQ: Papa Pixie' : 'OPQ: Papa Pixie\'s summons'); yield* brain.fight(m, 30); yield* brain.loot(450); continue; }
       }
-      // (once Papa Pixie has been called the pots bring nothing more: seeds are no use then)
+      // (once Papa Pixie has been called the pots bring nothing more until the garden grows again: seeds are no use till
+      // then)
       if (bot.count(SEED) > 0 && !mem.pixieCalled) {
         const pot = nearest(reactorsOf(bot, (id) => POTS.includes(id)).filter((r) => r.state === 0 && !(r.claimed > Date.now() - 15000)), brain.body);
         if (pot) { pot.claimed = Date.now(); bot.setActivity('OPQ: a seed in a pot'); yield* brain.dropOnReactor(pot, SEED, 60); yield* brain.wait(rand(1, 2)); continue; }

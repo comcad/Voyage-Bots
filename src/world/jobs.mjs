@@ -7,6 +7,9 @@
 import { CLASSES, classOf, jobName } from '../bot/looks.mjs';
 import { readAsset } from './maps.mjs';
 import { onMapleIsland } from './quests.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { config } from '../config.mjs';
 
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 export const JOB_CLASSES = ['warrior', 'magician', 'bowman', 'thief', 'pirate'];
@@ -35,8 +38,46 @@ export const MARBLE = 4031013, PROOF = 4031012;
 /** The second job's test maps: a bot in one is on its test, whatever else. */
 export const TEST_MAPS = new Set(Object.values(SECOND).map((s) => s.test));
 
+/**
+ * The third job (level 70), the explorers' way: the chief in El Nath (Chief's Residence) for the test, the first
+ * instructor for the physical half (the clone behind the Door of Dimension, its Black Charm for the Necklace of
+ * Strength), the chief again, the Holy Stone's questions (a Dark Crystal to begin) for the Necklace of Wisdom, and the
+ * chief for the job.
+ */
+export const THIRD = {
+  warrior: { npc: 2020008, door: 105070001, entry: 108010300, inner: 108010301 },
+  magician: { npc: 2020009, door: 100040106, entry: 108010200, inner: 108010201 },
+  bowman: { npc: 2020010, door: 105040305, entry: 108010100, inner: 108010101 },
+  thief: { npc: 2020011, door: 107000402, entry: 108010400, inner: 108010401 },
+  pirate: { npc: 2020013, door: 105070200, entry: 108010500, inner: 108010501 },
+};
+export const CHIEFS = 211000001, DOOR_NPC = 1061009, HOLY_STONE = { npc: 2030006, map: 211040401 };
+export const CHARM = 4031059, STRENGTH = 4031057, WISDOM = 4031058, DARK_CRYSTAL = 4005004;
+/** Where a Dark Crystal can be had by hunting: the Yetis of Ice Valley I drop them now and then. */
+export const CRYSTAL_HUNT = { mob: 6300000, map: 211040100 };
+
+let quiz = null;
+/**
+ * The Holy Stone's questions and their right answers, read from the game server's own script for it (the server's
+ * scripts folder, read only): [{ q, a }], the text as the game shows it.
+ */
+export function holyStoneQuiz() {
+  if (quiz) return quiz;
+  quiz = [];
+  try {
+    const src = fs.readFileSync(path.join(config.serverScripts, 'npc', `${HOLY_STONE.npc}.js`), 'utf8');
+    const str = (s) => JSON.parse(s);
+    for (const m of src.matchAll(/\[\s*("(?:[^"\\]|\\.)*")\s*,\s*\[((?:\s*"(?:[^"\\]|\\.)*"\s*,?)+)\]\s*,\s*(\d+)\s*\]/g)) {
+      const opts = [...m[2].matchAll(/"(?:[^"\\]|\\.)*"/g)].map((x) => str(x[0]));
+      const a = opts[Number(m[3])];
+      if (a !== undefined) quiz.push({ q: str(m[1]), a });
+    }
+  } catch { /* no scripts folder: it will have to guess */ }
+  return quiz;
+}
+
 /** The steps it can do (each built and tried): an advancement past these waits until it is. */
-export const STEPS = new Set(['first', 'second']);
+export const STEPS = new Set(['first', 'second', 'third']);
 
 /**
  * The job it wants: { cls, branch } (branch the second job's, e.g. 230 for a Cleric). One that has a job wants its
@@ -76,10 +117,11 @@ export function jobStep(bot) {
   const want = wantedJob(bot);
   if (!want) return null;
   let step = null;
+  const cls = classOf(job);
   if (job === 0) { const f = FIRST[want.cls]; if (f && level >= f.level) step = { kind: 'first', cls: want.cls, ...f }; }
-  else if (job % 100 === 0 && level >= 30 && SECOND[classOf(job)]) step = { kind: 'second', cls: classOf(job), job: want.branch };
-  else if (job % 10 === 0 && level >= 70) step = { kind: 'third', cls: classOf(job), job: job + 1 };
-  else if (job % 10 === 1 && level >= 120) step = { kind: 'fourth', cls: classOf(job), job: job + 1 };
+  else if (job % 100 === 0) { if (level >= 30 && SECOND[cls]) step = { kind: 'second', cls, job: want.branch }; }
+  else if (job % 10 === 0) { if (level >= 70 && THIRD[cls]) step = { kind: 'third', cls, job: job + 1 }; }
+  else if (job % 10 === 1) { if (level >= 120) step = { kind: 'fourth', cls, job: job + 1 }; }
   return step && STEPS.has(step.kind) ? step : null;
 }
 

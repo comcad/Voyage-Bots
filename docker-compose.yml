@@ -15,11 +15,13 @@ services:
       VOYAGE_ASSETS: /voyage-assets
       VOYAGE_BOTS_DATA: /app/data
       VOYAGE_SERVER_DATA: /voyage-server-data
+      VOYAGE_SERVER_SCRIPTS: /voyage-server-scripts
     volumes:
       # The assets folder the extractor made, shared with Voyage-Server: read only
       - ${VOYAGE_ASSETS:-../voyage-assets}:/voyage-assets:ro
       # The game server's data folder, read only: which monsters drop what (for quests that ask for items)
       - ../Voyage-Server/src/main/resources/db/data:/voyage-server-data:ro
+      - ../Voyage-Server/scripts:/voyage-server-scripts:ro
       # The bots, their settings, and caches built from the assets (never committed)
       - ./data:/app/data
     restart: unless-stopped

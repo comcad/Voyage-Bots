@@ -38,6 +38,8 @@ export const config = {
   assets: abs(get('VOYAGE_ASSETS', '../voyage-assets')),
   /** The game server's data folder (read only): which monsters drop what, for quests that ask for items. */
   serverData: abs(get('VOYAGE_SERVER_DATA', '../Voyage-Server/src/main/resources/db/data')),
+  /** The game server's scripts folder (read only): the Holy Stone's questions, for the third job. */
+  serverScripts: abs(get('VOYAGE_SERVER_SCRIPTS', '../Voyage-Server/scripts')),
   /** The page: its address, port and password (without one it only answers this machine). */
   webHost: get('VOYAGE_BOTS_HOST', '0.0.0.0'),
   webPort: Number(get('VOYAGE_BOTS_PORT', '3012')),

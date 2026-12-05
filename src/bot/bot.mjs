@@ -55,6 +55,8 @@ export class Bot {
   /** Logs in and enters the game on `channel` (0-based), making the character the first time. */
   async start(channel = this.def.channel ?? 0) {
     if (this.state !== 'offline') return;
+    // the chat it heard before logging out, if that was within the last two hours
+    this.heardLines = (this.def.heard || []).filter((l) => Date.now() - (l.at || 0) < 2 * 3600000);
     this.state = 'connecting'; this.setActivity('logging in');
     const pause = (ms) => new Promise((r) => setTimeout(r, ms * (0.6 + Math.random())));
     try {
@@ -105,6 +107,13 @@ export class Bot {
   stop(why = 'logged out') {
     if (this.state === 'offline') return;
     if (this.inventory) { this.def.potions = this.combat.potionCount(); this.def.ammo = this.combat.ammoCount(); }
+    // what it was doing and the chat around it, kept for when it logs back in: a task's time left doesn't run out while
+    // it is away (the server keeps the map it was on)
+    const d = this.def.doing;
+    if (d?.until) d.left = Math.max(0, d.until - Date.now());
+    this.def.heard = (this.heardLines || []).slice(-12);
+    this.def.loggedOutAt = Date.now();
+    this.service?.store?.save?.();
     this.state = 'offline';
     try { this.body?.flush(); } catch { /* closed */ }
     const ch = this.ch; this.ch = null;
@@ -353,7 +362,7 @@ export class Bot {
     if (!this.ch || !text) return;
     this.ch.chat(text.slice(0, 70)); this.log(`said: ${text}`);
     // (its own lines too, so a language model answering for it knows what it said)
-    (this.heardLines ??= []).push({ name: this.name, text: text.slice(0, 70) });
+    (this.heardLines ??= []).push({ name: this.name, text: text.slice(0, 70), at: Date.now() });
     if (this.heardLines.length > 20) this.heardLines.shift();
   }
   whisper(to, text) { if (this.ch && text) { this.ch.whisper(to, text.slice(0, 70)); this.log(`whispered to ${to}: ${text}`); } }

@@ -30,6 +30,8 @@ export class Brain {
 
   /** The step: the plan's keys for it, a new plan when the last one ends. */
   tick(dt) {
+    // (the first plan after logging in: what it was doing when it logged out, if its role takes that up again)
+    if (!this.gen && !this.resumed) { this.resumed = true; this.gen = this.resume?.() || null; }
     if (!this.gen) this.gen = this.main();
     const g = this.gen, r = g.next(dt);
     // (a plan that ended by handing over to another, as a talk that ends in "omw" does, leaves that one in hand)
@@ -39,6 +41,14 @@ export class Brain {
 
   /** Drops the plan in hand for another. */
   switchTo(gen) { this.bot.walker?.stop(); this.gen = gen; }
+  /**
+   * Its lasting task, kept with the bot so that one logging out and back in carries on with it: { kind (go, follow,
+   * train, trainWith, grind), map or name, until }, or null once done. Roles take it up again in `resume`.
+   */
+  remember(doing) {
+    this.bot.def.doing = doing ? { ...doing, at: Date.now() } : null;
+    this.bot.service?.store?.save?.();
+  }
   /** A new map ends the plan in hand, unless it is one that goes from map to map (travel, following). */
   mapChanged() { if (!this.keepPlan) this.gen = null; }
 
@@ -173,7 +183,7 @@ export class Brain {
     if (!model && await this.request(from, text, kind)) return;
     if (kind === 'map' && !fromBot && this.stopsToTalk()) {
       this.chatQueue.push({ from, id, text });
-      if (!this.conversing) { this.convoGen = this.converse(); this.switchTo(this.convoGen); }
+      if (!this.conversing) { this.convoGen = this.converse(this.gen); this.switchTo(this.convoGen); }
       return;
     }
     const out = await answer(bot, text, { name: from, bot: me, private: kind === 'whisper', party: kind === 'party', near: kind === 'map' && !fromBot });
@@ -191,9 +201,14 @@ export class Brain {
   /**
    * Talking with someone who walked up to it: it stops (walking about, standing around), turns to them, and answers
    * what they say after a person's pause (reading it, then typing the answer); several lines said meanwhile are
-   * answered together. Back to what it was doing once they have been quiet a while, walked off or left the map.
+   * answered together. Back to what it was doing (`was`, the plan it stopped) once they have been quiet a while,
+   * walked off or left the map; or off to do what it agreed to.
    */
-  *converse() {
+  *converse(was = null) {
+    yield* this.talking();
+    if (was && this.gen === this.convoGen && this.bot.state === 'online') this.gen = was;
+  }
+  *talking() {
     const bot = this.bot;
     bot.walker?.stop();
     let withId = null, quiet = 0, patience = rand(12, 20);
@@ -279,7 +294,7 @@ export class Brain {
       if (m.id === bot.charId) return;
       const who = bot.others.get(m.id);
       if (who) {
-        (bot.heardLines ??= []).push({ name: who.name, text: m.text });
+        (bot.heardLines ??= []).push({ name: who.name, text: m.text, at: Date.now() });
         if (bot.heardLines.length > 20) bot.heardLines.shift();
         this.heard(who.name, m.text, 'map', m.id);
       }

@@ -14,25 +14,35 @@ import '../pq/opq.mjs';
 
 /** Orders any role takes: a plan that runs instead of the role's own until it ends. */
 const Orders = (Base) => class extends Base {
-  orderGo(map) {
-    this.bot.setActivity(`going to map ${map}`);
-    const self = this;
-    this.switchTo((function* () { yield* self.travel(map); })());
+  // Each order is kept as the bot's task (`remember`), so a bot that logs out and back in carries on with it (`resume`).
+  orderGo(map) { this.remember({ kind: 'go', map }); this.switchTo(this.goTo(map)); }
+  *goTo(map) {
+    this.bot.setActivity(`going to ${mapName(map)}`);
+    yield* this.travel(map);
+    if (this.bot.def.doing?.kind === 'go') this.remember(null);
   }
-  orderFollow(name) { this.following = name; this.switchTo(this.follow(name)); }
+  orderFollow(name) { this.following = name; this.remember({ kind: 'follow', name }); this.switchTo(this.keepUp(name)); }
+  *keepUp(name) {
+    yield* this.follow(name);
+    if (this.bot.def.doing?.kind === 'follow' && this.bot.def.doing.name === name) this.remember(null);
+  }
   /** Goes to a map to train there a while (a quarter of an hour or so), then back to town. */
-  orderTrain(map, sec = rand(600, 1500)) {
-    const self = this, bot = this.bot;
+  orderTrain(map, sec = rand(600, 1500)) { this.remember({ kind: 'train', map, until: Date.now() + sec * 1000 }); this.switchTo(this.trainAt(map, sec)); }
+  *trainAt(map, sec) {
+    const bot = this.bot;
     bot.setActivity(`going to train at ${mapName(map)}`);
-    this.switchTo((function* () {
-      if (self.map.id !== map && !(yield* self.travel(map))) { bot.log(`could not get to ${mapName(map)} to train`, 'warn'); return; }
-      yield* self.session(sec);
-      bot.setActivity('back to town');
-      yield* self.travel(self.map.returnMap || bot.def.homeMap);
-    })());
+    if (this.map.id !== map && !(yield* this.travel(map))) { bot.log(`could not get to ${mapName(map)} to train`, 'warn'); this.remember(null); return; }
+    yield* this.session(sec);
+    this.remember(null);
+    bot.setActivity('back to town');
+    yield* this.travel(this.map.returnMap || bot.def.homeMap);
   }
   /** Trains alongside someone: keeps with them, map to map, and fights the monsters near them, for a while. */
-  orderTrainWith(name, sec = rand(600, 1500)) { this.following = name; this.switchTo(this.trainWith(name, sec)); }
+  orderTrainWith(name, sec = rand(600, 1500)) {
+    this.following = name;
+    this.remember({ kind: 'trainWith', name, until: Date.now() + sec * 1000 });
+    this.switchTo(this.trainWith(name, sec));
+  }
   *trainWith(name, sec) {
     const bot = this.bot, end = Date.now() + sec * 1000;
     const them = () => [...bot.others.values()].find((p) => p.name.toLowerCase() === name.toLowerCase());
@@ -43,7 +53,37 @@ const Orders = (Base) => class extends Base {
         if (m) { bot.setActivity(`training with ${name}`); yield* this.fight(m); yield* this.loot(); continue; }
         yield* this.follow(name, { until: () => Date.now() >= end || !!nearThem() });
       }
-    } finally { if (this.following === name) this.following = null; }
+    } finally {
+      if (this.following === name) this.following = null;
+      if (this.bot.def.doing?.kind === 'trainWith') this.remember(null);
+    }
+  }
+
+  /**
+   * Back in the game: what it was doing when it logged out, taken up again (it is back on the map it left), as a
+   * plan; or null to live its role as usual. A task's time left is what was left when it logged out.
+   */
+  resume() {
+    const bot = this.bot, d = bot.def.doing;
+    if (!d) return null;
+    const left = (d.left ?? (d.until ? d.until - Date.now() : 0)) / 1000;
+    const again = (what) => bot.log(`back in: ${what}`);
+    if (d.kind === 'go' && this.map.id !== d.map) { again(`still on the way to ${mapName(d.map)}`); return this.goTo(d.map); }
+    if (d.kind === 'follow' && !this.leader?.()) { again(`following ${d.name} again`); this.following = d.name; return this.keepUp(d.name); }
+    if (d.kind === 'train' && left > 60) {
+      again(`back to training at ${mapName(d.map)}`);
+      this.remember({ kind: 'train', map: d.map, until: Date.now() + left * 1000 });
+      return this.trainAt(d.map, left);
+    }
+    if (d.kind === 'trainWith' && left > 60 && !this.leader?.()) {
+      again(`training with ${d.name} again`);
+      this.following = d.name;
+      this.remember({ kind: 'trainWith', name: d.name, until: Date.now() + left * 1000 });
+      return this.trainWith(d.name, left);
+    }
+    if (d.kind === 'grind' && left > 60) return null;   // (the grinder's own plan takes that up)
+    this.remember(null);
+    return null;
   }
 
   /**
@@ -64,7 +104,7 @@ const Orders = (Base) => class extends Base {
     const place = a.place ? findPlace(a.place, this.map.id, keepOut, { training: what === 'train' }) : null;
     if (a.place && !place) { bot.log(`agreed to go to "${a.place}" but found no way there`, 'warn'); this.speak(['wait where is that', 'hmm idk the way there', 'nvm cant find it lol'][Math.floor(Math.random() * 3)]); return; }
     if (what === 'follow') { bot.log(`following ${from}, as agreed`); this.orderFollow(from); }
-    else if (what === 'stay') { bot.log(`staying here, as ${from} asked`); this.following = null; this.switchTo(this.idle(rand(30, 90))); }
+    else if (what === 'stay') { bot.log(`staying here, as ${from} asked`); this.following = null; this.remember(null); this.switchTo(this.idle(rand(30, 90))); }
     else if (what === 'go' && place) { bot.log(`going to ${mapName(place)}, as agreed with ${from}`); this.orderGo(place); }
     else if (what === 'train' && place) { bot.log(`going to train at ${mapName(place)}, as agreed with ${from}`); this.orderTrain(place); }
     else if (what === 'train') { bot.log(`training with ${from}, as agreed`); this.orderTrainWith(from); }

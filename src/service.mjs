@@ -216,7 +216,9 @@ export class BotService {
     const channel = opts.channel ? Number(opts.channel) - 1 : bot.def.channel ?? 0;
     // a start map for a bot that already exists: set while it is logged out, as an admin would
     if (opts.map && bot.def.charId) {
-      if (Number(opts.map) === 104040000) throw new Error('bots are kept out of Henesys Hunting Ground I');
+      if ((this.settings.keepOut || []).includes(Number(opts.map))) throw new Error(`bots are kept out of ${getMap(Number(opts.map))?.name || opts.map} (the settings' list)`);
+      // (sent somewhere else to start: what it was doing before is left behind)
+      bot.def.doing = null;
       try { await serverApi.setup(bot.def.charId, { map: Number(opts.map) }); bot.def.map = Number(opts.map); } catch (e) { bot.log(`could not set the start map: ${e.message}`, 'warn'); }
     } else if (opts.map && !bot.def.charId) bot.def.setup.map = Number(opts.map);
     // potions or ammunition running out (the bots don't shop yet): topped up while it is logged out, as its setup gave
@@ -252,7 +254,7 @@ export class BotService {
       case 'follow': brain.orderFollow?.(String(order.player)); break;
       case 'party': brain.orderParty?.(String(order.player)); break;
       case 'say': bot.say(String(order.text || '')); break;
-      case 'stop': bot.brain = brainFor(bot); break;
+      case 'stop': bot.def.doing = null; this.store.save(); bot.brain = brainFor(bot); break;
       case 'channel': bot.changeChannel(Number(order.channel) - 1); break;
       default: if (!order.role) throw new Error('what should it do?');
     }

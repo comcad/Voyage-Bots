@@ -343,6 +343,14 @@ export class GrindBrain extends Fighting(TownBrain) {
   *main() {
     const bot = this.bot;
     yield* this.wait(rand(2, 5));
+    // the stretch of training it was in when it logged out, carried on (it is back on the map it left)
+    const d = bot.def.doing, left = d?.kind === 'grind' ? (d.left ?? (d.until - Date.now())) / 1000 : 0;
+    if (d?.kind === 'grind' && d.map === this.map.id && left > 60) {
+      bot.log(`back in: training on at ${this.map.name}`);
+      yield* this.grindHere(left);
+      bot.setActivity('back to town');
+      if (yield* this.travel(this.map.returnMap || bot.def.homeMap)) yield* this.idle(rand(20, 90));
+    } else if (d?.kind === 'grind') this.remember(null);
     for (;;) {
       // where to train
       const level = bot.stats.level || bot.def.level || 1;
@@ -355,10 +363,17 @@ export class GrindBrain extends Fighting(TownBrain) {
         bot.setActivity(`going to ${spot.name}`);
         if (!(yield* this.travel(spot.id))) { yield* this.wait(10); continue; }
       }
-      yield* this.session(rand(600, 1200));
+      yield* this.grindHere(rand(600, 1200));
       // back to town for a while
       bot.setActivity('back to town');
       if (yield* this.travel(this.map.returnMap || bot.def.homeMap)) yield* this.idle(rand(20, 90));
     }
+  }
+
+  /** A stretch of training on this map, kept as its task while it lasts. */
+  *grindHere(sec) {
+    this.remember({ kind: 'grind', map: this.map.id, until: Date.now() + sec * 1000 });
+    yield* this.session(sec);
+    if (this.bot.def.doing?.kind === 'grind') this.remember(null);
   }
 }

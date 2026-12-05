@@ -174,8 +174,11 @@ export const Questing = (Base) => class extends Base {
       }
       tries = 0;
       bot.setActivity(`hunting for "${name}" (${job.need} to go)`);
+      const t0 = this.body.now;
       yield* this.fight(m);
       yield* this.loot();
+      // (a fight that came to nothing at once, a monster it can't get at: a beat before the next look, not a spin)
+      if (this.body.now === t0) yield* this.wait(rand(0.5, 1));
     }
 
     // (one handed in where it can't go yet - past a ship - is carried until it gets there)

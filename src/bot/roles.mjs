@@ -11,6 +11,7 @@ import { Questing } from './questing.mjs';
 import { Shopping } from './shop.mjs';
 import { isFm, fmPlace, FM_ROOMS, ENTRANCE } from './market.mjs';
 import { ShopKeeping } from './pshop.mjs';
+import { HiredMerchanting } from './hired.mjs';
 import { mapName } from '../world/maps.mjs';
 import '../pq/kpq.mjs';
 import '../pq/lpq.mjs';
@@ -255,7 +256,7 @@ export class Helper extends Orders(Shopping(Fighting(TownBrain))) {
  * now and then one goes into a room to look through the shops. One with a store permit keeps a shop in a room instead
  * (shops can't go up in the Entrance). It stops to talk when someone walks up.
  */
-export class Merchant extends Orders(ShopKeeping(Shopping(Fighting(TownBrain)))) {
+export class Merchant extends Orders(HiredMerchanting(ShopKeeping(Shopping(Fighting(TownBrain))))) {
   stopsToTalk() { return !this.meeting && !this.shopOpen && super.stopsToTalk(); }
   /** A room for a shop, or to look through: where other merchants are, mostly the first few. */
   pickRoom() {
@@ -281,6 +282,13 @@ export class Merchant extends Orders(ShopKeeping(Shopping(Fighting(TownBrain))))
     if (spot) yield* this.walk(spot.x, spot.y);
     for (;;) {
       if (this.lifeCheck()) return;
+      // a hired merchant: Fredrick once it has closed; a new one when its goods are worth it (NX and a permit bought
+      // first if it has none), then back here to call out
+      if (yield* this.collectFredrick()) continue;
+      if (this.wantsMerchant() && chance(0.5) && (yield* this.getPermit()) && (yield* this.openMerchant())) {
+        if (this.map.id !== ENTRANCE) yield* this.travel(ENTRANCE);
+        continue;
+      }
       bot.setActivity('trading at the Free Market Entrance');
       const line = bot.service?.market?.advertise(bot);
       if (line) bot.say(line);

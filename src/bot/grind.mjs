@@ -9,6 +9,7 @@ import { line } from './chat.mjs';
 import { reactorDone } from '../world/reactors.mjs';
 import { Questing } from './questing.mjs';
 import { Shopping } from './shop.mjs';
+import { HiredMerchanting } from './hired.mjs';
 
 /** Fighting, shared by every role that fights (the grinder, the party-quest helper). */
 export const Fighting = (Base) => class extends Base {
@@ -339,7 +340,7 @@ export const Fighting = (Base) => class extends Base {
   }
 };
 
-export class GrindBrain extends Questing(Shopping(Fighting(TownBrain))) {
+export class GrindBrain extends HiredMerchanting(Questing(Shopping(Fighting(TownBrain)))) {
   /** Training: it answers whoever talks to it, but keeps at it (monsters don't wait). */
   stopsToTalk() { return false; }
 
@@ -356,6 +357,7 @@ export class GrindBrain extends Questing(Shopping(Fighting(TownBrain))) {
     } else if (d?.kind === 'grind') this.remember(null);
     for (;;) {
       if (this.lifeCheck()) return;
+      if (yield* this.collectFredrick()) continue;   // (a merchant of its that has closed)
       // the store first when low on potions or ammunition, and a quest now and then when one fits
       if (this.needsShopping()) yield* this.restock();
       if (chance(0.45)) { const q = this.pickQuest(); if (q) { yield* this.doQuest(q); continue; } }

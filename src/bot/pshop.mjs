@@ -3,7 +3,7 @@
  * (the server sells to whoever buys, the mesos straight to it); a merchant now and then looks into the shops in its
  * room and buys what it is after when the price is fair.
  */
-import { good, isFm, sellable } from './market.mjs';
+import { good, isFm, sellable, wanted } from './market.mjs';
 import { itemName } from '../world/items.mjs';
 import { notePrice, valueOf } from '../world/prices.mjs';
 
@@ -35,7 +35,7 @@ export const ShopKeeping = (Base) => class extends Base {
 
   /** A spot for a shop: on a floor, away from the room's portals and from other shops (as the server requires). */
   shopSpot() {
-    const shops = [...this.bot.others.values()].filter((o) => o.shop);
+    const shops = [...[...this.bot.others.values()].filter((o) => o.shop), ...this.bot.merchants.values()];
     for (let i = 0; i < 40; i++) {
       const s = this.randomSpot(40);
       if (!s) continue;
@@ -102,8 +102,10 @@ export const ShopKeeping = (Base) => class extends Base {
    * True when it went in.
    */
   *browseShops() {
-    const bot = this.bot, wants = new Set(bot.def.wants || []);
-    const shops = [...bot.others.values()].filter((o) => o.shop);
+    const bot = this.bot, wants = new Set(wanted(bot).map((g) => g.id));
+    // (personal shops over their owners, and hired merchants standing on their own)
+    const shops = [...[...bot.others.values()].filter((o) => o.shop).map((o) => ({ name: o.name, x: o.x, y: o.y, oid: o.shop.oid, merchant: false })),
+      ...[...bot.merchants.values()].filter((m) => m.owner !== bot.charId).map((m) => ({ name: m.name, x: m.x, y: m.y, oid: m.oid, merchant: true }))];
     if (!shops.length || this.shopOpen) return false;
     const o = pick(shops);
     const s = this.spotNear(o.x + (Math.random() < 0.5 ? -60 : 60), o.y, 30);
@@ -111,7 +113,7 @@ export const ShopKeeping = (Base) => class extends Base {
     yield* this.face(o.x);
     yield* this.wait(rand(0.8, 1.8));
     this.pshopRoom = null; this.pshopRows = null;
-    bot.ch?.pshopVisit(o.shop.oid);
+    bot.ch?.pshopVisit(o.oid);
     if (!(yield* waitFor(this, () => this.pshopRoom?.visitor, 3))) return false;
     bot.setActivity(`looking in ${o.name}'s shop`);
     yield* this.wait(rand(2, 5));
@@ -125,7 +127,7 @@ export const ShopKeeping = (Base) => class extends Base {
       const n = Math.min(row.bundles, Math.max(1, Math.floor((bot.meso * 0.4) / row.price)), g.value >= 100000 ? 1 : 50);
       if (n < 1 || bot.meso < n * row.price) continue;
       this.pshopRows = null;
-      bot.ch?.pshopBuy(row.row, n);
+      if (o.merchant) bot.ch?.hiredBuy(row.row, n); else bot.ch?.pshopBuy(row.row, n);
       if (yield* waitFor(this, () => this.pshopRows, 3)) { bought++; notePrice(g.id, each, 'bought'); bot.log(`bought ${n * row.per} ${g.ad} from ${o.name}'s shop for ${n * row.price}`); }
       yield* this.wait(rand(0.8, 1.6));
     }

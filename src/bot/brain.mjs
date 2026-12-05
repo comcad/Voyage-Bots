@@ -278,15 +278,30 @@ export class Brain {
     return false;
   }
 
+  /** The point on a floor it can walk to that is nearest (x, y), or null. */
+  reachableNear(x, y) {
+    const nav = navFor(this.map, this.body), from = nav.platformAt(this.body.fh);
+    if (from === undefined) return null;
+    const reach = nav.reachable(from);
+    let best = null, bd = Infinity;
+    for (const f of this.map.fh.floors) {
+      if (!reach.has(nav.platformAt(f))) continue;
+      const px = Math.max(f.x1 + 5, Math.min(f.x2 - 5, x)), py = f.y1 + ((f.y2 - f.y1) * (px - f.x1)) / ((f.x2 - f.x1) || 1);
+      const d = Math.hypot(px - x, (py - y) * 1.5);
+      if (d < bd) { bd = d; best = { x: px, y: py }; }
+    }
+    return best;
+  }
+
   /** Walks up to an NPC on this map (by its id), talks to it, and returns its first page ({ type, text }), or null. */
   *talkTo(npcId, most = 60) {
     const bot = this.bot;
     const npc = [...bot.npcs.values()].find((n) => n.id === npcId);
     if (!npc) return null;
-    const near = this.spotNear(npc.x, npc.y, 40) || { x: npc.x, y: npc.y };
-    // (one it can't get next to, up on a ledge, is clicked from where it stands while it is on the screen, as the
-    // game lets a player click any NPC they can see)
+    // (one it can't get next to, up on a ledge, is clicked from the nearest place it can get to with the NPC on the
+    // screen, as the game lets a player click any NPC they can see)
     const onScreen = () => Math.abs(npc.x - this.body.x) < 380 && Math.abs(npc.y - this.body.y) < 280;
+    const near = this.reachableNear(npc.x, npc.y) || this.spotNear(npc.x, npc.y, 40) || { x: npc.x, y: npc.y };
     if (!(yield* this.walk(near.x, near.y, 12, most)) && !onScreen()) return null;
     yield* this.face(npc.x);
     yield* this.wait(rand(0.4, 1.2));
@@ -314,6 +329,8 @@ export class Brain {
     if (name === 'shopResult') { this.shopCode = a[0]; return; }
     if (name === 'questResult') { this.questAnswer = a[0]; return; }
     if (name === 'pshop') { this.pshopEvent?.(a[0]); return; }
+    if (name === 'hiredCheck') { this.hiredCheck = a[0]; return; }
+    if (name === 'fredrick') { this.fredrick = a[0]; return; }
     if (name === 'shopBox') { if (a[0].owner === bot.charId && !a[0].oid) this.shopOpen = false; return; }
     // (the last few kept to look back on; running counts of all of them and of the wrong answers, which a stage can need
     // more of than the list keeps)

@@ -28,6 +28,8 @@ export class Bot {
     this.channel = 0;
     this.others = new Map();     // character id -> { id, name, level, job, x, y, bot }
     this.trade = new TradeDesk(this);   // the trade window and deals agreed in chat
+    this.merchants = new Map();  // the hired merchants on the map: object id -> { owner, name, title, x, y }
+    this.nx = null;              // NX: { credit, points, prepaid }, when last asked
     this.mobs = new MobField(this);   // the monsters on the map (some controlled by this bot)
     this.combat = new Combat(this);
     this.drops = new Map();      // oid -> { oid, id, meso, x, y, owner }
@@ -123,7 +125,7 @@ export class Bot {
     const ch = this.ch; this.ch = null;
     if (ch) { ch.h = {}; ch.close(); }
     this.map = null; this.body = null; this.walker = null;
-    this.others.clear(); this.mobs.clear(); this.drops.clear(); this.npcs.clear(); this.reactors.clear();
+    this.others.clear(); this.mobs.clear(); this.drops.clear(); this.npcs.clear(); this.reactors.clear(); this.merchants.clear();
     this.setActivity('offline');
     this.log(why);
     this.service?.onBotChange?.(this);
@@ -152,7 +154,7 @@ export class Bot {
   /** On a new map (the first, or after a portal, death or warp): loaded, placed, and the server told. */
   fieldChanged(f) {
     const map = getMap(f.mapId);
-    this.others.clear(); this.mobs.clear(); this.drops.clear(); this.npcs.clear(); this.reactors.clear();
+    this.others.clear(); this.mobs.clear(); this.drops.clear(); this.npcs.clear(); this.reactors.clear(); this.merchants.clear();
     if (!map) { this.log(`no map data for ${f.mapId}`, 'error'); return; }
     this.map = map;
     if (!this.body) this.body = new Body(map, (start, moves) => this.ch?.move(start, moves));
@@ -275,6 +277,55 @@ export class Bot {
     }
   }
   on_trade(e) { this.trade.event(e); }
+  on_cash(c) { this.nx = c; }
+  on_cashShop(e) { (this.csEvents ??= []).push(e); }
+  on_hiredMerchant(m) { this.merchants.set(m.oid, m); }
+  on_hiredMerchantGone(owner) { for (const [oid, m] of this.merchants) if (m.owner === owner) this.merchants.delete(oid); }
+
+  /**
+   * A trip into the Cash Shop for one thing (by its serial number), paid in NX and taken out of the locker into the
+   * cash tab; then back to the map as a channel change brings it (the plan in hand waits meanwhile: the bot isn't on
+   * the map). The item it got, or null.
+   */
+  async cashShopBuy(sn) {
+    if (!this.ch || this.state !== 'online') return null;
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const wait = (test, ms) => new Promise((res) => { const t0 = Date.now(); const iv = setInterval(() => { const v = test(); if (v || Date.now() - t0 > ms) { clearInterval(iv); res(v || null); } }, 100); });
+    try { this.body?.flush(); } catch { /* */ }
+    this.csEvents = [];
+    this.state = 'cashshop'; this.setActivity('in the Cash Shop');
+    this.ch.enterCashShop();
+    if (!(await wait(() => this.csEvents.find((e) => e.kind === 'entered'), 8000))) { this.state = 'online'; this.log('the Cash Shop would not let it in', 'warn'); return null; }
+    this.log('in the Cash Shop');
+    let got = null;
+    await sleep(2000 + Math.random() * 3000);
+    this.ch.cashBuy(sn, 1);
+    const bought = await wait(() => this.csEvents.find((e) => e.kind === 'bought'), 6000);
+    if (bought) {
+      await sleep(1000 + Math.random() * 1500);
+      this.ch.cashTake(bought.item.cashId, 5);
+      const taken = await wait(() => this.csEvents.find((e) => e.kind === 'taken'), 6000);
+      if (taken) { got = taken.item; this.log(`bought ${got.id} in the Cash Shop`); }
+    } else this.log('the Cash Shop did not sell it (NX short, or not on sale)', 'warn');
+    await sleep(1500 + Math.random() * 2000);
+    // out: answered as a channel change, and in again on the map it left
+    const addr = await new Promise((res) => { this.pendingChannel = res; this.ch.leaveCashShop(); setTimeout(() => res(null), 8000); });
+    this.pendingChannel = null;
+    if (!addr) { this.stop('stuck in the Cash Shop'); return got; }
+    const old = this.ch; old.h = {}; old.close();
+    // (back on the map it left: the plan that went to the Cash Shop carries on, not dropped as a new map drops one)
+    const keep = this.brain?.keepPlan;
+    if (this.brain) this.brain.keepPlan = true;
+    try {
+      const { ch, entered } = await enterChannel(addr.port, this.charId, this.handler);
+      this.ch = ch;
+      this.entered(entered);
+      this.state = 'online';
+      this.ch.checkCash();
+    } catch (e) { this.ch = null; this.stop(`lost the connection leaving the Cash Shop: ${e.message}`); }
+    finally { if (this.brain) this.brain.keepPlan = keep; }
+    return got;
+  }
   on_inventoryGrow(tab, limit) { if (this.inventory) this.inventory.limits[tab] = limit; }
   /** A quest's record from the server: started (with its progress), done, or dropped. */
   on_questRecord(rec) {

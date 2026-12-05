@@ -135,6 +135,18 @@ export class ChannelSession {
         const type = r.ubyte();
         if (type === 0) { this.emit('pshop', { kind: 'error', code: r.ubyte() }); return; }
         this.roomType = type;
+        if (type === 5) {
+          // a hired merchant: who is in (to the end mark), notes, its owner, the owner's sales so far, then its rows
+          r.ubyte(); const slot = r.short(); r.int(); r.string();
+          const visitors = [];
+          for (let seat = r.ubyte(); seat !== 0xff && r.available > 0; seat = r.ubyte()) { readCharLook(r); visitors.push({ seat, name: r.string() }); }
+          for (let n = r.ushort(); n > 0; n--) { r.string(); r.ubyte(); }
+          const owner = r.string();
+          if (slot === 0) { r.short(); r.short(); r.ubyte(); for (let n = r.ubyte(); n > 0; n--) { r.int(); r.short(); r.int(); r.string(); } r.int(); }
+          const title = r.string(); r.ubyte(); const mesos = r.int();
+          this.emit('pshop', { kind: 'room', merchant: true, owner, visitor: slot !== 0, visitors, title, mesos, rows: r.available ? shopRows(r) : [] });
+          return;
+        }
         if (type === 4) {
           r.ubyte(); const me = r.ubyte(); r.ubyte();
           readCharLook(r); const owner = r.string(), visitors = [];
@@ -152,6 +164,11 @@ export class ChannelSession {
         return;
       }
       if (op === 2) { if (r.ubyte() === 3) { const name = r.string(); this.emit('trade', { kind: 'invite', name, serial: r.available >= 4 ? r.int() : 0 }); } return; }
+      if (this.roomType === 5) {
+        if (op === 0x19) { const mesos = r.int(); this.emit('pshop', { kind: 'rows', mesos, rows: shopRows(r) }); }
+        else if (op === 0x0a) { const seat = r.ubyte(), code = r.available ? r.ubyte() : 0; this.emit('pshop', { kind: 'left', seat, code }); if (code === 3 || code === 5 || code === 0x11) this.roomType = 0; }
+        return;
+      }
       if (this.roomType === 4) {
         if (op === 4) { const seat = r.ubyte(); readCharLook(r); this.emit('pshop', { kind: 'visitor', seat, name: r.string() }); }
         else if (op === 0x19) this.emit('pshop', { kind: 'rows', rows: shopRows(r) });
@@ -168,6 +185,29 @@ export class ChannelSession {
       else if (op === 0x0A) { r.ubyte(); this.roomType = 0; this.emit('trade', { kind: 'end', result: r.available ? r.ubyte() : 2 }); }
       else if (op === 6 && r.ubyte() === 8) { r.ubyte(); this.emit('trade', { kind: 'chat', text: r.string() }); }
     });
+    // NX: the three wallets
+    on(S.QUERY_CASH_RESULT, (r) => this.emit('cash', { credit: r.int(), points: r.int(), prepaid: r.int() }));
+    // the Cash Shop: in, its locker, a buy put in the locker, an item taken out of it into the bag
+    on(S.SET_CASH_SHOP, () => this.emit('cashShop', { kind: 'entered' }));
+    on(S.CASHSHOP_OPERATION, (r) => {
+      const op = r.ubyte();
+      const cashItem = () => { const it = { cashId: r.long(), account: r.int() }; r.int(); it.id = r.int(); it.sn = r.int(); it.qty = r.short(); r.skip(13 + 8 + 8); return it; };
+      if (op === 0x4b) { const items = []; for (let n = r.ushort(); n > 0; n--) items.push(cashItem()); this.emit('cashShop', { kind: 'locker', items }); }
+      else if (op === 0x57) this.emit('cashShop', { kind: 'bought', item: cashItem() });
+      else if (op === 0x68) { const pos = r.short(); this.emit('cashShop', { kind: 'taken', pos, item: readItem(r, false) }); }
+      else this.emit('cashShop', { kind: 'other', op });
+    });
+    // a hired merchant: may one be opened (7 yes, 9 Fredrick still holds goods), and the merchants on the map
+    on(S.ENTRUSTED_SHOP_CHECK_RESULT, (r) => this.emit('hiredCheck', r.ubyte()));
+    on(S.SPAWN_HIRED_MERCHANT, (r) => {
+      const owner = r.int(), item = r.int(), x = r.short(), y = r.short(); r.short();
+      const name = r.string(); r.ubyte(); const oid = r.int();
+      this.emit('hiredMerchant', { owner, item, x, y, name, oid, title: r.available >= 2 ? r.string() : '' });
+    });
+    on(S.DESTROY_HIRED_MERCHANT, (r) => this.emit('hiredMerchantGone', r.int()));
+    // Fredrick: what he holds (a store window) and his answer to taking it (0x1e done, 0x22 bag full...)
+    on(S.FREDRICK, (r) => this.emit('fredrick', { kind: 'store', mode: r.ubyte() }));
+    on(S.FREDRICK_MESSAGE, (r) => this.emit('fredrick', { kind: 'message', code: r.ubyte() }));
     // a personal shop's box over its owner: put up (4, with its object id and title) or taken down (0)
     on(S.UPDATE_CHAR_BOX, (r) => {
       const owner = r.int(), type = r.ubyte();
@@ -300,6 +340,22 @@ export class ChannelSession {
   pshopVisit(oid) { this.send(new Writer(C.PLAYER_INTERACTION).byte(4).int(oid).byte(0).byte(0)); }
   pshopBuy(row, bundles) { if (bundles >= 1) this.send(new Writer(C.PLAYER_INTERACTION).byte(0x17).byte(row).short(bundles).int(0)); }
   pshopExit() { this.send(new Writer(C.PLAYER_INTERACTION).byte(0x0A)); this.roomType = 0; }
+  // NX and the Cash Shop: the balance; in (it leaves the map); a buy with NX (1) by serial number; an item out of the
+  // locker into the bag; out again (answered as a channel change)
+  checkCash() { this.send(new Writer(C.CHECK_CASH)); }
+  enterCashShop() { this.send(new Writer(C.ENTER_CASHSHOP).int(Date.now() & 0x7fffffff)); }
+  cashBuy(sn, wallet = 1) { this.send(new Writer(C.CASHSHOP_OPERATION).byte(3).byte(wallet === 2 ? 1 : 0).int(wallet).int(sn).int(0)); }
+  cashTake(cashId, tab = 5) { this.send(new Writer(C.CASHSHOP_OPERATION).byte(0x0d).long(cashId).byte(tab).short(0)); }
+  leaveCashShop() { this.send(new Writer(C.CHANGE_MAP)); }
+  // a hired merchant: may one open here, make it (title, the permit's id), put up (tab, slot, bundles, how many a
+  // bundle, price a bundle), open it (and close its window); visit and buy as with a shop (buy is 0x22); Fredrick
+  hiredRequest() { this.send(new Writer(C.HIRED_MERCHANT_REQUEST).byte(0).int(0).int(0)); }
+  hiredCreate(title, permitId) { this.send(new Writer(C.PLAYER_INTERACTION).byte(0).byte(5).string(title).byte(0).short(0).int(permitId)); }
+  hiredPut(tab, slot, bundles, per, price) { this.send(new Writer(C.PLAYER_INTERACTION).byte(0x21).byte(tab).short(slot).short(bundles).short(per).int(price)); }
+  hiredOpen() { this.send(new Writer(C.PLAYER_INTERACTION).byte(0x0B).byte(1)); this.send(new Writer(C.PLAYER_INTERACTION).byte(0x0A)); this.roomType = 0; }
+  hiredBuy(row, bundles) { if (bundles >= 1) this.send(new Writer(C.PLAYER_INTERACTION).byte(0x22).byte(row).short(bundles).int(0)); }
+  fredrickTake() { this.send(new Writer(C.FREDRICK_ACTION).byte(0x1A)); }
+  fredrickClose() { this.send(new Writer(C.FREDRICK_ACTION).byte(0x1C)); }
   /** A reactor hit by an attack that reaches it: the side of it the character is on, the attack's stance, its skill. */
   hitReactor(oid, side, stance, skill = 0) { this.send(new Writer(C.DAMAGE_REACTOR).int(oid).int(side).short(stance).int(0).int(skill)); }
   /** Answering an NPC: its page's type, 1 on / yes / OK (0 back or no, -1 end), a menu's choice. */

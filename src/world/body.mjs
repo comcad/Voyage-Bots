@@ -15,6 +15,9 @@ export const MOVE_FLUSH = 500;
 /** How long after an attack (or a hit) you stand ready rather than at ease. */
 const ALERT_MS = 5000;
 
+/** A swimmer's speed (1 = 100%): its own, kept within 80% and 140%. */
+const swimSpeed = (speed = 1) => Math.max(0.8, Math.min(1.4, speed || 1));
+
 export class Body {
   /** `send(start, moves)` puts a movement packet on the wire. */
   constructor(map, send) {
@@ -147,6 +150,7 @@ export class Body {
           if (dir * this.vx < J * 0.8) this.vx += dir * J * 0.8;
           if (dir * this.vx > J) this.vx = dir * J;
           this.fh = null; this.y = Math.floor(this.y - 1); this.vy = -JUMP * (swim ? 0.7 : 1);
+          if (swim) this.strokeAt = this.now;
           this.moveEvent = { kind: 'jump', vx: this.vx, vy: this.vy };
         }
       } else {
@@ -161,10 +165,17 @@ export class Body {
     if (!this.fh) {
       if (dir) this.facingRight = dir > 0;
       const x0 = this.x, y0 = this.y;
+      // a stroke in water: the jump key off the floor lifts you (one each 300ms at most)
+      if (swim && inp.jump && this.now - (this.strokeAt ?? -1e9) >= 300) {
+        this.strokeAt = this.now;
+        this.vy = -swimSpeed(this.speed) * PHYS.swimSpeed * PHYS.swimStroke;
+        this.moveEvent = { kind: 'jump', vx: this.vx, vy: this.vy };
+      }
       const v0 = { vx: this.vx, vy: this.vy };
-      if (dir) this.vx = accelerate(this.vx, dir * PHYS.airAccel, PHYS.airLimit, dt);
+      if (swim) this.swimStep(dt, inp, dir);
+      else if (dir) this.vx = accelerate(this.vx, dir * PHYS.airAccel, PHYS.airLimit, dt);
       else this.vx = approach(this.vx, 0, (this.vy < PHYS.maxFall ? PHYS.airDrag : PHYS.airDrag * 100) * dt);
-      fh.fall(this, dt, this.ignoreFh, false, v0);
+      fh.fall(this, dt, this.ignoreFh, swim, v0);
       // falling with up held catches a ladder / rope the step passed within 10px of
       if (!this.fh && this.vy > 0 && inp.up) {
         const l = this.map.ladderIn(Math.round(x0), Math.round(y0), Math.round(this.x), Math.round(this.y));
@@ -200,6 +211,26 @@ export class Body {
     else if (this.action === 'walk') st = 'walk';
     if (st === 'stand' && this.now < this.alertUntil) st = 'alert';
     return stanceByte(st, !this.facingRight);
+  }
+
+  /**
+   * In water, off the floor, one step of the game's swimming: no gravity, it sinks to a steady speed; up slows the sink
+   * to under a third, down dives at half again; left and right swim across. Faster than that (just after a stroke) the
+   * water's drag slows it back.
+   */
+  swimStep(dt, inp, dir) {
+    const fs = this.map.fh.fs || 1, D = fs * (PHYS.floatDrag / PHYS.swimMass) * dt;
+    const max = swimSpeed(this.speed) * PHYS.swimSpeed, A = PHYS.swimForce / PHYS.swimMass;
+    const over = (v) => (v > max ? Math.max(max, v - D) : v < -max ? Math.min(-max, v + D) : v);
+    this.vx = over(this.vx);
+    if (dir) { if (dir * this.vx < max) this.vx = dir > 0 ? Math.min(max, this.vx + A * dt) : Math.max(-max, this.vx - A * dt); }
+    else this.vx = this.vx > 0 ? Math.max(0, this.vx - D) : Math.min(0, this.vx + D);
+    this.vy = over(this.vy);
+    if (inp.up) {
+      const L = 0.3 * max;
+      if (this.vy > L) this.vy = Math.max(L, this.vy - A * dt); else if (this.vy < L) this.vy = Math.min(L, this.vy + 0.5 * A * dt);
+    } else if (inp.down) this.vy = 1.5 * max;
+    else if (this.vy < max) this.vy = Math.min(max, this.vy + A * dt);
   }
 
   /** The step's movement, gathered as the client gathers yours (see the class note). */

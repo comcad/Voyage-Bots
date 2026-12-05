@@ -5,6 +5,7 @@
  */
 import { PHYS, groundBrake } from './physics.mjs';
 import { navFor } from './nav.mjs';
+import { swimKeys } from './swim.mjs';
 
 export class Walker {
   constructor(body) {
@@ -216,6 +217,16 @@ export class Walker {
         if (b.ladder) return { jump: true, dir: e.off2 };
         if (landed()) return null;
         return { dir: e.off2 };
+      }
+      case 'swim': {
+        // off the floor, strokes up and across, and settled onto the platform it leads to (as nav.mjs tried it)
+        if (first) this.swimming = { t: 0, left: false };
+        const sw = this.swimming;
+        sw.t += this.dt;
+        if (!b.fh) sw.left = true;
+        else if (sw.left && !b.ladder) { landed(); return null; }
+        if (sw.t > 15) { this.nav.failed(e); this.path = null; return {}; }
+        return swimKeys(b, e.sx, e.sy);
       }
       case 'portal':
         // up in the portal: the bot goes through it (Bot.tick), and is at the other end

@@ -8,7 +8,9 @@ export const PHYS = {
   walk: 125, jump: 555, gravity: 2000, maxFall: 670, climb: 100,
   walkAccel: 1400, walkBrake: 800, airAccel: 200, airLimit: (125 / 140000) * 10000, airDrag: 1,
   minFriction: 0.05, maxFriction: 2,
-  swimAccel: 1200, swimSpeed: 140, swimDrag: 1000, swimDec: 0.9,
+  // in water: a swimmer's push (over the mass), top speed, the water's drag, a stroke's lift (times the top speed),
+  // and walking's slow-down
+  swimForce: 120000, swimMass: 100, swimSpeed: 140, floatDrag: 100000, swimStroke: 5, swimDec: 0.9,
 };
 
 /** Speed up toward the force's side of +-limit without passing it. */

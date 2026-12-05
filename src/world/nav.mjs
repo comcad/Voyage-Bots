@@ -2,11 +2,12 @@
  * Finding the way round a map. The map's floors are split into platforms (floors you can walk between without
  * leaving the ground); the ways between platforms are found by trying them with the same physics the bots move by:
  * jumps (standing, running, straight up) from points along each platform, walking off its ends, down-jumps, and
- * every ladder and rope both ways (and from one rope across to the next). A route is then the quickest chain of those, walking along platforms between them.
+ * every ladder and rope both ways (and from one rope across to the next), and in water a swim to the platforms near. A route is then the quickest chain of those, walking along platforms between them.
  * Built once per map and kept.
  */
 import { PHYS } from './physics.mjs';
 import { Body } from './body.mjs';
+import { swimKeys } from './swim.mjs';
 
 const STEP = 1 / 30;            // the physics step used to try the moves (s)
 const SAMPLE = 30;              // how far apart takeoff points are tried along a platform (px)
@@ -115,6 +116,19 @@ export class NavGraph {
       }
     }
     return out;
+  }
+
+  /** A swim from (fx on floor f of platform a) toward (tx, ty), as the walker swims it: where it lands, or null. */
+  swim(a, f, fx, tx, ty, most = 12) {
+    const b = this.body(); b.placeAt(fx, this.map.fh.constructor.yAt(f, fx)); b.fh = f;
+    let left = false;
+    for (let t = 0; t < most; t += STEP) {
+      b.step(STEP, swimKeys(b, tx, ty));
+      if (b.respawned || b.ladder) return null;
+      if (!b.fh) left = true;
+      else if (left) return this.platformAt(b.fh) === a.id ? null : { f: b.fh, x: b.x, y: b.y, t: t + STEP };
+    }
+    return null;
   }
 
   add(from, fx, land, kind, dir, cost, extra = {}) {
@@ -268,6 +282,26 @@ export class NavGraph {
           const b = this.body(); b.ladder = l; b.fh = null; b.x = l.x; b.y = entryY; b.zMass = 0;
           let u = 0; while (b.ladder && u < 30) { b.step(STEP, { up: true }); u += STEP; }
           if (!b.ladder && b.fh && !b.respawned) this.add(from, x0, { f: b.fh, x: b.x, y: b.y, t: u }, 'ropeJump', 0, u + 0.5, { ...extra, h: l.y1 - 40 });
+        }
+      }
+    }
+    // in water: swum from each platform to the others near it (strokes up, across, settling onto it), where the swim
+    // ends being where it leads
+    if (map.watery) {
+      for (const a of this.platforms) {
+        for (const c of this.platforms) {
+          if (c === a) continue;
+          const cy = Math.min(...c.floors.map((q) => Math.min(q.y1, q.y2))), ay = Math.min(...a.floors.map((q) => Math.min(q.y1, q.y2)));
+          const gap = c.x1 > a.x2 ? c.x1 - a.x2 : a.x1 > c.x2 ? a.x1 - c.x2 : 0;
+          if (gap > 500 || cy < ay - 900 || cy > ay + 400) continue;
+          // (from the point of this platform nearest that one, to the point of that one nearest it, a little in)
+          const fx = Math.max(Math.max(a.x1, fh.wallL) + 6, Math.min(Math.min(a.x2, fh.wallR) - 6, (c.x1 + c.x2) / 2));
+          const tx = Math.max(c.x1 + 12, Math.min(c.x2 - 12, fx));
+          const ff = a.floors.find((q) => fx >= q.x1 && fx <= q.x2), tf = c.floors.find((q) => tx >= q.x1 && tx <= q.x2);
+          if (!ff || !tf || !map.swimming(fx, fh.constructor.yAt(ff, fx) - 5)) continue;
+          const ty = fh.constructor.yAt(tf, tx);
+          const land = this.swim(a, ff, fx, tx, ty);
+          if (land) this.add(a.id, fx, land, 'swim', Math.sign(tx - fx), land.t + 0.3, { sx: Math.round(tx), sy: Math.round(ty) });
         }
       }
     }

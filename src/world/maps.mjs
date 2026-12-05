@@ -70,12 +70,15 @@ export class GameMap {
     this.name = mapName(id);
   }
 
-  /** In water: everywhere on a swim map, else inside one of its swim areas. */
+  /** In water: everywhere on a swim map (info/swim not 0), else inside one of its swim areas (at the map's root). */
   swimming(x, y) {
-    if (Number(this.info.swim) === 1) return true;
-    this.swimAreas ??= vals(this.info.swimArea).map(([, r]) => ({ x1: Number(r.x1), y1: Number(r.y1), x2: Number(r.x2), y2: Number(r.y2) }));
+    if (Number(this.info.swim)) return true;
+    this.swimAreas ??= vals(this.data.swimArea || this.info.swimArea).map(([, r]) => ({ x1: Number(r.x1), y1: Number(r.y1), x2: Number(r.x2), y2: Number(r.y2) }));
     return this.swimAreas.some((r) => x >= r.x1 && x <= r.x2 && y >= r.y1 && y <= r.y2);
   }
+
+  /** Whether any of it is water (a swim map, or one with swim areas). */
+  get watery() { return !!Number(this.info.swim) || vals(this.data.swimArea || this.info.swimArea).length > 0; }
 
   /** The first ladder / rope within 10px of the x span from (x1, y1) to (x2, y2) whose height overlaps the y span. */
   ladderIn(x1, y1, x2, y2) {

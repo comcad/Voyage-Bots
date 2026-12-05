@@ -31,9 +31,16 @@ const Orders = (Base) => class extends Base {
     yield* this.travel(map);
     if (this.bot.def.doing?.kind === 'go') this.remember(null);
   }
-  orderFollow(name) { this.following = name; this.remember({ kind: 'follow', name }); this.switchTo(this.keepUp(name)); }
-  *keepUp(name) {
-    yield* this.follow(name);
+  /** Keeps with a player, for good or (`sec`) a while, as one tagging along goes its own way after. */
+  orderFollow(name, sec = 0) {
+    this.following = name;
+    this.remember({ kind: 'follow', name, ...(sec ? { until: Date.now() + sec * 1000 } : {}) });
+    this.switchTo(this.keepUp(name, sec));
+  }
+  *keepUp(name, sec = 0) {
+    const end = sec ? Date.now() + sec * 1000 : 0;
+    yield* this.follow(name, end ? { until: () => Date.now() > end } : {});
+    if (this.following === name) this.following = null;
     if (this.bot.def.doing?.kind === 'follow' && this.bot.def.doing.name === name) this.remember(null);
   }
   /** Goes to a map to train there a while (a quarter of an hour or so), then back to town. */
@@ -84,7 +91,12 @@ const Orders = (Base) => class extends Base {
     const left = (d.left ?? (d.until ? d.until - Date.now() : 0)) / 1000;
     const again = (what) => bot.log(`back in: ${what}`);
     if (d.kind === 'go' && this.map.id !== d.map) { again(`still on the way to ${mapName(d.map)}`); return this.goTo(d.map); }
-    if (d.kind === 'follow' && !this.leader?.()) { again(`following ${d.name} again`); this.following = d.name; return this.keepUp(d.name); }
+    if (d.kind === 'follow' && !this.leader?.() && (!d.until || left > 30)) {
+      again(`following ${d.name} again`);
+      this.following = d.name;
+      if (d.until) this.remember({ kind: 'follow', name: d.name, until: Date.now() + left * 1000 });
+      return this.keepUp(d.name, d.until ? left : 0);
+    }
     if (d.kind === 'train' && left > 60) {
       again(`back to training at ${mapName(d.map)}`);
       this.remember({ kind: 'train', map: d.map, until: Date.now() + left * 1000 });

@@ -214,9 +214,8 @@ export class SocialBoard {
       if (!spot) { who.say(pick(['wait where do we even go lol', 'hmm idk where to go'])); return; }
       this.trainTogether(to, who, spot);
     } else if (x.do === 'follow') {
-      who.brain.orderFollow?.(to.name);
-      // (a while, as a player tags along, then its own way again)
-      setTimeout(() => { if (who.brain.following === to.name) { who.brain.following = null; who.brain.remember?.(null); } }, rand(3, 8) * 60000);
+      // (a while, as a player tags along, then its own way again; the while kept with the task, over a relog too)
+      who.brain.orderFollow?.(to.name, rand(180, 480));
     } else if (x.do === 'go') {
       const place = x.place ? findPlace(x.place, who.map.id, keepOut) : null;
       if (place) who.brain.orderGo?.(place);

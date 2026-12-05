@@ -14,6 +14,7 @@ import { isFm, fmPlace, FM_ROOMS, ENTRANCE } from './market.mjs';
 import { ShopKeeping } from './pshop.mjs';
 import { HiredMerchanting } from './hired.mjs';
 import { mapName } from '../world/maps.mjs';
+import { routeBetween } from '../world/route.mjs';
 import { townOf, townsFrom, trainingMaps } from '../world/training.mjs';
 import { BossFighting } from './hunting.mjs';
 import { Leading } from './leading.mjs';
@@ -243,8 +244,10 @@ export class Townsperson extends Orders(Questing(Shopping(Fighting(TownBrain))))
   *roam() {
     const bot = this.bot, d = bot.def;
     if (!this.map.town || Date.now() < (d.townSince || 0) + (d.stayFor || 30) * 60000) return false;
-    const keepOut = this.settings.keepOut || [], level = bot.stats.level || d.level || 1;
-    const towns = townsFrom(this.map.id, keepOut, d.fmFrom).filter((t) => t.id !== this.map.id);
+    const keepOut = this.keepAway(), level = bot.stats.level || d.level || 1;
+    // (not one whose way there leads through monsters that could take it down in a few touches)
+    const safe = (to) => (routeBetween(this.map.id, to, keepOut, 40, d.fmFrom) || []).every((h) => h.portal.tm === to || !this.risky(h.portal.tm));
+    const towns = townsFrom(this.map.id, keepOut, d.fmFrom).filter((t) => t.id !== this.map.id && safe(t.id));
     if (!towns.length) return false;
     const weight = towns.map((t) => (trainingMaps(level, t.id, keepOut).length ? 2 : 1) / (1 + t.hops / 8));
     let r = Math.random() * weight.reduce((a, b) => a + b, 0), to = towns[0];

@@ -264,6 +264,15 @@ export class Combat {
       bot.ch?.healOverTime(s.hp < s.maxHp ? 10 : 0, s.mp < s.maxMp ? 3 : 0);
     }
   }
+  /** A potion now when HP is under `frac` of the most (one a second at most); true when it drank one. */
+  topUp(frac) {
+    const bot = this.bot, s = bot.stats, now = bot.body?.now || 0;
+    if (!s.maxHp || s.hp >= s.maxHp * frac || now - this.potionAt < 1000) return false;
+    const pot = this.find(2, (id) => HP_POTIONS.has(id) && id !== 2000004 && id !== 2000005) || this.find(2, (id) => HP_POTIONS.has(id));
+    if (!pot) return false;
+    bot.ch?.useItem(pot.slot, pot.id); this.potionAt = now; this.usedOne(pot);
+    return true;
+  }
   usedOne(pot) { const it = this.inv[2][pot.slot]; if (it) it.qty = Math.max(0, (it.qty || 1) - 1); }
 
   /** How much the weapon has left to shoot (null for a weapon that shoots nothing). */

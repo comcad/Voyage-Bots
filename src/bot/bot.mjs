@@ -260,6 +260,21 @@ export class Bot {
     for (let i = moves.length - 1; i >= 0; i--) if (moves[i].x !== undefined) { o.x = moves[i].x; o.y = moves[i].y; break; }
     o.seen = Date.now();
   }
+  /**
+   * A death on this map: twice on one (not a town, nor a party quest's) within twenty minutes, and it keeps away from
+   * it for an hour where there is another way (Brain.travel), as a player gives up on a place that keeps killing them.
+   */
+  diedHere() {
+    const d = this.def, now = Date.now(), map = this.map;
+    if (!map || map.town || pqFor(map.id)) return;
+    d.deaths = (d.deaths || []).filter((x) => now - x.at < 20 * 60000);
+    d.deaths.push({ map: map.id, at: now });
+    if (d.deaths.filter((x) => x.map === map.id).length >= 2) {
+      d.avoidMaps = Object.fromEntries(Object.entries(d.avoidMaps || {}).filter(([, until]) => until > now));
+      d.avoidMaps[map.id] = now + 60 * 60000;
+      this.log(`keeps dying at ${map.name}: keeping away from it for a while`, 'warn');
+    }
+  }
   on_stats(s) {
     const wasAlive = (this.stats.hp ?? 1) > 0;
     if (process.env.VB_DEBUG && s.hp !== undefined && (s.hp === 0 || this.body?.dead)) this.log(`debug: hp now ${s.hp} (dead ${!!this.body?.dead})`);
@@ -268,6 +283,7 @@ export class Bot {
     if (s.hp === 0 && wasAlive && this.body) {
       this.body.dead = true;
       this.log('died', 'warn');
+      this.diedHere();
       this.setActivity('dead');
       this.reviveSoon(3000 + Math.random() * 4000);
     }

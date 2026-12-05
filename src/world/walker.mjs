@@ -76,6 +76,12 @@ export class Walker {
     // progress: the distance to the goal shrinking; without any for 4s, plan again (three times, then give up)
     const d = Math.hypot(b.x - this.goal.x, b.y - this.goal.y);
     if (d < this.best - 10) { this.best = d; this.lastProgress = b.now; }
+    // (walking to a way's takeoff is progress too, though the way can lead off from the goal first, round the map)
+    const next = this.path?.[this.i];
+    if (this.phase === 'approach' && next) {
+      const a = Math.abs(b.x - next.fx);
+      if (this.toward !== next) { this.toward = next; this.towardBest = a; } else if (a < this.towardBest - 10) { this.towardBest = a; this.lastProgress = b.now; }
+    }
     // (while a way is under way, moving at all is progress: a climb to a rope's jumping height can take it further first)
     if (this.phase === 'act' && this.path) {
       if (!this.mark || Math.hypot(b.x - this.mark.x, b.y - this.mark.y) > 12) { this.mark = { x: b.x, y: b.y }; this.lastProgress = b.now; }
@@ -191,9 +197,25 @@ export class Walker {
           r.stage = 'jump';
           return { jump: true, dir: e.off ?? e.dir };
         }
-        if (b.ladder) return { jump: true, dir: e.off ?? e.dir };
+        const off = e.off ?? e.dir;
+        if (r.stage === 'jump') {
+          // (one across to the next rope: up held on the way, and on that one up and out at its top, or off it at a
+          // height to the side)
+          if (b.ladder && b.ladder.id !== e.catch) return { jump: true, dir: off };
+          if (b.ladder) { r.stage = 'climb2'; return {}; }
+          if (landed()) return null;
+          return e.catch !== undefined ? { dir: off, up: true } : { dir: off };
+        }
+        if (r.stage === 'climb2') {
+          if (!b.ladder) { if (b.fh) { landed(); return null; } return {}; }
+          if (e.h2 === undefined) return { up: true };
+          if (Math.abs(b.y - e.h2) > 3) return b.y > e.h2 ? { up: true } : { down: true };
+          r.stage = 'jump2';
+          return { jump: true, dir: e.off2 };
+        }
+        if (b.ladder) return { jump: true, dir: e.off2 };
         if (landed()) return null;
-        return { dir: e.off ?? e.dir };
+        return { dir: e.off2 };
       }
       case 'portal':
         // up in the portal: the bot goes through it (Bot.tick), and is at the other end

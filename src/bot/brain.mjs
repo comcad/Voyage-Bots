@@ -5,6 +5,8 @@
  * helper in their own files.
  */
 import { navFor } from '../world/nav.mjs';
+import { getMap } from '../world/maps.mjs';
+import { mobKind } from '../world/mobs.mjs';
 import { line, answer, asks, typingDelay, nameIn, TALK_X } from './chat.mjs';
 import { stockValue } from './market.mjs';
 import { nextRole, stintFor, WHY } from './day.mjs';
@@ -74,13 +76,50 @@ export class Brain {
     target = Number(target);
     this.keepPlan = true;
     try {
+      // (maps it keeps dying on: round them for a while, where there is another way)
+      const shy = this.shyOf();
       for (let hops = 0; hops < 40 && this.map.id !== target; hops++) {
-        const route = routeBetween(this.map.id, target, avoid.filter((m) => m !== target), 40, this.bot.def.fmFrom);
-        if (!route?.length) { this.bot.log(`no way from ${this.map.name} to map ${target}`, 'warn'); return false; }
+        const route = routeBetween(this.map.id, target, [...avoid, ...shy].filter((m) => m !== target && m !== this.map.id), 40, this.bot.def.fmFrom);
+        if (!route?.length) {
+          const kept = shy.length && routeBetween(this.map.id, target, avoid.filter((m) => m !== target), 40, this.bot.def.fmFrom);
+          this.bot.log(kept ? `not going through ${shy.map((m) => getMap(m)?.name || m).join(', ')} again for now` : `no way from ${this.map.name} to map ${target}`, 'warn');
+          return false;
+        }
+        // (little HP left, as after dying: well again first, before setting off through monsters)
+        if (hops === 0) yield* this.readyFor(route);
         if (!(yield* this.takePortal(route[0].portal.pn))) return false;
       }
       return this.map.id === target;
     } finally { this.keepPlan = false; }
+  }
+  /** The maps it keeps dying on, kept away from for now (Bot.diedHere). */
+  shyOf() { const now = Date.now(); return Object.entries(this.bot.def.avoidMaps || {}).filter(([, until]) => until > now).map(([m]) => Number(m)); }
+  /** Where not to go: the settings' maps left out, and the ones it keeps dying on. */
+  keepAway() { return [...(this.settings.keepOut || []), ...this.shyOf()]; }
+  /**
+   * Before setting off through monsters with little HP left (as after dying): potions up to most of it, or, with none
+   * and nothing about to fight it, a rest where it stands (natural recovery), ten minutes at most, as a player sits it
+   * out in town. Not when keeping up with someone or in a party quest.
+   */
+  *readyFor(route) {
+    const bot = this.bot, s = bot.stats;
+    if (!s.maxHp || s.hp >= s.maxHp * 0.6 || this.following || this.leader?.() || pqFor(this.map.id)) return;
+    if (!route.some((h) => { const m = getMap(h.portal.tm); return m && !m.town && m.mobSpawns.length > 0; })) return;
+    const restHere = this.map.town || !this.map.mobSpawns.length;
+    const was = bot.activity;
+    bot.setActivity('getting its HP back before heading out');
+    for (let t = 0; t < 600 && s.hp < s.maxHp * 0.7 && bot.state === 'online' && !this.body?.dead;) {
+      if (bot.combat?.topUp(0.7)) { yield* this.wait(1.2); t += 1.2; continue; }
+      if (!restHere) break;
+      yield* this.wait(5); t += 5;
+    }
+    if (was) bot.setActivity(was);
+  }
+  /** A map whose monsters could take it down in a few touches (or far above its level), for one passing through. */
+  risky(id) {
+    const m = getMap(id), s = this.bot.stats;
+    if (!m || m.town) return false;
+    return m.mobSpawns.some((sp) => { const k = mobKind(sp.id); return !k.boss && k.bodyAttack && (k.level >= (s.level || 1) + 15 || k.pad * k.pad * 0.0085 * 4 >= (s.maxHp || 1)); });
   }
   /** Walks into a portal of this map and goes through it; true once on the map it leads to. */
   *takePortal(name) {

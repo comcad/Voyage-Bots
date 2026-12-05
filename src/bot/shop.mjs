@@ -52,7 +52,7 @@ export const Shopping = (Base) => class extends Base {
    */
   storeFor() {
     const bot = this.bot;
-    for (const t of townsFrom(this.map.id, this.settings.keepOut || [], bot.def.fmFrom)) {
+    for (const t of townsFrom(this.map.id, this.keepAway?.() || this.settings.keepOut || [], bot.def.fmFrom)) {
       if (STORES[t.id]) return STORES[t.id];
       const k = storeKeepers().find((s) => s.town === t.id && storeItems().get(s.npc)?.some((r) => HP_KINDS.has(r.id)));
       if (k) return { map: k.map, npc: k.npc };

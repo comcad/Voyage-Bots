@@ -2,7 +2,7 @@
  * Finding the way round a map. The map's floors are split into platforms (floors you can walk between without
  * leaving the ground); the ways between platforms are found by trying them with the same physics the bots move by:
  * jumps (standing, running, straight up) from points along each platform, walking off its ends, down-jumps, and
- * every ladder and rope both ways. A route is then the quickest chain of those, walking along platforms between them.
+ * every ladder and rope both ways (and from one rope across to the next). A route is then the quickest chain of those, walking along platforms between them.
  * Built once per map and kept.
  */
 import { PHYS } from './physics.mjs';
@@ -77,6 +77,44 @@ export class NavGraph {
       if (!l || this.platformAt(l.f) !== e.to) return false;
     }
     return true;
+  }
+
+  /**
+   * From a rope at height h, a jump off it to the side holding up, caught on the way down by another rope (as players
+   * cross from one rope to the next): { l, y, t } (the rope, where it was caught, how long it took), or null.
+   */
+  catchRope(l, h, dir) {
+    const b = this.body(); b.ladder = l; b.fh = null; b.x = l.x; b.y = h; b.zMass = 0; b.facingRight = dir > 0;
+    let inp = { jump: true, dir, up: true };
+    for (let t = 0; t < 2; t += STEP) {
+      b.step(STEP, inp);
+      inp = { dir, up: true };
+      // (still on its own rope: the jump didn't take)
+      if (b.ladder) return b.ladder !== l ? { l: b.ladder, y: b.y, t: t + STEP } : null;
+      if (b.fh || b.respawned) return null;
+    }
+    return null;
+  }
+
+  /**
+   * Off a rope caught at height y: out at its top when that has a floor, or a jump off to either side at heights along
+   * it. [{ land, cost, how }] (how: h2, the height it jumps from, with off2 its way; none for the top).
+   */
+  offRope(l, y) {
+    const out = [];
+    if (l.uf) {
+      const b = this.body(); b.ladder = l; b.fh = null; b.x = l.x; b.y = y; b.zMass = 0;
+      let u = 0; while (b.ladder && u < 30) { b.step(STEP, { up: true }); u += STEP; }
+      if (!b.ladder && !b.respawned) { const land = b.fh ? { f: b.fh, x: b.x, y: b.y, t: 0 } : this.fly(b, {}, {}); if (land) out.push({ land, cost: u + land.t, how: {} }); }
+    }
+    for (let h = l.y1 + 12; h <= l.y2 - 8; h += 36) {
+      for (const dir of [-1, 1]) {
+        const b = this.body(); b.ladder = l; b.fh = null; b.x = l.x; b.y = h; b.zMass = 0; b.facingRight = dir > 0;
+        const land = this.fly(b, { jump: true, dir }, { dir });
+        if (land) out.push({ land, cost: Math.abs(h - y) / PHYS.climb + land.t, how: { h2: h, off2: dir } });
+      }
+    }
+    return out;
   }
 
   add(from, fx, land, kind, dir, cost, extra = {}) {
@@ -220,6 +258,9 @@ export class NavGraph {
             const b = this.body(); b.ladder = l; b.fh = null; b.x = l.x; b.y = h; b.zMass = 0; b.facingRight = dir > 0;
             const land = this.fly(b, { jump: true, dir }, { dir });
             if (land) this.add(from, x0, land, 'ropeJump', en.run ? en.sdir : dir, Math.abs(h - entryY) / PHYS.climb + land.t + 0.5, { ...extra, h, off: dir });
+            // (or held up on the way, onto the next rope over, and off that one)
+            const c = this.catchRope(l, h, dir);
+            if (c) for (const o of this.offRope(c.l, c.y)) this.add(from, x0, o.land, 'ropeJump', en.run ? en.sdir : dir, Math.abs(h - entryY) / PHYS.climb + c.t + o.cost + 1, { ...extra, h, off: dir, catch: c.l.id, ...o.how });
           }
         }
         // caught from beside, it can also be climbed out at its top (the ones from below have their own way up)

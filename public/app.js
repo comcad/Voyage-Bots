@@ -152,7 +152,26 @@ document.querySelectorAll('[data-group]').forEach((btn) => btn.addEventListener(
 }));
 
 // ---------------------------------------------------------------- one bot
-async function openDetail(id) { current = id; $('detail').hidden = false; showDetail(); const out = await api(`/bots/${id}/log`).catch(() => ({ log: [] })); $('d-log').replaceChildren(...out.log.map(logLine)); $('d-log').scrollTop = 1e9; render(); $('detail').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
+async function openDetail(id) { current = id; $('detail').hidden = false; showDetail(); const out = await api(`/bots/${id}/log`).catch(() => ({ log: [] })); $('d-log').replaceChildren(...out.log.map(logLine)); $('d-log').scrollTop = 1e9; render(); $('detail').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); loadMemory(id); }
+
+/** What the bot remembers (kept between logins): where it stands, what it wears and is after, what it did and said, who it knows. */
+async function loadMemory(id) {
+  const m = await api(`/bots/${id}/memory`).catch(() => null);
+  if (!m || current !== id) return;
+  const ago = (t) => { const s = Math.round((Date.now() - t) / 60000); return s < 60 ? `${s} min ago` : s < 2880 ? `${Math.round(s / 60)} h ago` : `${Math.round(s / 1440)} d ago`; };
+  const row = (label, text) => { const p = document.createElement('p'); const b = document.createElement('b'); b.textContent = `${label}: `; p.append(b, text); return p; };
+  const s = m.self || {}, out = [];
+  if (s.level) out.push(row('Now', `level ${s.level}${s.jobName ? ` ${s.jobName}` : ''} · fame ${s.fame ?? 0} · ${(s.meso ?? 0).toLocaleString()} mesos${s.map ? ` · last on ${s.map}` : ''}`));
+  if (s.worn?.length) out.push(row('Wears', s.worn.map((w) => `${w.name} (${w.slot})`).join(', ')));
+  if (s.bag?.length) out.push(row('Carries', s.bag.slice(0, 10).map((i) => `${i.n} ${i.name}`).join(', ')));
+  const goal = (m.goals || []).find((g) => !g.got), got = (m.goals || []).filter((g) => g.got > 0).slice(-3);
+  if (goal) out.push(row('Working toward', `${goal.name} (${goal.why}${goal.store ? `, ${goal.store.price.toLocaleString()} mesos at a store` : ', from drops or other players'})`));
+  if (got.length) out.push(row('Got', got.map((g) => g.name).join(', ')));
+  if (m.people?.length) out.push(row('Knows', m.people.slice(0, 8).map((p) => `${p.name} (${Object.keys(p.what).join(', ')})`).join(', ')));
+  if (m.did?.length) out.push(row('Lately', m.did.slice(-8).reverse().map((d) => `${d.text} (${ago(d.at)})`).join(' · ')));
+  if (m.said?.length) out.push(row('Said', m.said.slice(-5).reverse().map((d) => `"${d.text}"`).join(' · ')));
+  $('d-memory').replaceChildren(...(out.length ? out : [row('Nothing yet', 'it remembers once it has been in the game')]));
+}
 function showDetail() {
   const b = bots.get(current);
   if (!b) { $('detail').hidden = true; current = null; return; }

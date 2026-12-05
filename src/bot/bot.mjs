@@ -13,6 +13,8 @@ import { Combat } from './combat.mjs';
 import { reactorKind } from '../world/reactors.mjs';
 import { pqFor } from '../pq/index.mjs';
 import { TradeDesk } from './trade.mjs';
+import { Memory } from './memory.mjs';
+import { Wardrobe } from './gear.mjs';
 import { bossById, bossesOn } from '../world/bosses.mjs';
 
 const LOG_KEEP = 200;
@@ -29,6 +31,8 @@ export class Bot {
     this.channel = 0;
     this.others = new Map();     // character id -> { id, name, level, job, x, y, bot }
     this.trade = new TradeDesk(this);   // the trade window and deals agreed in chat
+    this.memory = new Memory(this);     // what it said and did, where it stands, who it knows, the gear it is after
+    this.wardrobe = new Wardrobe(this); // putting on better gear as it gets it
     this.merchants = new Map();  // the hired merchants on the map: object id -> { owner, name, title, x, y }
     this.nx = null;              // NX: { credit, points, prepaid }, when last asked
     this.mobs = new MobField(this);   // the monsters on the map (some controlled by this bot)
@@ -51,6 +55,7 @@ export class Bot {
     const line = { t: Date.now(), level, text };
     this.logs.push(line);
     if (this.logs.length > LOG_KEEP) this.logs.shift();
+    this.memory?.noteLog(text, level);
     this.service?.onBotLog?.(this, line);
   }
 
@@ -121,6 +126,9 @@ export class Bot {
     this.trade.room = null;
     this.def.meso = this.meso;
     this.service?.store?.save?.();
+    this.wardrobe.stop();
+    if (this.inventory) this.memory.snapshot();
+    this.memory.save();
     this.state = 'offline';
     try { this.body?.flush(); } catch { /* closed */ }
     const ch = this.ch; this.ch = null;
@@ -214,7 +222,15 @@ export class Bot {
       this.reviveSoon(12000, tries - 1);
     }, ms);
   }
-  on_setField(f) { if (f.charData && f.info) { Object.assign(this.stats, f.info.stats); this.inventory = f.info.inventory; this.meso = f.info.meso; this.quests = f.info.quests || {}; } this.fieldChanged(f); }
+  on_setField(f) {
+    if (f.charData && f.info) {
+      Object.assign(this.stats, f.info.stats); this.inventory = f.info.inventory; this.meso = f.info.meso; this.quests = f.info.quests || {};
+      // in the game: where it stands remembered, and a look at its gear once it has settled
+      setTimeout(() => this.memory.snapshot(), 0);
+      this.wardrobe.soon(8000 + Math.random() * 8000);
+    }
+    this.fieldChanged(f);
+  }
   /** A packet that couldn't be read (logged once a minute per kind, so a layout mistake shows). */
   on_packetError(op, e) {
     const k = `pe${op}`, now = Date.now();
@@ -250,6 +266,14 @@ export class Bot {
     if (s.level !== undefined) this.def.level = s.level;
     if (s.job !== undefined) this.def.job = s.job;
     if (s.meso !== undefined) this.meso = s.meso;
+    // a new level, job or stats: maybe better gear it can wear now; and where it stands, remembered
+    if (['level', 'job', 'str', 'dex', 'int', 'luk'].some((k) => s[k] !== undefined)) this.wardrobe.soon(3000 + Math.random() * 5000);
+    this.rememberSoon();
+  }
+  /** Where it stands, remembered a moment from now (once, however many changes come meanwhile). */
+  rememberSoon() {
+    if (this.snapTimer) return;
+    this.snapTimer = setTimeout(() => { this.snapTimer = null; if (this.inventory) this.memory.snapshot(); }, 3000);
   }
   /** The server's answer to sitting on a map seat (its id) or standing up (-1), as the client takes it. */
   on_cancelChair(seat) {
@@ -294,6 +318,9 @@ export class Bot {
     // (something put on or taken off: its speed and jump with it)
     if (ops.some((o) => o.pos < 0 || o.to < 0)) setTimeout(() => this.applyMoveStats(), 0);
     const at = (tab, pos) => (pos < 0 ? inv.equipped : (inv[tab] ??= {}));
+    // (an equip into the bag: maybe better than what it wears)
+    if (ops.some((o) => o.mode === 0 && o.tab === 1 && o.pos > 0)) this.wardrobe.soon();
+    this.rememberSoon();
     for (const o of ops) {
       if (o.mode === 0) at(o.tab, o.pos)[o.pos] = { ...o.item, pos: o.pos };
       else if (o.mode === 1) { const it = at(o.tab, o.pos)[o.pos]; if (it) it.qty = o.qty; }

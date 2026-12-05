@@ -47,7 +47,9 @@ function persona(bot, extra) {
     `Your personality: ${PERSONALITY_WORDS[d.personality] || PERSONALITY_WORDS.friendly}.`,
     ROLE_WORDS[d.role] || ROLE_WORDS.townsperson,
     `Right now you are on the map "${bot.map?.name || 'unknown'}", ${bot.activity || 'hanging around'}.${lead ? ` You are in a party led by ${lead.name}.` : ''}`,
-  ].join('\n');
+    // (its own memory, kept between logins: what it is, wears and is after, what it did and said lately)
+    bot.memory?.brief() ? `What you remember:\n${bot.memory.brief()}` : '',
+  ].filter(Boolean).join('\n');
   const rules = [
     'You are typing in the game\'s chat box. Write ONE short line, like a real player in 2008: usually lowercase, under 60 characters, casual, simple words, game slang is fine (lol, gz, ty, brb, kk, omw). No emoji (":)" and "xD" are fine), no hashtags, no quotes, never your own name as a prefix.',
     'Stay in character as a player and talk about the game. Keep it friendly and clean. Never ask for or give real-world personal details, passwords or account information, and do not take part in anything hateful, sexual or harmful.',
@@ -144,7 +146,7 @@ export class Llm {
     const history = (bot.heardLines || []).slice(-10).map((l) => `${l.name}: ${l.text}`).join('\n');
     const level = bot.stats.level || bot.def.level || 1;
     const never = (this.service.settings.keepOut || []).map((id) => mapName(id)).filter(Boolean);
-    const peer = ctx.peer ? `${ctx.name} is a level ${ctx.peer.level} ${ctx.peer.job}.` : '';
+    const peer = [ctx.peer ? `${ctx.name} is a level ${ctx.peer.level} ${ctx.peer.job}.` : '', bot.memory?.about(ctx.name) || ''].filter(Boolean).join(' ');
     const prompt = [
       history ? `Recent chat around you (yours included):\n${history}\n` : '',
       said,

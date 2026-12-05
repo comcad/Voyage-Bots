@@ -200,6 +200,7 @@ const Orders = (Base) => class extends Base {
 };
 
 export class Townsperson extends Orders(Questing(Shopping(Fighting(TownBrain)))) {
+  get gearTrips() { return true; }
   /**
    * Off to another town now and then, as a player moves on: once it has been in this one a while (each stay its own
    * length), one it can walk to, the nearer the likelier, one with hunting for its level likelier still. False when

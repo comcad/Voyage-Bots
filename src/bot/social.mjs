@@ -103,6 +103,7 @@ export class SocialBoard {
       convo.done = true;
       this.busy.delete(a.id); this.busy.delete(b.id);
       for (const x of [a, b]) this.botRest.set(x.id, Date.now() + rand(...BOT_REST) * 60000);
+      a.memory?.met(b.name, 'chatted'); b.memory?.met(a.name, 'chatted');
       if (agreed && agreed.who.state === 'online' && agreed.to.state === 'online') {
         agreed.who.log(`agreed with ${agreed.to.name} in chat: ${agreed.do}${agreed.place ? ` (${agreed.place})` : ''}`);
         this.carryOut(agreed);
@@ -191,6 +192,12 @@ export class SocialBoard {
       const deal = { items: [{ id: offer.id, qty: n }], meso: n * each };
       return { v, turns: [['a', ASK_ITEM], ['b', OFFER], ['a', ok ? YES_DEAL : NO_DEAL]], agreed: ok ? { who: b, to: a, do: 'trade', deal } : null };
     }
+    // what b is working toward (its memory's gear goal), when it has one
+    const goal = b.memory?.goals?.find((g) => !g.got);
+    if (goal && chance(0.25)) {
+      v.goal = goal.name.toLowerCase();
+      return { v, turns: [['a', ['what u saving up for?', 'u saving for anything?', 'nice, whats next for u?']], ['b', ['{goal} lol', 'tryna get {goal}', '{goal}, so expensive tho', 'want {goal} so bad']], ['a', ['gl', 'nice', 'u got this', 'ooh nice']]], agreed: null };
+    }
     return { v, turns: pick(SMALL_TALK), agreed: null };
   }
 
@@ -239,6 +246,7 @@ export class SocialBoard {
       mate.brain.orderTrainWith?.(lead.name, sec);
     };
     lead.log(`training with ${mate.name} at ${mapName(spot)}`);
+    lead.memory?.met(mate.name, 'trained together'); mate.memory?.met(lead.name, 'trained together');
     const party = !lead.party && !mate.party && (lead.stats.level || 1) >= PARTY_LEVEL && (mate.stats.level || 1) >= PARTY_LEVEL;
     if (!party) { off(); return; }
     lead.ch?.partyCreate();

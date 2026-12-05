@@ -4,9 +4,9 @@
  * for the store's answer before the next, with a person's pause between.
  */
 import { itemInfo } from '../world/items.mjs';
-import { botQuests } from '../world/quests.mjs';
 import { notePrice } from '../world/prices.mjs';
 import { townOf } from '../world/training.mjs';
+import { keeps as marketKeeps, noteSold } from './market.mjs';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -47,40 +47,20 @@ export const Shopping = (Base) => class extends Base {
     return STORES[town] || STORES[townOf(this.bot)] || STORES[100000000];
   }
 
-  /** How many of each item it keeps: as many as a quest it has, or could soon take, asks for. id -> count. */
-  keeps() {
-    const bot = this.bot, keep = new Map(), recs = bot.quests || {}, level = bot.stats.level || 1;
-    for (const q of botQuests()) {
-      const started = recs[q.id]?.status === 1, could = !recs[q.id] && level >= q.lvmin - 2 && level <= q.lvmin + 15;
-      if (started || could) for (const i of q.items) keep.set(i.id, Math.max(keep.get(i.id) || 0, i.count));
-    }
-    return keep;
-  }
-
   /** To the store, the selling and the buying, and out again. True when it got to shop. */
   *restock() {
     const bot = this.bot, store = this.storeFor();
     bot.setActivity('going shopping');
-    if (this.map.id !== store.map && !(yield* this.travel(store.map))) { bot.log('could not get to the store', 'warn'); return false; }
-    const npc = [...bot.npcs.values()].find((n) => n.id === store.npc);
-    if (!npc) return false;
-    const near = this.spotNear(npc.x, npc.y, 40) || { x: npc.x, y: npc.y };
-    yield* this.walk(near.x, near.y, 12, 40);
-    yield* this.face(npc.x);
-    yield* this.wait(rand(0.6, 1.6));
-    this.shop = null;
-    bot.ch?.npcTalk(npc.oid, this.body.pos);
-    for (let t = 0; !this.shop && t < 5;) t += yield {};
-    if (!this.shop) { bot.log('the store did not open', 'warn'); return false; }
+    if (!(yield* this.openStore(store))) return false;
     bot.setActivity('shopping');
     const rows = this.shop.rows, meso0 = bot.meso;
     for (const r of rows) if (r.price > 0 && !r.unitPrice) notePrice(r.id, r.price, 'store');
     let sold = 0, bought = 0;
     yield* this.wait(rand(1, 2.5));   // (looking it over)
 
-    // selling: drops no quest wants, and gear in the bag
-    // (what a quest wants is kept, up to what it asks for; the rest of the stack goes)
-    const keep = this.keeps(), kept = new Map();
+    // selling: drops and gear in the bag it has no use for (what it keeps, up to what it keeps of it, stays: what its
+    // quests ask for, gear it works toward or will wear soon, anything it bought in the last day)
+    const keep = marketKeeps(bot), kept = new Map();
     for (const tab of [4, 1]) {
       for (const [slot, it] of Object.entries(bot.inventory?.[tab] || {})) {
         if (!it || Number(slot) <= 0) continue;
@@ -90,7 +70,7 @@ export const Shopping = (Base) => class extends Base {
         const have = it.qty || 1, room = Math.max(0, (keep.get(it.id) || 0) - (kept.get(it.id) || 0));
         const qty = have - Math.min(have, room);
         kept.set(it.id, (kept.get(it.id) || 0) + Math.min(have, room));
-        if (qty > 0 && (yield* this.shopDo(() => bot.ch?.shopSell(Number(slot), it.id, qty))) === 8) sold++;
+        if (qty > 0 && (yield* this.shopDo(() => bot.ch?.shopSell(Number(slot), it.id, qty))) === 8) { sold++; noteSold(bot, it.id); }
       }
     }
 
@@ -132,6 +112,44 @@ export const Shopping = (Base) => class extends Base {
     this.shop = null;
     bot.log(`shopped: ${sold} sold, ${bought} bought, mesos ${meso0} -> ${bot.meso}`);
     return true;
+  }
+
+  /** To a store keeper ({ map, npc }) and its store opened; true once open. */
+  *openStore(store) {
+    const bot = this.bot;
+    if (this.map.id !== store.map && !(yield* this.travel(store.map))) { bot.log('could not get to the store', 'warn'); return false; }
+    const npc = [...bot.npcs.values()].find((n) => n.id === store.npc);
+    if (!npc) return false;
+    const near = this.reachableNear?.(npc.x, npc.y) || this.spotNear(npc.x, npc.y, 40) || { x: npc.x, y: npc.y };
+    yield* this.walk(near.x, near.y, 12, 40);
+    yield* this.face(npc.x);
+    yield* this.wait(rand(0.6, 1.6));
+    this.shop = null;
+    bot.ch?.npcTalk(npc.oid, this.body.pos);
+    for (let t = 0; !this.shop && t < 5;) t += yield {};
+    if (!this.shop) { bot.log('the store did not open', 'warn'); return false; }
+    return true;
+  }
+
+  /**
+   * A trip to the store that sells the piece it works toward, bought there (it goes on a moment later). A store that
+   * turns out not to sell it is forgotten for that piece: drops and other players then.
+   */
+  *buyGear(goal) {
+    const bot = this.bot;
+    bot.setActivity(`going to buy ${goal.name}`);
+    if (!(yield* this.openStore(goal.store))) return false;
+    bot.setActivity(`buying ${goal.name}`);
+    const row = this.shop.rows.find((r) => r.id === goal.id && r.price > 0);
+    yield* this.wait(rand(1.5, 4));   // (looking it over)
+    let ok = false;
+    if (row && bot.meso >= row.price && bot.freeSlots(1) > 0) ok = (yield* this.shopDo(() => bot.ch?.shopBuy(row.row, goal.id, 1, row.price))) === 0;
+    yield* this.wait(rand(0.5, 1.5));
+    bot.ch?.shopLeave();
+    this.shop = null;
+    if (ok) { bot.log(`bought ${goal.name} for ${row.price} mesos`); bot.wardrobe?.soon(rand(1500, 4000)); }
+    else { bot.log(`could not buy ${goal.name} at the store`, 'warn'); goal.store = null; bot.memory?.touch(); }
+    return ok;
   }
 
   /** One request to the open store, and its answer (0 bought, 8 sold or refilled, else refused), then a pause. */

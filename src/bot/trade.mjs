@@ -9,6 +9,7 @@ import { findItem, itemInfo, itemName } from '../world/items.mjs';
 import { valueOf } from '../world/prices.mjs';
 import { answer } from './chat.mjs';
 import { notePrice } from '../world/prices.mjs';
+import { noteBought, noteSold } from './market.mjs';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const later = (ms, fn) => setTimeout(fn, ms);
@@ -101,6 +102,12 @@ export class TradeDesk {
       const gave = this.deal?.name === r.partner ? this.deal.give : null;
       if (ok && gave && gave.items.length === 1 && !gave.meso && r.theirs.meso && !r.theirs.items.length) notePrice(gave.items[0].id, r.theirs.meso / gave.items[0].qty, 'trade');
       if (ok && gave && gave.meso && !gave.items.length && r.theirs.items.length === 1) notePrice(r.theirs.items[0].id, gave.meso / r.theirs.items[0].qty, 'trade');
+      if (ok) {
+        for (const i of gave?.items || []) noteSold(bot, i.id);
+        for (const i of r.theirs.items) noteBought(bot, i.id);
+        bot.memory?.met(r.partner, 'traded');
+        bot.wardrobe?.soon();
+      }
       if (ok && this.deal?.name === r.partner) this.deal = null;
       this.onEnd?.(ok);
       if (ok && Math.random() < 0.6) later(rand(1200, 3000), () => bot.state === 'online' && bot.say(['ty', 'thx!', 'ty :)', 'pleasure doing business'][Math.floor(Math.random() * 4)]));

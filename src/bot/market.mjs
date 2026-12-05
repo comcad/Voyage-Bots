@@ -6,6 +6,8 @@
 
 import { valueOf, priceOf, notePrice } from '../world/prices.mjs';
 import { itemInfo, itemName, findItem } from '../world/items.mjs';
+import { botQuests } from '../world/quests.mjs';
+import { equipInfo, posOf, canWear, worth } from './gear.mjs';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
@@ -63,19 +65,70 @@ export function good(id) {
 /** Rounded as prices are: to 10 below 10k, to 1k above. */
 const round = (n) => { const step = n >= 10000 ? 1000 : n >= 1000 ? 100 : 10; return Math.max(step, Math.round(n / step) * step); };
 
-/** What a bot has worth selling: [{ id, qty, value (each) }], its own potions and ammunition kept back. */
+const HP_POTIONS = [2000000, 2000001, 2000002, 2000004, 2000005, 2001000, 2001001, 2001002, 2002000, 2022000, 2022003];
+const MP_POTIONS = [2000003, 2000006];
+const USED_UP = new Set([...HP_POTIONS, ...MP_POTIONS]);
+const DAY = 86400000;
+const isAmmoId = (id) => [206, 207, 233].includes(Math.floor(id / 10000));
+
+/** A purchase or a sale, remembered a day: what it bought it doesn't sell on, what it sold it doesn't buy back. */
+export function noteBought(bot, id) { (bot.def.lastBought ??= {})[id] = Date.now(); }
+export function noteSold(bot, id) { (bot.def.lastSold ??= {})[id] = Date.now(); }
+const recently = (map, id) => Date.now() - (map?.[id] || 0) < DAY;
+
+/** The potion of its level it uses, how many it likes to carry, and whether it needs mana potions (a magician). */
+function supplies(bot) {
+  const level = bot.stats.level || 1, job = bot.stats.job || 0;
+  return {
+    hp: level < 15 ? 2000000 : level < 35 ? 2000001 : 2000002,
+    want: bot.brain?.wantPotions?.() || (['helper', 'leader'].includes(bot.def.role) ? 150 : 80),
+    mp: Math.floor(job / 100) % 10 === 2 ? (level < 30 ? 2000003 : 2000006) : null,
+  };
+}
+
+/**
+ * What a bot needs to keep, id -> how many: its potions (half again what it likes to carry), mana potions for a
+ * magician, all its ammunition, what its quests (started, or ones it could soon take) ask for, the gear it works
+ * toward and any piece in its bag it will wear within a few levels that beats what it wears, its chair, and
+ * anything it bought in the last day (nothing is resold on the spot).
+ */
+export function keeps(bot) {
+  const keep = new Map(), add = (id, n) => keep.set(id, Math.max(keep.get(id) || 0, n));
+  const level = bot.stats.level || 1, sup = supplies(bot);
+  for (const id of HP_POTIONS) add(id, Math.round(sup.want * 1.5));
+  for (const id of MP_POTIONS) add(id, sup.mp ? 150 : 30);
+  const recs = bot.quests || {};
+  for (const q of botQuests()) {
+    const started = recs[q.id]?.status === 1, could = !recs[q.id] && level >= q.lvmin - 2 && level <= q.lvmin + 15;
+    if (started || could) for (const i of q.items) add(i.id, i.count);
+  }
+  for (const g of bot.memory?.goals || []) if (!g.got) add(g.id, 1);
+  for (const tab of [1, 2, 4]) for (const [slot, it] of Object.entries(bot.inventory?.[tab] || {})) {
+    if (!it || Number(slot) <= 0) continue;
+    if (isAmmoId(it.id) || recently(bot.def.lastBought, it.id)) add(it.id, 1e9);
+    if (tab === 1 && willWear(bot, it)) add(it.id, 1);
+  }
+  return keep;
+}
+
+/** A piece in its bag it will wear soon: one it can wear within five levels that beats what it wears there. */
+function willWear(bot, it) {
+  const e = equipInfo(it.id), pos = posOf(it.id), level = bot.stats.level || 1;
+  if (!e || pos === null || e.lv > level + 5 || !canWear(bot, e, Math.max(level, e.lv), { ...bot.stats, str: 999, dex: 999, int: 999, luk: 999 })) return false;
+  const cur = bot.inventory?.equipped?.[pos];
+  return worth(bot, it, e) > (cur ? worth(bot, cur) : 0) + 1;
+}
+
+/** What a bot has worth selling and no use for: [{ id, qty, value (each) }], what it keeps (see keeps) held back. */
 export function sellable(bot) {
-  const out = [], keep = new Set([bot.combat?.weapon ? null : 0]);
+  const out = [], keep = keeps(bot);
   for (const tab of [1, 2, 4]) {
     const counts = new Map();
     for (const [slot, it] of Object.entries(bot.inventory?.[tab] || {})) if (it && Number(slot) > 0) counts.set(it.id, (counts.get(it.id) || 0) + (it.qty || 1));
     for (const [id, n] of counts) {
       const g = good(id);
-      if (!g || keep.has(id)) continue;
-      // (what it fights with: potions above what it needs, never its ammunition)
-      let qty = n;
-      if (tab === 2 && [2000000, 2000001, 2000002, 2000003, 2000006, 2000004, 2000005].includes(id)) qty = Math.max(0, n - 60);
-      if ([206, 207, 233].includes(Math.floor(id / 10000))) qty = 0;
+      if (!g) continue;
+      const qty = Math.max(0, n - (keep.get(id) || 0));
       if (qty > 0 && g.value * qty >= 1000) out.push({ id, qty, value: g.value });
     }
   }
@@ -84,12 +137,20 @@ export function sellable(bot) {
 /** What all of that is worth. */
 export const stockValue = (bot) => sellable(bot).reduce((s, x) => s + x.qty * x.value, 0);
 
-/** What a bot is after: what its started quests ask for, its own potion when low, and its own list. */
+/**
+ * What a bot needs or wants, and so would buy: its potions when down to half of what it likes, mana potions for a
+ * magician running low, what its started quests still ask for, and the gear it works toward. Never something it
+ * sold in the last day (potions aside: those get used up). Nothing bought just to sell again.
+ */
 export function wanted(bot) {
-  const ids = new Set(bot.def.wants || []);
-  const pot = (bot.stats.level || 1) < 15 ? 2000000 : (bot.stats.level || 1) < 35 ? 2000001 : 2000002;
-  if ((bot.combat?.potionCount?.() ?? 99) < 40) ids.add(pot);
-  return [...ids].map(good).filter(Boolean);
+  const ids = new Set(), sup = supplies(bot);
+  const count = (list) => list.reduce((n, id) => n + (bot.count?.(id) || 0), 0);
+  if (bot.inventory && count(HP_POTIONS) < sup.want * 0.5) ids.add(sup.hp);
+  if (bot.inventory && sup.mp && count(MP_POTIONS) < 40) ids.add(sup.mp);
+  const recs = bot.quests || {};
+  for (const q of botQuests()) if (recs[q.id]?.status === 1) for (const i of q.items) if ((bot.count?.(i.id) || 0) < i.count) ids.add(i.id);
+  for (const g of bot.memory?.goals || []) if (!g.got) ids.add(g.id);
+  return [...ids].filter((id) => USED_UP.has(id) || !recently(bot.def.lastSold, id)).map(good).filter(Boolean);
 }
 
 /** An ad heard in the Free Market ("S>Elixirs 2k ea@@@", "B>Black Crystal Ore 40k"): { side, id, price } or null. */

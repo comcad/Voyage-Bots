@@ -12,7 +12,7 @@ import { brainFor } from './bot/roles.mjs';
 import { getMap } from './world/maps.mjs';
 import { Llm } from './llm.mjs';
 import { nameIn, TALK_X, TALK_Y } from './bot/chat.mjs';
-import { MarketBoard, GOODS, parseAd, isFm } from './bot/market.mjs';
+import { MarketBoard, parseAd, isFm } from './bot/market.mjs';
 import { notePrice } from './world/prices.mjs';
 import { RunBoard, an } from './bot/runs.mjs';
 import { BossBoard } from './world/bosses.mjs';
@@ -29,6 +29,8 @@ export class BotService {
     for (const def of this.store.bots) {
       // (bots have a starting map, not a home: one made with a home map started there)
       if (def.homeMap !== undefined) { def.startMap ??= def.homeMap; delete def.homeMap; }
+      // (a merchant's old shopping list of goods to deal in: gone; bots buy what they need or want, see market.mjs)
+      delete def.wants;
       this.bots.set(def.id, new Bot(def, this));
     }
     this.logs = [];
@@ -210,9 +212,8 @@ export class BotService {
     };
     // (helpers, and some of the others, wear the pieces that give jump: a party quest's climbs ask for it)
     def.setup = makeSetup({ cls, level, job, map: startMap, potions: def.role === 'helper' || def.role === 'leader' ? 150 : 0, mobility: def.role === 'helper' || def.role === 'leader' || Math.random() < 0.3, gender });
-    // (a merchant starts like anyone of its level: what it sells it gets by playing and trading; it has a few
-    // things it is after)
-    if (def.role === 'merchant') def.wants = [...GOODS].sort(() => Math.random() - 0.5).slice(0, 3 + Math.floor(Math.random() * 3)).map((g) => g.id);
+    // (a merchant starts like anyone of its level: what it sells it gets by playing and trading, what it buys is what
+    // it needs or wants, as for anyone)
     // the face, hair and skin chosen: character creation takes only its starter ones, so the setup gives the chosen
     // ones (any the game has) on the first login
     const cat = lookCatalog(gender), look = spec.look || {};
@@ -244,6 +245,7 @@ export class BotService {
     const bot = this.bots.get(id);
     if (!bot) throw new Error('no such bot');
     bot.stop('removed');
+    bot.memory.forget();
     for (let i = 0; i < 10; i++) {
       try { await serverApi.deleteAccount(bot.def.accountId); break; } catch (e) {
         if (/no bot account/.test(e.message)) break;

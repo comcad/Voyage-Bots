@@ -150,7 +150,7 @@ export class Brain {
     setTimeout(() => {
       if (this.bot.state !== 'online') return;
       if (how.whisper) this.bot.whisper(how.whisper, text);
-      else if (how.party) { if (this.bot.party) this.bot.ch?.groupChat(1, text, this.bot.party.members?.filter((m) => m.id !== this.bot.charId).map((m) => m.id) || []); }   // (no party any more: not said)
+      else if (how.party) { if (this.bot.party) { this.bot.ch?.groupChat(1, text, this.bot.party.members?.filter((m) => m.id !== this.bot.charId).map((m) => m.id) || []); this.bot.log(`said in party: ${text}`); } }   // (no party any more: not said)
       else this.bot.say(text);
     }, how.now ? rand(300, 900) : typingDelay(text));
   }
@@ -309,6 +309,7 @@ export class Brain {
       if (bot.state !== 'online') return;
       bot.say(out.line);
       bot.service?.talkingWith?.(last.from, bot.id);
+      bot.memory?.met(last.from, 'talked');
       // agreed to something: a moment, and off to do it (the talk ends there)
       if (out.do && out.do !== 'nothing') { yield* this.wait(rand(1, 2.5)); this.act(out, last.from); return; }
     }
@@ -449,7 +450,7 @@ export class Brain {
     }, () => {});
   }
   /** Joins a party it was invited to. */
-  joinParty(id, name) { this.bot.ch?.partyJoin(id); this.bot.log(`joined ${name}'s party`); this.expectInviteFrom = null; this.pendingInvite = null; }
+  joinParty(id, name) { this.bot.ch?.partyJoin(id); this.bot.log(`joined ${name}'s party`); this.bot.memory?.met(name, 'partied'); this.expectInviteFrom = null; this.pendingInvite = null; }
   /** Takes the invite from `name` still open, if there is one; true when it did. */
   acceptPending(name) {
     const p = this.pendingInvite;
@@ -491,6 +492,8 @@ export class TownBrain extends Brain {
       if (this.needsShopping?.() && chance(0.5)) { yield* this.restock(); continue; }
       // (a role that moves on from town to town: now and then, once it has stayed a while)
       if (this.roam && chance(0.05) && (yield* this.roam())) continue;
+      // (one that goes about on its own business: the gear it works toward, from the store that sells it, once it can)
+      if (this.gearTrips && this.buyGear && chance(0.2)) { const g = bot.wardrobe?.storeTrip(); if (g) { yield* this.buyGear(g); continue; } }
       if (r < 0.06 && this.pickQuest) { const q = this.pickQuest(); if (q) { yield* this.doQuest(q); continue; } }
       if (r < 0.42) {
         bot.setActivity('walking around');

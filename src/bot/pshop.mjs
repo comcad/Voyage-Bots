@@ -3,7 +3,7 @@
  * (the server sells to whoever buys, the mesos straight to it); a merchant now and then looks into the shops in its
  * room and buys what it is after when the price is fair.
  */
-import { good, isFm, sellable, wanted } from './market.mjs';
+import { good, isFm, sellable, wanted, noteBought } from './market.mjs';
 import { itemName } from '../world/items.mjs';
 import { notePrice, valueOf } from '../world/prices.mjs';
 
@@ -128,7 +128,7 @@ export const ShopKeeping = (Base) => class extends Base {
       if (n < 1 || bot.meso < n * row.price) continue;
       this.pshopRows = null;
       if (o.merchant) bot.ch?.hiredBuy(row.row, n); else bot.ch?.pshopBuy(row.row, n);
-      if (yield* waitFor(this, () => this.pshopRows, 3)) { bought++; notePrice(g.id, each, 'bought'); bot.log(`bought ${n * row.per} ${g.ad} from ${o.name}'s shop for ${n * row.price}`); }
+      if (yield* waitFor(this, () => this.pshopRows, 3)) { bought++; notePrice(g.id, each, 'bought'); noteBought(bot, g.id); bot.wardrobe?.soon(); bot.log(`bought ${n * row.per} ${g.ad} from ${o.name}'s shop for ${n * row.price}`); }
       yield* this.wait(rand(0.8, 1.6));
     }
     yield* this.wait(rand(1, 3));

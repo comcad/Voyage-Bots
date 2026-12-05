@@ -78,10 +78,14 @@ export const starterOptions = (gender) => { const c = starterChoices(gender); re
 // ---------------------------------------------------------------- equipment from the assets
 const FOLDERS = ['Cap', 'Coat', 'Longcoat', 'Pants', 'Shoes', 'Glove', 'Shield', 'Weapon', 'Cape', 'Accessory'];
 let equips = null;
-/** Every equip with its slot, level and job needs, stats and whether it is a cash item: built once, then read from data/cache. */
+/**
+ * Every equip with its slot, level and job needs, what it adds (attack, defence, stats...), whether it takes both
+ * hands (a weapon that also fills the shield's place) and whether it is a cash item: built once, then read from
+ * data/cache.
+ */
 export function equipIndex() {
   if (equips) return equips;
-  const file = path.join(config.data, 'cache', 'equips.json');
+  const file = path.join(config.data, 'cache', 'equips-2.json');
   try { equips = JSON.parse(fs.readFileSync(file, 'utf8')); return equips; } catch { /* build it */ }
   const names = readAsset('String/Eqp.img.json')?.Eqp || {};
   const named = new Map();
@@ -100,7 +104,11 @@ export function equipIndex() {
       if (!info || info.quest || info.only || info.tradeBlock && !info.cash && info.reqLevel === 0 && id % 10000 > 9000) continue;
       list.push({ id, name, kind: Math.floor(id / 10000), cash: !!Number(info.cash), lv: Number(info.reqLevel) || 0, job: Number(info.reqJob) || 0,
         str: Number(info.reqSTR) || 0, dex: Number(info.reqDEX) || 0, int: Number(info.reqINT) || 0, luk: Number(info.reqLUK) || 0,
-        pad: Number(info.incPAD) || 0, mad: Number(info.incMAD) || 0, speed: Number(info.attackSpeed) || 6 });
+        pad: Number(info.incPAD) || 0, mad: Number(info.incMAD) || 0, speed: Number(info.attackSpeed) || 6,
+        pdd: Number(info.incPDD) || 0, mdd: Number(info.incMDD) || 0, istr: Number(info.incSTR) || 0, idex: Number(info.incDEX) || 0,
+        iint: Number(info.incINT) || 0, iluk: Number(info.incLUK) || 0, acc: Number(info.incACC) || 0, eva: Number(info.incEVA) || 0,
+        ispeed: Number(info.incSpeed) || 0, ijump: Number(info.incJump) || 0, hp: Number(info.incMHP) || 0, mp: Number(info.incMMP) || 0,
+        two: /Si/.test(String(info.vslot || '')) && Math.floor(id / 10000) >= 130 });
     }
   }
   fs.mkdirSync(path.dirname(file), { recursive: true });

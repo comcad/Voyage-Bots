@@ -158,6 +158,7 @@ async function api(service, req, res, url) {
       if (!bot) { send(res, 404, { error: 'no such bot' }); return; }
       if (sub === '' && method === 'DELETE') { await service.remove(id); send(res, 200, { ok: true }); return; }
       if (sub === '/log' && method === 'GET') { send(res, 200, { log: bot.logs }); return; }
+      if (sub === '/memory' && method === 'GET') { send(res, 200, bot.memory.view()); return; }
       if (sub === '/login' && method === 'POST') { const b = await body(req); bot.def.manual = true; await service.login(id, b); send(res, 200, { bot: bot.summary() }); return; }
       if (sub === '/logout' && method === 'POST') { bot.def.manual = false; bot.def.nextSession = Date.now() + 30 * 60000; service.logout(id); send(res, 200, { bot: bot.summary() }); return; }
       if (sub === '/command' && method === 'POST') { service.command(id, await body(req)); send(res, 200, { bot: bot.summary() }); return; }

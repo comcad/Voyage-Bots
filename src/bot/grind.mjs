@@ -360,6 +360,8 @@ export class GrindBrain extends HiredMerchanting(Questing(Shopping(Fighting(Town
       if (yield* this.collectFredrick()) continue;   // (a merchant of its that has closed)
       // the store first when low on potions or ammunition, and a quest now and then when one fits
       if (this.needsShopping()) yield* this.restock();
+      // the gear it works toward, when a store sells it and it has the mesos
+      { const g = bot.wardrobe?.storeTrip(); if (g) yield* this.buyGear(g); }
       if (chance(0.45)) { const q = this.pickQuest(); if (q) { yield* this.doQuest(q); continue; } }
       // where to train: anywhere it can walk to (staying on where it is, mostly, when that is one)
       const level = bot.stats.level || bot.def.level || 1;

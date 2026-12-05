@@ -10,6 +10,8 @@ const service = new BotService();
 service.start();
 startWeb(service);
 service.log(`voyage-bots started with ${service.bots.size} bot${service.bots.size === 1 ? '' : 's'}`);
-const quit = () => { const ms = service.stop(); setTimeout(() => process.exit(0), ms + 1000); };
+// (a restart of the service brings back in whoever was in the game when it stopped)
+service.comeBack();
+const quit = () => { const ms = service.stop({ comeBack: true }); setTimeout(() => process.exit(0), ms + 1000); };
 process.on('SIGTERM', quit);
 process.on('SIGINT', quit);

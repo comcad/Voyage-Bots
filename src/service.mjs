@@ -174,15 +174,27 @@ export class BotService {
   }
   /**
    * Logs everyone out, a moment apart as people leave (the server copes badly with many on one map leaving in the
-   * same instant). Returns how long that takes (ms).
+   * same instant). Returns how long that takes (ms). `comeBack`: the ones in the game log back in when the service
+   * next starts (a restart of the service itself, not their leaving), each on the map it was on, at what it was doing.
    */
-  stop() {
+  stop({ comeBack = false } = {}) {
     clearInterval(this.lifeTimer);
     const online = this.online();
+    if (comeBack) for (const b of online) b.def.backAfterRestart = true;
     online.forEach((b, i) => setTimeout(() => b.stop('the service stopped'), i * 150));
     setTimeout(() => { clearInterval(this.timer); this.store.saveNow(); }, online.length * 150 + 200);
     this.store.saveNow();
     return online.length * 150 + 400;
+  }
+
+  /** After a restart: the bots that were in the game when the service stopped, back in, a few seconds apart. */
+  comeBack() {
+    const back = [...this.bots.values()].filter((b) => b.def.backAfterRestart);
+    back.forEach((b, i) => setTimeout(() => {
+      delete b.def.backAfterRestart;
+      if (b.state === 'offline') this.login(b.id).catch((e) => this.log(`${b.name} could not come back in: ${e.message}`, 'warn'));
+    }, 3000 + i * (1500 + Math.random() * 1500)));
+    if (back.length) this.log(`${back.length} bot${back.length === 1 ? '' : 's'} coming back in after the restart`);
   }
 
   // ---------------------------------------------------------------- making and removing

@@ -16,6 +16,14 @@ export function stintFor(role) {
   return a + Math.random() * (b - a);
 }
 
+/** The share of the bots in the game the Free Market holds at most: past it, no more go there to trade. */
+const MARKET_SHARE = 0.25;
+/** Whether the Free Market has its share of the bots already (as this one's thread sees them: they mix alike). */
+export function marketFull(bot) {
+  const all = [...(bot.service?.bots?.values?.() || [])].filter((b) => b.state === 'online');
+  return all.length >= 8 && all.filter((b) => b.def.role === 'merchant').length > all.length * MARKET_SHARE;
+}
+
 /** Why it takes up a role, for its log. */
 export const WHY = {
   grinder: 'out to hunt for a while',
@@ -32,9 +40,10 @@ export function nextRole(bot) {
   const d = bot.def, base = d.baseRole || d.role, value = stockValue(bot), meso = bot.meso || 0;
   const w = {
     grinder: 3 + (meso < 20000 ? 2 : 0),
-    townsperson: 2,
-    // (the market with something to sell, or mesos to buy with; one with neither would only turn round again)
-    merchant: value >= 50000 ? 4 : value >= 15000 ? 1.5 : base === 'merchant' && meso >= 50000 ? 1 : 0,
+    townsperson: 3,
+    // (the market with something to sell, or mesos to buy with; one with neither would only turn round again; none
+    // while the market has its share of the bots)
+    merchant: marketFull(bot) ? 0 : value >= 50000 ? 4 : value >= 15000 ? 1.5 : base === 'merchant' && meso >= 50000 ? 1 : 0,
     helper: base === 'helper' ? 2 : 0,
   };
   if (w[base]) w[base] *= 2;

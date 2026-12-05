@@ -38,6 +38,33 @@ function platforms(fh) {
   return { of, list };
 }
 
+/** A binary heap of [cost, ...] entries: the least cost first, and of equal costs the one pushed first. */
+class MinHeap {
+  constructor() { this.a = []; this.n = 0; }
+  get length() { return this.a.length; }
+  less(i, j) { const x = this.a[i], y = this.a[j]; return x[0] < y[0] || (x[0] === y[0] && x.seq < y.seq); }
+  push(v) {
+    v.seq = this.n++;
+    const a = this.a; a.push(v);
+    for (let i = a.length - 1; i > 0;) { const p = (i - 1) >> 1; if (!this.less(i, p)) break; [a[i], a[p]] = [a[p], a[i]]; i = p; }
+  }
+  pop() {
+    const a = this.a, top = a[0], last = a.pop();
+    if (a.length) {
+      a[0] = last;
+      for (let i = 0; ;) {
+        const l = 2 * i + 1, r = l + 1;
+        let m = i;
+        if (l < a.length && this.less(l, m)) m = l;
+        if (r < a.length && this.less(r, m)) m = r;
+        if (m === i) break;
+        [a[i], a[m]] = [a[m], a[i]]; i = m;
+      }
+    }
+    return top;
+  }
+}
+
 export class NavGraph {
   /** `move`: the speed and jump (1 = 100%) of the body the ways are tried with: a higher jump finds more of them. */
   constructor(map, move = { speed: 1, jump: 1 }, edges = null) {
@@ -341,12 +368,13 @@ export class NavGraph {
     // Dijkstra over (edge landing points); walking costs distance over speed
     const dist = new Map(), prev = new Map();
     const startKey = `s`;
-    const heap = [[0, startKey, from, fx, null]];
+    // (a binary heap, nearest first and of equals the first pushed: as sorting the whole list each time did)
+    const heap = new MinHeap();
+    heap.push([0, startKey, from, fx, null]);
     dist.set(startKey, 0);
     let goal = null;
     while (heap.length) {
-      heap.sort((a, b) => a[0] - b[0]);
-      const [d, key, p, x] = heap.shift();
+      const [d, key, p, x] = heap.pop();
       if (d > (dist.get(key) ?? Infinity)) continue;
       if (p === to) { goal = key; break; }
       for (const e of this.out[p]) {

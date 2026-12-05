@@ -58,6 +58,8 @@ function cornered(a, b, x, y) {
   return turn < 1 ? sideOf(a, x, y) > 0 || sideOf(b, x, y) > 0 : sideOf(a, x, y) > 0 && sideOf(b, x, y) > 0;
 }
 
+const COL = 128, NONE = [];
+
 export class Footholds {
   /** layers -> groups -> { id: { x1, y1, x2, y2, prev, next, ... } } */
   constructor(layers) {
@@ -80,6 +82,26 @@ export class Footholds {
     // the side walls: the outermost foothold ends, 30px in
     this.wallL = this.left + 30; this.wallR = this.right - 30;
     this.fs = 1;
+    // the footholds by columns of the map, each column's in their order here, so that a search through the few a step
+    // can meet goes through them as one through them all would (every body does it every step)
+    this.cols = new Map();
+    this.all.forEach((f, i) => {
+      f.i = i;
+      for (let c = Math.floor(Math.min(f.x1, f.x2) / COL), last = Math.floor(Math.max(f.x1, f.x2) / COL); c <= last; c++) {
+        let a = this.cols.get(c);
+        if (!a) this.cols.set(c, (a = []));
+        a.push(f);
+      }
+    });
+  }
+
+  /** The footholds whose span across reaches into lx..hx (and maybe a few more), in their order. */
+  near(lx, hx) {
+    const c0 = Math.floor(lx / COL), c1 = Math.floor(hx / COL);
+    if (c0 === c1) return this.cols.get(c0) || NONE;
+    const seen = new Set(), out = [];
+    for (let c = c0; c <= c1; c++) for (const f of this.cols.get(c) || NONE) if (!seen.has(f)) { seen.add(f); out.push(f); }
+    return out.sort((a, b) => a.i - b.i);
   }
 
   get(id) { return this.byId.get(id); }
@@ -89,8 +111,8 @@ export class Footholds {
   /** The floor at or below x,y within maxDrop px (not `ignore`). */
   below(x, y, maxDrop = Infinity, ignore = null) {
     let best = null, bestY = Infinity;
-    for (const f of this.floors) {
-      if (f === ignore || x < f.x1 || x > f.x2) continue;
+    for (const f of this.near(x, x)) {
+      if (f.x1 >= f.x2 || f === ignore || x < f.x1 || x > f.x2) continue;
       const fy = Footholds.yAt(f, x);
       if (fy >= y - 1 && fy < bestY && fy - y <= maxDrop) { best = f; bestY = fy; }
     }
@@ -140,7 +162,7 @@ export class Footholds {
     if (!dx && !dy) return null;
     const lx = Math.min(x0, x1), hx = Math.max(x0, x1), ly = Math.min(y0, y1), hy = Math.max(y0, y1);
     let num = 2, den = 1, first = null, second = null, hitX = 0, hitY = 0;
-    for (const f of this.all) {
+    for (const f of this.near(lx, hx)) {
       if ((f.x1 < lx && f.x2 < lx) || (f.x1 > hx && f.x2 > hx) || (f.y1 < ly && f.y2 < ly) || (f.y1 > hy && f.y2 > hy)) continue;
       const fdx = f.x2 - f.x1, fdy = f.y2 - f.y1;
       if (fdx <= 0 && f.zMass !== this.baseZ && f.zMass !== zMass) continue;

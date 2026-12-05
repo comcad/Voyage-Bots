@@ -5,7 +5,7 @@
  */
 import { Townsperson, brainFor } from './roles.mjs';
 import { rand, chance, pick } from './brain.mjs';
-import { jobStep, wantName } from '../world/jobs.mjs';
+import { jobStep, wantName, FIRST, SECOND, MARBLE, PROOF } from '../world/jobs.mjs';
 import { classOf, jobName } from './looks.mjs';
 import { mapName } from '../world/maps.mjs';
 import { an } from './runs.mjs';
@@ -59,6 +59,79 @@ export class JobSeeker extends Townsperson {
     if (!(yield* this.converse(step.npc))) { bot.log(`couldn't get to the instructor on ${this.map.name}`, 'warn'); return false; }
     for (let t = 0; t < 5 && bot.stats.job !== step.job; t++) yield* this.wait(1);
     return bot.stats.job === step.job;
+  }
+
+  /** To a map (true once there). */
+  *goTo(m) { return this.map.id === m || (yield* this.travel(m)); }
+
+  /**
+   * The second job: the instructor's letter, the tester, the test (30 Dark Marbles, then the colleague inside for the
+   * Proof of a Hero), and the instructor again for the branch it wants. Picks up where it left off (a letter in its
+   * bag, in the test, the proof in hand).
+   */
+  *secondJob(step) {
+    const bot = this.bot, f = FIRST[step.cls], s = SECOND[step.cls], name = jobName(step.job);
+    if (!f || !s) return false;
+    const has = (id, n = 1) => bot.count(id) >= n;
+    bot.log(`level ${bot.stats.level}: going for the second job, to become ${an(name)}`);
+    // the instructor's letter
+    if (!has(PROOF) && !has(s.letter) && this.map.id !== s.test) {
+      bot.setActivity(`off to ${f.town} for the second job`);
+      if (!(yield* this.goTo(f.map))) { bot.log(`no way to ${mapName(f.map)}`, 'warn'); return false; }
+      yield* this.wait(rand(2, 4));
+      yield* this.converse(f.npc);
+      for (let t = 0; t < 4 && !has(s.letter); t++) yield* this.wait(1);
+      if (!has(s.letter)) { bot.log("the instructor didn't give it the letter", 'warn'); return false; }
+    }
+    // the tester, and in
+    if (!has(PROOF) && this.map.id !== s.test) {
+      bot.setActivity(`taking the letter to ${mapName(s.testerMap)}`);
+      if (!(yield* this.goTo(s.testerMap))) { bot.log(`no way to ${mapName(s.testerMap)}`, 'warn'); return false; }
+      yield* this.wait(rand(2, 4));
+      yield* this.converse(s.tester);
+      for (let t = 0; t < 6 && this.map.id !== s.test; t++) yield* this.wait(1);
+      if (this.map.id !== s.test) { bot.log("the tester didn't let it in", 'warn'); return false; }
+    }
+    // the test: 30 Dark Marbles from its monsters, then the colleague inside (who sends it out with the proof)
+    if (this.map.id === s.test) {
+      bot.setActivity('on the second job test: 30 Dark Marbles');
+      const got = yield* this.marbles(1800);
+      bot.setActivity(got ? 'handing in the Dark Marbles' : 'giving up on the test for now');
+      // (without them: out, by the colleague's "I would like to leave", to come back another time)
+      yield* this.converse(s.exitNpc, { choose: (opts) => (got ? null : opts.find((o) => /leave/i.test(o.text))?.n ?? null) });
+      for (let t = 0; t < 8 && this.map.id === s.test; t++) yield* this.wait(1);
+      if (!has(PROOF)) { bot.log(got ? "the colleague didn't give it the proof" : `left the test with ${bot.count(MARBLE)} Dark Marbles`, 'warn'); return false; }
+      bot.log('passed the second job test');
+    }
+    if (!has(PROOF)) return false;
+    // the instructor, and the branch: "I'll choose my occupation", then its branch from the list
+    bot.setActivity(`back to ${f.town} to become ${an(name)}`);
+    if (!(yield* this.goTo(f.map))) { bot.log(`no way to ${mapName(f.map)}`, 'warn'); return false; }
+    yield* this.wait(rand(2, 4));
+    const pickBranch = Math.round((step.job - f.job - 10) / 10);
+    yield* this.converse(f.npc, {
+      choose: (opts) => {
+        const go = opts.find((o) => /choose my occupation|i'?ll choose/i.test(o.text));
+        if (go) return go.n;
+        return opts.find((o) => o.n === pickBranch)?.n ?? null;
+      },
+    });
+    for (let t = 0; t < 5 && bot.stats.job !== step.job; t++) yield* this.wait(1);
+    return bot.stats.job === step.job;
+  }
+  /** The test map's monsters fought for their Dark Marbles until it has 30 (or `most` seconds): true when it has. */
+  *marbles(most) {
+    const bot = this.bot, b = this.body;
+    let t = 0;
+    while (bot.count(MARBLE) < 30 && t < most && bot.state === 'online') {
+      if (this.body?.dead) { t += yield* this.waitFor(2); continue; }
+      const d = [...bot.drops.values()].find((x) => x.id === MARBLE && (x.tried || 0) < 8);
+      if (d) { const t0 = b.now; yield* this.walk(d.x, d.y, 6, 15); yield* this.wait(0.3); bot.combat.pickup(d); yield* this.wait(0.5); t += (b.now - t0) / 1000 + 0.8; continue; }
+      const m = this.pickMob(() => true);
+      if (m) { const t0 = b.now; yield* this.fight(m, 10); t += (b.now - t0) / 1000 + 0.1; }
+      else t += yield* this.waitFor(1);
+    }
+    return bot.count(MARBLE) >= 30;
   }
 
   /** The new job taken: noted, a word now and then, its points spent and its gear looked over for it. */

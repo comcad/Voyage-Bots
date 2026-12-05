@@ -20,8 +20,23 @@ export const FIRST = {
   pirate: { job: 500, level: 10, npc: 1090000, map: 120000101, town: 'Nautilus' },
 };
 
+/**
+ * The second job (level 30), the explorers' way: the first instructor's letter, to their colleague (the tester), into
+ * the test map for 30 Dark Marbles, the colleague inside for the Proof of a Hero, and back to the instructor to choose
+ * the branch.
+ */
+export const SECOND = {
+  warrior: { letter: 4031008, tester: 1072000, testerMap: 102020300, test: 108000300, exitNpc: 1072004 },
+  magician: { letter: 4031009, tester: 1072001, testerMap: 101020000, test: 108000200, exitNpc: 1072005 },
+  bowman: { letter: 4031010, tester: 1072002, testerMap: 106010000, test: 108000100, exitNpc: 1072006 },
+  thief: { letter: 4031011, tester: 1072003, testerMap: 102040000, test: 108000400, exitNpc: 1072007 },
+};
+export const MARBLE = 4031013, PROOF = 4031012;
+/** The second job's test maps: a bot in one is on its test, whatever else. */
+export const TEST_MAPS = new Set(Object.values(SECOND).map((s) => s.test));
+
 /** The steps it can do (each built and tried): an advancement past these waits until it is. */
-export const STEPS = new Set(['first']);
+export const STEPS = new Set(['first', 'second']);
 
 /**
  * The job it wants: { cls, branch } (branch the second job's, e.g. 230 for a Cleric). One that has a job wants its
@@ -62,7 +77,7 @@ export function jobStep(bot) {
   if (!want) return null;
   let step = null;
   if (job === 0) { const f = FIRST[want.cls]; if (f && level >= f.level) step = { kind: 'first', cls: want.cls, ...f }; }
-  else if (job % 100 === 0 && level >= 30) step = { kind: 'second', cls: classOf(job), job: want.branch };
+  else if (job % 100 === 0 && level >= 30 && SECOND[classOf(job)]) step = { kind: 'second', cls: classOf(job), job: want.branch };
   else if (job % 10 === 0 && level >= 70) step = { kind: 'third', cls: classOf(job), job: job + 1 };
   else if (job % 10 === 1 && level >= 120) step = { kind: 'fourth', cls: classOf(job), job: job + 1 };
   return step && STEPS.has(step.kind) ? step : null;

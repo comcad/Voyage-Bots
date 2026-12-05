@@ -6,7 +6,7 @@
  */
 import { navFor } from '../world/nav.mjs';
 import { routeBetween } from '../world/route.mjs';
-import { line, reply, asks, typingDelay } from './chat.mjs';
+import { line, answer, asks, typingDelay, nameIn, TALK_X } from './chat.mjs';
 
 export const rand = (a, b) => a + Math.random() * (b - a);
 export const chance = (p) => Math.random() < p;
@@ -18,6 +18,8 @@ export class Brain {
     this.gen = null;
     this.talkedTo = new Map();     // name -> when this bot last answered them
     this.busyUntil = 0;
+    this.chatQueue = [];           // lines said to it by the person it stopped to talk with, not yet answered
+    this.convoGen = null;
   }
 
   get body() { return this.bot.body; }
@@ -29,8 +31,9 @@ export class Brain {
   /** The step: the plan's keys for it, a new plan when the last one ends. */
   tick(dt) {
     if (!this.gen) this.gen = this.main();
-    const r = this.gen.next(dt);
-    if (r.done) { this.gen = null; return {}; }
+    const g = this.gen, r = g.next(dt);
+    // (a plan that ended by handing over to another, as a talk that ends in "omw" does, leaves that one in hand)
+    if (r.done) { if (this.gen === g) this.gen = null; return {}; }
     return r.value || {};
   }
 
@@ -139,29 +142,90 @@ export class Brain {
     }, how.now ? rand(300, 900) : typingDelay(text));
   }
 
-  /** Someone spoke: answer when it was to this bot (its name, a whisper, party chat), now and then otherwise. */
-  async heard(from, text, kind) {
+  /**
+   * Someone spoke: answer when it was to this bot. A whisper or party chat is; in the map's chat (which everyone on
+   * the map sees) a person's line is for one bot only, the one they named or walked up to (BotService.listenerFor),
+   * and that one stops what it is doing to talk when its role lets it. Another bot's line only when it names this one.
+   */
+  async heard(from, text, kind, id) {
     const bot = this.bot, me = bot.name;
     if (!from || from === me) return;
-    const named = text.toLowerCase().includes(me.toLowerCase());
     const fromBot = bot.service?.isBotName?.(from);
     const now = Date.now();
-    if (fromBot && (!named || now - (this.talkedTo.get(from) || 0) < 60000 || !chance(0.3))) return;   // bots don't chain-chat
-    const toMe = kind === 'whisper' || kind === 'party' || named;
-    if (!toMe) {
-      // a greeting to the room now and then, when it's a real person close by
-      if (!fromBot && /^(hi|hey|hello|yo|sup|heya)( all| everyone| guys)?\W*$/i.test(text) && chance(0.25 * this.busy) && now - (this.talkedTo.get(from) || 0) > 120000) {
-        this.talkedTo.set(from, now);
-        this.speak(line('greetBack', { name: from }, me));
-      }
-      return;
+    if (fromBot) {
+      // (bots don't chain-chat: now and then an answer to one that names this bot)
+      if (!nameIn(text, me) || now - (this.talkedTo.get(from) || 0) < 60000 || !chance(0.3)) return;
+    } else if (kind === 'map') {
+      if (!bot.service?.listenerFor || bot.service.listenerFor(bot, id, from, text) !== bot.id) return;
+      bot.service.talkingWith?.(from, bot.id);
+      // (in the middle of talking with them: the line waits its turn there)
+      if (this.conversing) { this.chatQueue.push({ from, id, text }); return; }
+    } else if (kind === 'party') {
+      // a person in party chat: the bot it names answers, else one of them (the first to hear it), not all
+      const svc = bot.service, mates = (bot.party?.members || []).filter((m) => m.name !== from && svc?.isBotName?.(m.name));
+      const named = mates.find((m) => nameIn(text, m.name));
+      if (named ? named.name !== me : svc?.claimLine && !svc.claimLine(`party:${bot.party?.id}:${from}:${text}`, bot.id)) return;
     }
     if (now - (this.talkedTo.get(from) || 0) < 1500) return;
     this.talkedTo.set(from, now);
-    const handled = await this.request(from, text, kind);
-    if (handled) return;
-    const out = await reply(bot, text, { name: from, bot: me, private: kind === 'whisper', party: kind === 'party' });
-    if (out) this.speak(out, { whisper: kind === 'whisper' ? from : null, party: kind === 'party' });
+    // (with a language model its answer says what it agrees to; without one the role's own requests come first)
+    const model = !!bot.service?.llm?.cfg?.enabled;
+    if (!model && await this.request(from, text, kind)) return;
+    if (kind === 'map' && !fromBot && this.stopsToTalk()) {
+      this.chatQueue.push({ from, id, text });
+      if (!this.conversing) { this.convoGen = this.converse(); this.switchTo(this.convoGen); }
+      return;
+    }
+    const out = await answer(bot, text, { name: from, bot: me, private: kind === 'whisper', party: kind === 'party', near: kind === 'map' && !fromBot });
+    if (!out) return;
+    this.speak(out.line, { whisper: kind === 'whisper' ? from : null, party: kind === 'party' });
+    if (out.do && out.do !== 'nothing' && !fromBot) setTimeout(() => { if (bot.state === 'online') this.act(out, from); }, typingDelay(out.line) + 800);
+  }
+
+  /** Whether it can stop what it is doing to talk with someone who walked up to it (a role's choice). */
+  stopsToTalk() { return false; }
+  /** Does what it agreed to in chat (roles that take orders do; see roles.mjs). */
+  act() {}
+  get conversing() { return !!this.convoGen && this.gen === this.convoGen; }
+
+  /**
+   * Talking with someone who walked up to it: it stops (walking about, standing around), turns to them, and answers
+   * what they say after a person's pause (reading it, then typing the answer); several lines said meanwhile are
+   * answered together. Back to what it was doing once they have been quiet a while, walked off or left the map.
+   */
+  *converse() {
+    const bot = this.bot;
+    bot.walker?.stop();
+    let withId = null, quiet = 0, patience = rand(12, 20);
+    while (quiet < patience) {
+      const lines = this.chatQueue.splice(0);
+      const them = () => (withId !== null ? bot.others.get(withId) : null);
+      if (!lines.length) {
+        const o = them();
+        if (withId !== null && (!o || Math.abs(o.x - this.body.x) > TALK_X * 2)) break;   // gone, or walked off
+        if (o && !this.body.seat) yield* this.face(o.x);
+        quiet += yield {};
+        continue;
+      }
+      const last = lines[lines.length - 1];
+      withId = last.id; quiet = 0; patience = rand(12, 20);
+      bot.setActivity(`talking with ${last.from}`);
+      const o = them();
+      if (o && !this.body.seat) yield* this.face(o.x);
+      let out = null, done = false;
+      answer(bot, lines.map((l) => l.text).join(' / '), { name: last.from, bot: bot.name, near: true })
+        .then((a) => { out = a; }, () => {}).finally(() => { done = true; });
+      // reading it, then the answer coming back, then typed out
+      yield* this.wait(rand(0.8, 1.8));
+      for (let t = 0; !done && t < 20;) t += yield {};
+      if (!out || this.chatQueue.length) continue;   // (more said meanwhile: answered with it)
+      yield* this.wait(Math.min(4, 0.4 + out.line.length * rand(0.05, 0.09)));
+      if (bot.state !== 'online') return;
+      bot.say(out.line);
+      bot.service?.talkingWith?.(last.from, bot.id);
+      // agreed to something: a moment, and off to do it (the talk ends there)
+      if (out.do && out.do !== 'nothing') { yield* this.wait(rand(1, 2.5)); this.act(out, last.from); return; }
+    }
   }
 
   /** A request (party, follow...) the role acts on; true when it answered. Roles add their own. */
@@ -217,7 +281,7 @@ export class Brain {
       if (who) {
         (bot.heardLines ??= []).push({ name: who.name, text: m.text });
         if (bot.heardLines.length > 20) bot.heardLines.shift();
-        this.heard(who.name, m.text, 'map');
+        this.heard(who.name, m.text, 'map', m.id);
       }
     } else if (name === 'whisper') {
       this.heard(a[0].from, a[0].text, 'whisper');
@@ -271,6 +335,9 @@ export class Brain {
  * odd thing when someone is there to hear it, and goes a bit quiet ("afk") once in a while.
  */
 export class TownBrain extends Brain {
+  /** About town it stops for anyone who walks up and talks, unless it is going somewhere or following someone. */
+  stopsToTalk() { return !this.keepPlan && !this.following && !this.body?.dead; }
+
   *main() {
     const bot = this.bot;
     yield* this.wait(rand(1, 3));

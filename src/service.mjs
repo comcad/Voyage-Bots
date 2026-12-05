@@ -11,6 +11,7 @@ import { makeName, nameAllowed, starterLook, makeSetup, jobFor, PERSONALITIES, i
 import { brainFor } from './bot/roles.mjs';
 import { getMap } from './world/maps.mjs';
 import { Llm } from './llm.mjs';
+import { nameIn, TALK_X, TALK_Y } from './bot/chat.mjs';
 
 /** How often a bot steps (ms): where a real player is, as smoothly as a game's frames; elsewhere, slower. */
 const WATCHED_MS = 30, ALONE_MS = 80;
@@ -26,6 +27,8 @@ export class BotService {
     this.timer = null;
     this.llm = new Llm(this);
     this.llm.apply();
+    this.chatPicks = new Map();   // a line said in a map's chat -> the bot it is for (worked out once, for every bot that hears it)
+    this.convos = new Map();      // a person's name (lowercase) -> { id: the bot they are talking with, until }
   }
 
   get settings() { return this.store.settings; }
@@ -46,6 +49,66 @@ export class BotService {
   isBot(charId) { for (const b of this.bots.values()) if (b.charId === charId) return true; return false; }
   isBotName(name) { const n = String(name).toLowerCase(); for (const b of this.bots.values()) if (b.name.toLowerCase() === n) return true; return false; }
   online() { return [...this.bots.values()].filter((b) => b.state !== 'offline'); }
+
+  // ---------------------------------------------------------------- who is being talked to
+  /**
+   * Which bot a line a person said in a map's chat is for; only that one answers. The bot it names; else the one they
+   * have been talking with, while it is still close; else the bot standing nearest them within talking distance,
+   * unless another person stands nearer who has been chatting too (then it is that person they are talking with).
+   * null: none of them. Worked out once per line, as each bot on the map hears it.
+   */
+  listenerFor(heard, speakerId, speaker, text) {
+    const now = Date.now(), key = `${heard.channel}:${heard.map?.id}:${speakerId}:${text}`;
+    const kept = this.chatPicks.get(key);
+    if (kept && now - kept.at < 5000) return kept.id;
+    for (const [k, v] of this.chatPicks) if (now - v.at > 5000) this.chatPicks.delete(k);
+    const id = this.pickListener(heard, speakerId, speaker, text, now);
+    this.chatPicks.set(key, { id, at: now });
+    this.spoke(heard, speakerId, now);
+    return id;
+  }
+
+  /** When each person last said something on a map (channel:map:id -> time), for telling two people chatting. */
+  spoke(heard, id, now) {
+    (this.saidAt ??= new Map()).set(`${heard.channel}:${heard.map?.id}:${id}`, now);
+    if (this.saidAt.size > 2000) for (const [k, t] of this.saidAt) if (now - t > 60000) this.saidAt.delete(k);
+  }
+  chatting(heard, id, now) { return now - (this.saidAt?.get(`${heard.channel}:${heard.map?.id}:${id}`) || 0) < 30000; }
+
+  pickListener(heard, speakerId, speaker, text, now) {
+    const here = [...this.bots.values()].filter((b) => b.state === 'online' && b.body && b.map?.id === heard.map?.id && b.channel === heard.channel && b.charId !== speakerId);
+    const named = here.find((b) => nameIn(text, b.name));
+    if (named) return named.id;
+    const who = heard.others.get(speakerId);
+    if (!who) return null;
+    const near = (x, y, r = 1) => Math.abs(x - who.x) <= TALK_X * r && Math.abs(y - who.y) <= TALK_Y * r;
+    const dist = (x, y) => Math.hypot(x - who.x, (y - who.y) * 2);
+    const talk = this.convos.get(speaker.toLowerCase());
+    if (talk && talk.until > now) {
+      const b = here.find((x) => x.id === talk.id);
+      if (b && near(b.body.x, b.body.y, 2)) return b.id;
+    }
+    let best = null, bd = Infinity;
+    for (const b of here) if (near(b.body.x, b.body.y)) { const d = dist(b.body.x, b.body.y); if (d < bd) { bd = d; best = b; } }
+    if (!best) return null;
+    for (const o of heard.others.values()) if (!o.bot && o.id !== speakerId && near(o.x, o.y) && dist(o.x, o.y) < bd && this.chatting(heard, o.id, now)) return null;
+    return best.id;
+  }
+
+  /** The first bot to claim a line (by key) answers it; the others hearing it get false. */
+  claimLine(key, botId) {
+    const now = Date.now(), kept = this.chatPicks.get(key);
+    if (kept && now - kept.at < 5000) return kept.id === botId;
+    this.chatPicks.set(key, { id: botId, at: now });
+    return true;
+  }
+
+  /** A person and a bot talking: their next lines go to it while it stays close (for half a minute after each). */
+  talkingWith(name, botId) {
+    const now = Date.now();
+    this.convos.set(String(name).toLowerCase(), { id: botId, until: now + 30000 });
+    if (this.convos.size > 500) for (const [k, v] of this.convos) if (v.until < now) this.convos.delete(k);
+  }
 
   // ---------------------------------------------------------------- the beat
   start() {

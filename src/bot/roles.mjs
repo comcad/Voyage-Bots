@@ -6,6 +6,8 @@ import { Brain, TownBrain, rand, chance } from './brain.mjs';
 import { GrindBrain, Fighting } from './grind.mjs';
 import { line, asks } from './chat.mjs';
 import { pqFor } from '../pq/index.mjs';
+import { findPlace } from '../world/places.mjs';
+import { mapName } from '../world/maps.mjs';
 import '../pq/kpq.mjs';
 import '../pq/lpq.mjs';
 import '../pq/opq.mjs';
@@ -18,6 +20,50 @@ const Orders = (Base) => class extends Base {
     this.switchTo((function* () { yield* self.travel(map); })());
   }
   orderFollow(name) { this.following = name; this.switchTo(this.follow(name)); }
+  /** Goes to a map to train there a while (a quarter of an hour or so), then back to town. */
+  orderTrain(map, sec = rand(600, 1500)) {
+    const self = this, bot = this.bot;
+    bot.setActivity(`going to train at ${mapName(map)}`);
+    this.switchTo((function* () {
+      if (self.map.id !== map && !(yield* self.travel(map))) { bot.log(`could not get to ${mapName(map)} to train`, 'warn'); return; }
+      yield* self.session(sec);
+      bot.setActivity('back to town');
+      yield* self.travel(self.map.returnMap || bot.def.homeMap);
+    })());
+  }
+  /** Trains alongside someone: keeps with them, map to map, and fights the monsters near them, for a while. */
+  orderTrainWith(name, sec = rand(600, 1500)) { this.following = name; this.switchTo(this.trainWith(name, sec)); }
+  *trainWith(name, sec) {
+    const bot = this.bot, end = Date.now() + sec * 1000;
+    const them = () => [...bot.others.values()].find((p) => p.name.toLowerCase() === name.toLowerCase());
+    const nearThem = () => { const o = them(); return o && this.pickMob((m) => Math.abs(m.x - o.x) < 500 && Math.abs(m.y - o.y) < 300); };
+    try {
+      while (Date.now() < end && this.following === name) {
+        const m = nearThem();
+        if (m) { bot.setActivity(`training with ${name}`); yield* this.fight(m); yield* this.loot(); continue; }
+        yield* this.follow(name, { until: () => Date.now() >= end || !!nearThem() });
+      }
+    } finally { if (this.following === name) this.following = null; }
+  }
+
+  /**
+   * What it said yes to in chat, done ({ do, place } from its answer; `from` asked): following them, going or training
+   * somewhere, joining their party, staying put. A helper in a party keeps with its leader instead.
+   */
+  act(a, from) {
+    const bot = this.bot, what = a?.do;
+    if (!what || what === 'nothing') return;
+    if (what === 'party') { this.expectInviteFrom = { name: from, until: Date.now() + 180000 }; bot.log(`said yes to ${from}'s party`); return; }
+    if (this.leader?.()) return;
+    const keepOut = this.settings.keepOut || [];
+    const place = a.place ? findPlace(a.place, this.map.id, keepOut, { training: what === 'train' }) : null;
+    if (a.place && !place) { bot.log(`agreed to go to "${a.place}" but found no way there`, 'warn'); this.speak(['wait where is that', 'hmm idk the way there', 'nvm cant find it lol'][Math.floor(Math.random() * 3)]); return; }
+    if (what === 'follow') { bot.log(`following ${from}, as agreed`); this.orderFollow(from); }
+    else if (what === 'stay') { bot.log(`staying here, as ${from} asked`); this.following = null; this.switchTo(this.idle(rand(30, 90))); }
+    else if (what === 'go' && place) { bot.log(`going to ${mapName(place)}, as agreed with ${from}`); this.orderGo(place); }
+    else if (what === 'train' && place) { bot.log(`going to train at ${mapName(place)}, as agreed with ${from}`); this.orderTrain(place); }
+    else if (what === 'train') { bot.log(`training with ${from}, as agreed`); this.orderTrainWith(from); }
+  }
   orderParty(name) {
     this.expectInviteFrom = { name, until: Date.now() + 180000 };
     this.bot.whisper(name, ['can i join ur party?', 'inv me pls', 'party?', 'hey can u invite me'][Math.floor(Math.random() * 4)]);
@@ -85,7 +131,7 @@ const Orders = (Base) => class extends Base {
   *waitFor(sec) { let t = 0; while (t < sec) t += yield {}; return t; }
 };
 
-export class Townsperson extends Orders(TownBrain) {}
+export class Townsperson extends Orders(Fighting(TownBrain)) {}
 export class Grinder extends Orders(GrindBrain) {}
 
 /**
@@ -109,6 +155,9 @@ export class Helper extends Orders(Fighting(TownBrain)) {
     if (asks.follow(text) && this.bot.party) { this.speak(line('follow', {}, this.bot.name), { party: kind === 'party', whisper: kind === 'whisper' ? from : null }); return true; }
     return super.request(from, text, kind);
   }
+
+  /** Waiting about town it stops to talk; in a party it keeps with the leader (and answers on the way). */
+  stopsToTalk() { return !this.leader() && super.stopsToTalk(); }
 
   leader() {
     const p = this.bot.party;

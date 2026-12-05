@@ -51,18 +51,43 @@ export function line(kind, vars = {}, speaker = '') {
 }
 
 let hook = null;
-/** A later language model (or anything else): (bot, { kind, from, text, private }) => Promise<string|null>. */
+/**
+ * A language model (or anything else) answering for the bots: (bot, { name, text, private, party, near }) =>
+ * Promise<{ line, do, place } | string | null>.
+ */
 export function setChatHook(fn) { hook = fn; }
+
+/**
+ * The bot's answer to someone, and what it agrees to do: { line, do, place } (do: nothing, follow, go, train, party,
+ * stay), or null for no answer. From the language model when one is on; else one of the lines, agreeing to nothing.
+ */
+export async function answer(bot, text, ctx) {
+  if (hook) {
+    try {
+      const out = await hook(bot, { ...ctx, text });
+      if (typeof out === 'string' && out) return { line: out, do: 'nothing', place: '' };
+      if (out?.line) return out;
+    } catch { /* fall back to the lines */ }
+  }
+  const l = await reply(bot, text, { ...ctx, noHook: true });
+  return l ? { line: l, do: 'nothing', place: '' } : null;
+}
 
 const has = (t, ...words) => words.some((w) => new RegExp(`(^|[^a-z])${w}([^a-z]|$)`, 'i').test(t));
 
+/** Whether a line names someone (as a word of its own, any case). */
+export const nameIn = (text, name) => new RegExp(`(^|[^a-z0-9])${String(name).toLowerCase().replace(/[^a-z0-9]/g, '\\$&')}([^a-z0-9]|$)`).test(String(text).toLowerCase());
+
+/** How close counts as talking to someone in a map's chat (px across, px up or down): walked up to them. */
+export const TALK_X = 250, TALK_Y = 100;
+
 /**
  * What to answer someone who said `text` to the bot (named in map chat, a whisper or party chat), or null for no answer.
- * `ctx`: { name (who spoke), bot (the bot's name), private, party }.
+ * `ctx`: { name (who spoke), bot (the bot's name), private, party, near (they walked up to it and spoke in map chat) }.
  */
 export async function reply(bot, text, ctx) {
-  if (hook) {
-    try { const out = await hook(bot, { ...ctx, text }); if (out) return out; } catch { /* fall back to the lines */ }
+  if (hook && !ctx.noHook) {
+    try { const out = await hook(bot, { ...ctx, text }); if (out) return typeof out === 'string' ? out : out.line || null; } catch { /* fall back to the lines */ }
   }
   const t = text.toLowerCase().replace(new RegExp(ctx.bot, 'ig'), ' ').trim();
   const v = { name: ctx.name };

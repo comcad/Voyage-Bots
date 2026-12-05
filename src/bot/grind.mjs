@@ -310,30 +310,6 @@ export const Fighting = (Base) => class extends Base {
       yield* this.wait(rand(0.15, 0.3));
     }
   }
-};
-
-export class GrindBrain extends Fighting(TownBrain) {
-  *main() {
-    const bot = this.bot;
-    yield* this.wait(rand(2, 5));
-    for (;;) {
-      // where to train
-      const level = bot.stats.level || bot.def.level || 1;
-      let maps = trainingMaps(level, bot.def.homeMap || 100000000, this.settings.keepOut || []);
-      if (!maps.length) maps = trainingMaps(level, this.map.returnMap || 100000000, this.settings.keepOut || []);
-      if (!maps.length) { bot.setActivity('no map fits its level'); yield* super.main(); return; }
-      const here = maps.find((m) => m.id === this.map.id);
-      const spot = here && chance(0.7) ? here : pick(maps.slice(0, 4));
-      if (spot.id !== this.map.id) {
-        bot.setActivity(`going to ${spot.name}`);
-        if (!(yield* this.travel(spot.id))) { yield* this.wait(10); continue; }
-      }
-      yield* this.session(rand(600, 1200));
-      // back to town for a while
-      bot.setActivity('back to town');
-      if (yield* this.travel(this.map.returnMap || bot.def.homeMap)) yield* this.idle(rand(20, 90));
-    }
-  }
 
   /** A stretch of training on this map: fight, loot, a rest now and then. */
   *session(sec) {
@@ -356,6 +332,33 @@ export class GrindBrain extends Fighting(TownBrain) {
       yield* this.fight(m);
       yield* this.loot();
       t += (this.body.now - t0) / 1000 + 0.1;
+    }
+  }
+};
+
+export class GrindBrain extends Fighting(TownBrain) {
+  /** Training: it answers whoever talks to it, but keeps at it (monsters don't wait). */
+  stopsToTalk() { return false; }
+
+  *main() {
+    const bot = this.bot;
+    yield* this.wait(rand(2, 5));
+    for (;;) {
+      // where to train
+      const level = bot.stats.level || bot.def.level || 1;
+      let maps = trainingMaps(level, bot.def.homeMap || 100000000, this.settings.keepOut || []);
+      if (!maps.length) maps = trainingMaps(level, this.map.returnMap || 100000000, this.settings.keepOut || []);
+      if (!maps.length) { bot.setActivity('no map fits its level'); yield* super.main(); return; }
+      const here = maps.find((m) => m.id === this.map.id);
+      const spot = here && chance(0.7) ? here : pick(maps.slice(0, 4));
+      if (spot.id !== this.map.id) {
+        bot.setActivity(`going to ${spot.name}`);
+        if (!(yield* this.travel(spot.id))) { yield* this.wait(10); continue; }
+      }
+      yield* this.session(rand(600, 1200));
+      // back to town for a while
+      bot.setActivity('back to town');
+      if (yield* this.travel(this.map.returnMap || bot.def.homeMap)) yield* this.idle(rand(20, 90));
     }
   }
 }

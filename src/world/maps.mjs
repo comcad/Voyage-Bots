@@ -39,6 +39,8 @@ export function mapName(id) {
   const n = mapNames.get(Number(id));
   return n ? n.name || n.street : String(id);
 }
+/** Every map's names: id -> { street, name }. */
+export function allMapNames() { mapName(0); return mapNames; }
 
 export class GameMap {
   constructor(id, data) {

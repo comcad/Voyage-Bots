@@ -9,6 +9,7 @@
  */
 import { setChatHook } from './bot/chat.mjs';
 import { jobName } from './bot/looks.mjs';
+import { mapName } from './world/maps.mjs';
 
 export const PROVIDERS = {
   anthropic: { name: 'Claude API', url: '', model: 'claude-opus-5-5', key: true },
@@ -27,19 +28,52 @@ const PERSONALITY_WORDS = {
   friendly: 'friendly and easygoing', quiet: 'quiet, answers in very few words', chatty: 'chatty and playful, likes to joke', shy: 'shy and a bit awkward',
 };
 
-/** Who the bot is and how it talks, for the model. */
+const ROLE_WORDS = {
+  townsperson: 'You spend your time around town: easygoing, happy to chat, and up for tagging along or going to train somewhere if someone asks and it suits your level.',
+  helper: 'You are looking for a party to do party quests (Kerning, Ludibrium, Orbis) and gladly join whoever asks you to party.',
+  grinder: 'You are busy training to level up; you chat while you train.',
+};
+
+/**
+ * Who the bot is and how it talks, for the model. The server owner's own text (the page's style) goes after it, or,
+ * when it has a {CHARACTER_MODULE} slot, around it, with the character put in the slot.
+ */
 function persona(bot, extra) {
   const s = bot.stats, d = bot.def;
   const lead = bot.party?.members?.find((m) => m.id === bot.party.leader);
-  return [
+  const character = [
     `You are ${d.name}, a ${s.gender === 1 || d.gender === 1 ? 'female' : 'male'} level ${s.level || d.level} ${jobName(s.job ?? d.job)} playing an old-school 2D fantasy MMORPG (MapleStory v83).`,
     `Your personality: ${PERSONALITY_WORDS[d.personality] || PERSONALITY_WORDS.friendly}.`,
+    ROLE_WORDS[d.role] || ROLE_WORDS.townsperson,
     `Right now you are on the map "${bot.map?.name || 'unknown'}", ${bot.activity || 'hanging around'}.${lead ? ` You are in a party led by ${lead.name}.` : ''}`,
+  ].join('\n');
+  const rules = [
     'You are typing in the game\'s chat box. Write ONE short line, like a real player in 2008: usually lowercase, under 60 characters, casual, simple words, game slang is fine (lol, gz, ty, brb, kk, omw). No emoji (":)" and "xD" are fine), no hashtags, no quotes, never your own name as a prefix.',
     'Stay in character as a player and talk about the game. Keep it friendly and clean. Never ask for or give real-world personal details, passwords or account information, and do not take part in anything hateful, sexual or harmful.',
     'If someone sincerely asks whether you are a bot or an AI, do not claim to be human: answer lightly and honestly (for example "lol yeah im a bot").',
-    extra ? `Extra notes from the server owner: ${extra}` : '',
-  ].filter(Boolean).join('\n');
+  ];
+  if (extra && extra.includes('{CHARACTER_MODULE}')) return [extra.replace(/\{CHARACTER_MODULE\}/g, character), '', ...rules].join('\n');
+  return [character, ...rules, extra ? `Extra notes from the server owner: ${extra}` : ''].filter(Boolean).join('\n');
+}
+
+const ACTIONS = ['nothing', 'follow', 'go', 'train', 'party', 'stay'];
+
+/** The model's answer ({"line", "do", "place"}) as { line, do, place }; a bare line is taken as one, agreeing to nothing. */
+export function parseAnswer(text, botName) {
+  if (!text) return null;
+  const json = String(text).match(/\{[\s\S]*\}/)?.[0];
+  if (json) {
+    try {
+      const o = JSON.parse(json);
+      const line = cleanLine(o.line, botName);
+      if (!line) return null;
+      const what = ACTIONS.includes(String(o.do).toLowerCase()) ? String(o.do).toLowerCase() : 'nothing';
+      return { line, do: what, place: String(o.place || '').slice(0, 60) };
+    } catch { /* not JSON after all */ }
+  }
+  if (/^\s*\{/.test(text)) return null;
+  const line = cleanLine(text, botName);
+  return line ? { line, do: 'nothing', place: '' } : null;
 }
 
 /** One line of chat out of whatever the model wrote: first line, no name prefix or quotes, Latin-1, 70 characters. */
@@ -77,13 +111,32 @@ export class Llm {
     return true;
   }
 
-  /** The bot's answer to someone (ctx: name, text, private, party, history), or null to use the canned lines. */
+  /**
+   * The bot's answer to someone (ctx: name, text, private, party, near) and what it agrees to do: { line, do, place },
+   * or null to use the canned lines. What it agrees to it then really does (roles.mjs, act).
+   */
   async reply(bot, ctx) {
     if (!this.allowed(bot)) return null;
-    const where = ctx.private ? `${ctx.name} whispers to you` : ctx.party ? `${ctx.name} says in party chat` : `${ctx.name} says near you`;
-    const history = (bot.heardLines || []).slice(-8).map((l) => `${l.name}: ${l.text}`).join('\n');
-    const prompt = `${history ? `Recent chat around you:\n${history}\n\n` : ''}${where}: "${ctx.text}"\nYour reply (one short chat line):`;
-    return this.ask(bot, prompt);
+    const where = ctx.private ? `${ctx.name} whispers to you` : ctx.party ? `${ctx.name} says in party chat`
+      : ctx.near ? `${ctx.name} walked up to you and says to you` : `${ctx.name} says near you`;
+    const history = (bot.heardLines || []).slice(-10).map((l) => `${l.name}: ${l.text}`).join('\n');
+    const level = bot.stats.level || bot.def.level || 1;
+    const never = (this.service.settings.keepOut || []).map((id) => mapName(id)).filter(Boolean);
+    const prompt = [
+      history ? `Recent chat around you (yours included):\n${history}\n` : '',
+      `${where}: "${ctx.text}"`,
+      '',
+      'Answer with JSON only: {"line": "your chat reply", "do": "nothing", "place": ""}',
+      `"do" is what your line agrees to, and you will really do it right after: "follow" = go along with ${ctx.name} wherever they go; "go" = head to a place; "train" = go hunt monsters at a place ("place" empty: hunt together with ${ctx.name} wherever they go); "party" = join ${ctx.name}'s party (they invite you); "stay" = stop following and stay here; "nothing" = anything else. Only pick one your line says yes to.`,
+      '"place": the map named for "go" or "train", as they called it ("ellinia", "ant tunnel"), else "".',
+      `You are level ${level}: turn down hunting spots far too strong or too weak for you.${never.length ? ` You never go to ${never.join(', ')}, nor anywhere you can only get to through it.` : ''}`,
+    ].filter((l, i) => l || i > 0).join('\n');
+    try {
+      return parseAnswer(await this.complete(persona(bot, this.cfg.style), prompt, this.cfg), bot.name);
+    } catch (e) {
+      this.noteError(e);
+      return null;
+    }
   }
 
   /** A remark of the bot's own (an idle line), or null. */
@@ -150,7 +203,7 @@ export class Llm {
   async ollama(system, user, c) {
     const res = await fetch(`${(c.url || PROVIDERS.ollama.url).replace(/\/$/, '')}/api/chat`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(c.timeoutMs),
-      body: JSON.stringify({ model: c.model || PROVIDERS.ollama.model, stream: false, messages: [{ role: 'system', content: system }, { role: 'user', content: user }], options: { temperature: 0.9, num_predict: 60 } }),
+      body: JSON.stringify({ model: c.model || PROVIDERS.ollama.model, stream: false, messages: [{ role: 'system', content: system }, { role: 'user', content: user }], options: { temperature: 0.9, num_predict: 160 } }),
     });
     if (!res.ok) throw new Error(`Ollama answered ${res.status}`);
     return (await res.json())?.message?.content || '';
@@ -164,7 +217,7 @@ export class Llm {
     if (this.key) headers.Authorization = `Bearer ${this.key}`;
     const res = await fetch(`${base}/v1/chat/completions`, {
       method: 'POST', headers, signal: AbortSignal.timeout(c.timeoutMs),
-      body: JSON.stringify({ model: c.model || 'local', messages: [{ role: 'system', content: system }, { role: 'user', content: user }], max_tokens: 60, temperature: 0.9 }),
+      body: JSON.stringify({ model: c.model || 'local', messages: [{ role: 'system', content: system }, { role: 'user', content: user }], max_tokens: 160, temperature: 0.9 }),
     });
     if (!res.ok) throw new Error(`${PROVIDERS[c.provider]?.name || 'the model'} answered ${res.status}`);
     return (await res.json())?.choices?.[0]?.message?.content || '';

@@ -349,7 +349,13 @@ export class Bot {
   }
 
   // ------------------------------------------------------------------ doing things
-  say(text) { if (this.ch && text) { this.ch.chat(text.slice(0, 70)); this.log(`said: ${text}`); } }
+  say(text) {
+    if (!this.ch || !text) return;
+    this.ch.chat(text.slice(0, 70)); this.log(`said: ${text}`);
+    // (its own lines too, so a language model answering for it knows what it said)
+    (this.heardLines ??= []).push({ name: this.name, text: text.slice(0, 70) });
+    if (this.heardLines.length > 20) this.heardLines.shift();
+  }
   whisper(to, text) { if (this.ch && text) { this.ch.whisper(to, text.slice(0, 70)); this.log(`whispered to ${to}: ${text}`); } }
   emote(n) { this.ch?.faceExpression(n); }
 

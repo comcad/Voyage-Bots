@@ -20,7 +20,7 @@ import { voyage } from '../world/ships.mjs';
 import { BossFighting } from './hunting.mjs';
 import { Leading } from './leading.mjs';
 import { bossByKey } from '../world/bosses.mjs';
-import { an } from './runs.mjs';
+import { an, busyWith } from './runs.mjs';
 import '../pq/kpq.mjs';
 import '../pq/lpq.mjs';
 import '../pq/opq.mjs';
@@ -372,7 +372,7 @@ export class Helper extends Orders(BossFighting(Shopping(Fighting(TownBrain)))) 
         // NPC calling for a party
         const d = bot.def, svc = bot.service;
         if (!this.seeking() && d.lookingFor) this.stopSeeking(d.lookingFor.until <= Date.now() ? 'nobody asked it along' : null);
-        if (!this.seeking() && svc?.runs && Date.now() - (d.lastLook || 0) > (this.lookGap ??= rand(8, 20)) * 60000 && Date.now() - (d.lastRun || 0) > 20 * 60000) {
+        if (!this.seeking() && svc?.runs && !busyWith(bot) && Date.now() - (d.lastLook || 0) > (this.lookGap ??= rand(8, 20)) * 60000 && Date.now() - (d.lastRun || 0) > 20 * 60000) {
           this.lookGap = null;
           const key = svc.runs.pqToSeek(bot);
           if (key) svc.runs.seek(bot, key, rand(25, 45));

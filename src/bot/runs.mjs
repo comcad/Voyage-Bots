@@ -16,6 +16,8 @@ import { BOSSES, bossByKey } from '../world/bosses.mjs';
 import { itemName } from '../world/items.mjs';
 
 const MIN = 60000;
+/** On an order from the page, or on something it agreed to in chat (going somewhere, tagging along, training): left alone. */
+export const busyWith = (bot) => ['go', 'follow', 'train', 'trainWith'].includes(bot.def.doing?.kind) || !!bot.brain?.following;
 const rand = (a, b) => a + Math.random() * (b - a);
 /** "a" or "an" before a name ("an Orbis PQ", "a Mano hunt"). */
 export const an = (name) => (/^[aeiou]/i.test(String(name)) ? `an ${name}` : `a ${name}`);
@@ -142,7 +144,7 @@ export class RunBoard {
       if (lv < spec.levels[0] || lv > spec.levels[1]) continue;
       if (d.joinRun && now < d.joinRun.until && this.runs.has(d.joinRun.id)) continue;
       if (d.manualRole || !['helper', 'grinder', 'townsperson'].includes(d.role) || d.role === 'leader') continue;
-      if (b.brain?.conversing || b.brain?.shopOpen || b.trade?.room || b.brain?.meeting) continue;
+      if (b.brain?.conversing || b.brain?.shopOpen || b.trade?.room || b.brain?.meeting || busyWith(b)) continue;
       if (d.role === 'helper' && d.helpWith && d.helpWith !== 'anyone' && leader && !String(d.helpWith).toLowerCase().split(/[\s,]+/).includes(leader.name.toLowerCase())) continue;
       if ((b.combat?.potionCount?.() ?? 0) < 20 && (b.meso || 0) < 3000) continue;
       if (b.map.id !== spec.meet && !routeBetween(b.map.id, spec.meet, this.settings.keepOut || [])) continue;
@@ -182,7 +184,7 @@ export class RunBoard {
    */
   seek(bot, key, minutes = 40, why = null) {
     const svc = this.service, d = bot.def, q = pqByKey(key);
-    if (!q) return false;
+    if (!q || busyWith(bot)) return false;
     d.lookingFor = { key, until: Date.now() + minutes * MIN };
     const said = why || `wants to do ${an(q.info.short)}: off to stand by its NPC`;
     if (d.role !== 'helper') svc.switchRole(bot, 'helper', minutes + 5, said);

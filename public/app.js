@@ -47,7 +47,7 @@ function lookOptions() {
   const set = (id, list, label = (x) => String(x)) => { const v = keep($(id)); fillSelect($(id), list, label); if (list.map(String).includes(v)) $(id).value = v; };
   const named = (id) => options.lookNames?.[id] || String(id);
   set('c-face', o.faces, named); set('c-hair', o.hairs, named); set('c-haircolor', o.hairColors, (c) => ['black', 'red', 'orange', 'blonde', 'green', 'blue', 'purple', 'brown'][c] || c);
-  set('c-skin', o.skins, (s) => ['light', 'tanned', 'dark', 'pale', 'blue', 'green', '', '', '', 'white'][s] || s);
+  set('c-skin', o.skins, (s) => ['light', 'tanned', 'dark', 'pale', 'blue', 'green', '', '', '', 'white', 'pink', 'brown'][s] || s);
   set('c-top', o.tops, named); set('c-bottom', o.bottoms, named); set('c-shoes', o.shoes, named); set('c-weapon', o.weapons, named);
 }
 function randomLook() { for (const id of ['c-face', 'c-hair', 'c-haircolor', 'c-skin', 'c-top', 'c-bottom', 'c-shoes', 'c-weapon']) { const s = $(id); s.selectedIndex = Math.floor(Math.random() * s.options.length); } preview(); }
@@ -162,7 +162,8 @@ function showDetail() {
     $('d-role').value = b.def.role; $('d-personality').value = b.def.personality; $('d-helpwith').value = b.def.helpWith || 'anyone';
   }
   const d = b.def;
-  drawAvatar($('d-preview'), { skin: d.starter?.skin, face: d.starter?.face, hair: (d.starter?.hair || 0) + (d.starter?.hairColor || 0), items: d.equipped?.length ? d.equipped : [d.starter?.top, d.starter?.bottom, d.starter?.shoes, d.starter?.weapon] });
+  // (the look its setup gave it, else the one it was made with)
+  drawAvatar($('d-preview'), { skin: d.look?.skin ?? d.starter?.skin, face: d.look?.face ?? d.starter?.face, hair: d.look?.hair ?? ((d.starter?.hair || 0) + (d.starter?.hairColor || 0)), items: d.equipped?.length ? d.equipped : [d.starter?.top, d.starter?.bottom, d.starter?.shoes, d.starter?.weapon] });
 }
 const logLine = (l) => el('div', { class: 'line ' + l.level }, el('span', { class: 'muted' }, time(l.t) + ' '), l.text);
 const order = async (body) => { try { await api(`/bots/${current}/command`, { method: 'POST', body }); toast('Told it.'); } catch (err) { toast(err.message, true); } };

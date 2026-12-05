@@ -7,14 +7,14 @@ import crypto from 'node:crypto';
 import { Store } from './store.mjs';
 import { serverApi } from './serverapi.mjs';
 import { Bot } from './bot/bot.mjs';
-import { makeName, nameAllowed, starterLook, makeSetup, jobFor, PERSONALITIES, isAmmo, weaponOf, ammoItems } from './bot/looks.mjs';
+import { makeName, nameAllowed, starterLook, makeSetup, jobFor, PERSONALITIES, isAmmo, weaponOf, ammoItems, lookCatalog } from './bot/looks.mjs';
 import { brainFor } from './bot/roles.mjs';
 import { getMap } from './world/maps.mjs';
 import { Llm } from './llm.mjs';
 import { nameIn, TALK_X, TALK_Y } from './bot/chat.mjs';
 import { MarketBoard, GOODS, parseAd, isFm } from './bot/market.mjs';
 import { notePrice } from './world/prices.mjs';
-import { RunBoard } from './bot/runs.mjs';
+import { RunBoard, an } from './bot/runs.mjs';
 import { BossBoard } from './world/bosses.mjs';
 
 /** How often a bot steps (ms): where a real player is, as smoothly as a game's frames; elsewhere, slower. */
@@ -206,6 +206,13 @@ export class BotService {
     // (a merchant starts like anyone of its level: what it sells it gets by playing and trading; it has a few
     // things it is after)
     if (def.role === 'merchant') def.wants = [...GOODS].sort(() => Math.random() - 0.5).slice(0, 3 + Math.floor(Math.random() * 3)).map((g) => g.id);
+    // the face, hair and skin chosen: character creation takes only its starter ones, so the setup gives the chosen
+    // ones (any the game has) on the first login
+    const cat = lookCatalog(gender), look = spec.look || {};
+    const hair = Number(look.hair), colour = Math.max(0, Math.min(7, Number(look.hairColor) || 0));
+    if (cat.faces.includes(Number(look.face))) def.setup.face = Number(look.face);
+    if (cat.hairs.includes(hair - (hair % 10))) def.setup.hair = hair - (hair % 10) + colour;
+    if (cat.skins.includes(Number(look.skin))) def.setup.skin = Number(look.skin);
     // its look as chosen goes on as its own gear's first layer: the creation clothes stay in the bag
     const added = this.store.add(def);
     const bot = new Bot(added, this);
@@ -302,7 +309,7 @@ export class BotService {
         bot.def.lead = { kind, key };
         this.runs.claim(bot, kind, key);
         if (bot.def.role === 'leader') bot.brain = brainFor(bot);
-        else this.switchRole(bot, 'leader', 90, `told to get a ${spec.name} up`);
+        else this.switchRole(bot, 'leader', 90, `told to get ${an(spec.name)} up`);
         break;
       }
       default: if (!order.role) throw new Error('what should it do?');

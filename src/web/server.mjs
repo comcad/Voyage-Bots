@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { config, ROOT } from '../config.mjs';
-import { starterOptions, CLASSES, jobName, PERSONALITIES, makeName, jobFor } from '../bot/looks.mjs';
+import { starterOptions, lookCatalog, CLASSES, jobName, PERSONALITIES, makeName, jobFor } from '../bot/looks.mjs';
 import { readAsset } from '../world/maps.mjs';
 /** The names of the faces, hairs and items the look lists offer (String/Eqp), id -> name. */
 function lookNames(opts) {
@@ -119,7 +119,8 @@ async function api(service, req, res, url) {
         jobs: Object.fromEntries([0, 100, 110, 111, 120, 121, 130, 131, 200, 210, 211, 220, 221, 230, 231, 300, 310, 311, 320, 321, 400, 410, 411, 420, 421, 500, 510, 511, 520, 521].map((j) => [j, jobName(j)])),
         personalities: Object.keys(PERSONALITIES), roles: ['townsperson', 'grinder', 'helper', 'merchant', 'leader'],
         runs: service.runs.choices(),
-        looks: { 0: starterOptions(0), 1: starterOptions(1) }, lookNames: lookNames([starterOptions(0), starterOptions(1)]),
+        looks: { 0: { ...starterOptions(0), ...lookCatalog(0) }, 1: { ...starterOptions(1), ...lookCatalog(1) } },
+        lookNames: lookNames([{ ...starterOptions(0), ...lookCatalog(0) }, { ...starterOptions(1), ...lookCatalog(1) }]),
         towns: TOWNS.filter((id) => getMap(id)).map((id) => ({ id, name: mapName(id) })),
       });
       return;
@@ -219,7 +220,7 @@ async function api(service, req, res, url) {
 
 /** What the page may see of a bot's definition (no account details). */
 function publicDef(d) {
-  return { name: d.name, gender: d.gender, cls: d.cls, job: d.job, level: d.level, personality: d.personality, role: d.role, homeMap: d.homeMap, channel: d.channel, helpWith: d.helpWith, starter: d.starter, equipped: d.setup?.equipped || [], manual: !!d.manual, made: !!d.charId };
+  return { name: d.name, gender: d.gender, cls: d.cls, job: d.job, level: d.level, personality: d.personality, role: d.role, homeMap: d.homeMap, channel: d.channel, helpWith: d.helpWith, starter: d.starter, look: d.setup?.face ? { face: d.setup.face, hair: d.setup.hair, skin: d.setup.skin } : null, equipped: d.setup?.equipped || [], manual: !!d.manual, made: !!d.charId };
 }
 
 /** Live changes for the page: bots' state, every bot's log lines, the service's. */

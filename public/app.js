@@ -208,7 +208,7 @@ async function loadLlm() {
   fillSelect($('l-provider'), Object.keys(P), (k) => P[k].name);
   $('l-on').checked = s.enabled; $('l-provider').value = s.provider; $('l-model').value = s.model; $('l-url').value = s.url;
   $('l-key').value = ''; $('l-key-state').textContent = llmInfo.status.keySet ? '(a key is set)' : P[s.provider].key ? '(none set: for Claude, ANTHROPIC_API_KEY in voyage-bots/.env is used if it is there)' : '';
-  $('l-pm').value = s.perMinute; $('l-pb').value = s.perBotPerMinute; $('l-ambient').checked = s.ambient; $('l-style').value = s.style || '';
+  $('l-pm').value = s.perMinute; $('l-pb').value = s.perBotPerMinute; $('l-style').value = s.style || '';
   $('l-url').placeholder = P[s.provider].url || "(the provider's usual one)";
   $('l-status').textContent = llmInfo.status.lastError ? `Last problem (${time(llmInfo.status.lastErrorAt)}): ${llmInfo.status.lastError}` : '';
   $('l-test-out').textContent = '';
@@ -217,7 +217,7 @@ $('l-provider').addEventListener('change', () => {
   const p = llmInfo.providers[$('l-provider').value];
   $('l-model').value = p.model; $('l-url').value = ''; $('l-url').placeholder = p.url || "(the provider's usual one)";
 });
-const llmBody = () => ({ enabled: $('l-on').checked, provider: $('l-provider').value, model: $('l-model').value, url: $('l-url').value, apiKey: $('l-key').value, perMinute: Number($('l-pm').value), perBotPerMinute: Number($('l-pb').value), ambient: $('l-ambient').checked, style: $('l-style').value });
+const llmBody = () => ({ enabled: $('l-on').checked, provider: $('l-provider').value, model: $('l-model').value, url: $('l-url').value, apiKey: $('l-key').value, perMinute: Number($('l-pm').value), perBotPerMinute: Number($('l-pb').value), style: $('l-style').value });
 $('l-test').addEventListener('click', async () => {
   $('l-test-out').textContent = 'Asking...';
   try {

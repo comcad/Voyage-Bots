@@ -359,7 +359,6 @@ export class BotService {
       if (d.manual) continue;   // sent in by hand: stays until sent out
       if (bot.state === 'online') {
         if (quiet || now > (d.sessionEnd || 0)) {
-          if (bot.watched && Math.random() < 0.5) bot.say(['bye', 'cya', 'gtg', 'bye all', 'gn'][Math.floor(Math.random() * 5)]);
           setTimeout(() => bot.stop('logged off for now'), 2000 + Math.random() * 4000);
           d.nextSession = now + (20 + Math.random() * 160) * 60000;
         }

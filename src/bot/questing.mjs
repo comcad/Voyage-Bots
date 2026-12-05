@@ -202,7 +202,6 @@ export const Questing = (Base) => class extends Base {
     if (bot.quests?.[q.id]?.status !== 2) return giveUp('the NPC did not take it');
     bot.log(`finished the quest "${name}"${q.exp ? ` (+${q.exp} exp)` : ''}`);
     this.remember(null);
-    if (bot.watched && Math.random() < 0.3) this.speak(['finally done', 'quest done :D', 'ez quest', 'done with that one'][Math.floor(Math.random() * 4)]);
     return true;
   }
 

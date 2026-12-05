@@ -720,7 +720,6 @@ export class TownBrain extends Brain {
         if (!(yield* this.travel(bot.def.fmFrom || 100000000))) yield* this.idle(rand(20, 60));
         continue;
       }
-      const watched = bot.watched;
       const r = Math.random();
       if (this.needsShopping?.() && chance(0.5)) { yield* this.restock(); continue; }
       // (a role that moves on from town to town: now and then, once it has stayed a while)
@@ -741,9 +740,7 @@ export class TownBrain extends Brain {
         }
       } else if (r < 0.58) {
         bot.setActivity('afk');
-        if (watched && chance(0.3)) bot.say(line('afk', {}, bot.name));
         yield* this.wait(rand(30, 120) / this.busy);
-        if (watched && chance(0.3)) bot.say(line('back', {}, bot.name));
       } else {
         bot.setActivity('hanging around');
         yield* this.idle(rand(4, 15) / this.busy);
@@ -752,8 +749,8 @@ export class TownBrain extends Brain {
   }
 
   /**
-   * Standing around: turning now and then, an emote, a line when someone real is near; a chat with another bot standing
-   * about near it, now and then (which ends the standing about).
+   * Standing around: turning now and then, an emote; a chat with another bot standing about near it, now and then
+   * (which ends the standing about). Nothing said to no one: a bot talks when it talks with someone.
    */
   *idle(sec) {
     const bot = this.bot;
@@ -768,13 +765,6 @@ export class TownBrain extends Brain {
       const r = Math.random() / this.busy;
       if (r < 0.15) yield* this.face(this.body.x + (this.body.facingRight ? -1 : 1));
       else if (r < 0.22) bot.emote(pick([1, 2, 3, 5, 6]));
-      else if (r < 0.25 && bot.watched && Date.now() - (this.lastIdleLine || 0) > 60000) {
-        this.lastIdleLine = Date.now();
-        // a remark of its own from the language model when that is on, else one of the lines
-        const llm = bot.service?.llm;
-        if (llm?.cfg.enabled && llm.cfg.ambient) llm.remark(bot).then((t) => bot.say(t || line('idle', {}, bot.name)));
-        else bot.say(line('idle', {}, bot.name));
-      }
     }
   }
 

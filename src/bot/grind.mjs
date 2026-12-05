@@ -5,7 +5,6 @@
 import { TownBrain, rand, chance, pick } from './brain.mjs';
 import { trainingSpots, townOf } from '../world/training.mjs';
 import { navFor } from '../world/nav.mjs';
-import { line } from './chat.mjs';
 import { reactorDone } from '../world/reactors.mjs';
 import { Questing } from './questing.mjs';
 import { Shopping } from './shop.mjs';
@@ -335,7 +334,6 @@ export const Fighting = (Base) => class extends Base {
   *session(sec) {
     const bot = this.bot;
     let t = 0, restAt = rand(sec * 0.3, sec * 0.8), rested = !chance(0.35);
-    if (bot.watched && chance(0.3)) bot.say(line('idle', {}, bot.name));
     while (t < sec) {
       if (!rested && t > restAt) {
         rested = true;

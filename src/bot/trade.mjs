@@ -11,7 +11,7 @@ import { findItem, itemInfo, itemName } from '../world/items.mjs';
 import { valueOf } from '../world/prices.mjs';
 import { answer } from './chat.mjs';
 import { notePrice } from '../world/prices.mjs';
-import { noteBought, noteSold, wouldWant, spare, priceWords, good } from './market.mjs';
+import { noteBought, noteSold, wouldWant, spare, priceWords, good, sellable } from './market.mjs';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const later = (ms, fn) => setTimeout(fn, ms);
@@ -40,6 +40,9 @@ const brief = (side) => [...side.items.map((i) => `${i.qty > 1 ? `${i.qty} ` : '
 /** A deal in a player's words, what it gives first: "Gun ATT 10% for 50k". */
 export const dealWords = (deal) => `${brief(deal.give)} for ${brief(deal.get)}`;
 const GIFT = /^\s*(nothing|none|free|gift|a gift)\s*$/i;
+/** Asked to put something in to be looked at: "can i see it", "show me", "put it in", "lemme see the scroll". */
+const SHOW = /\b(can i see|could i see|lemme see|let me see|show( me)?|see (it|that|them|the)|look at (it|that|them|the)|(put|place|throw) (it|that|them|the [a-z ]+) in)\b/i;
+const NOT_A_NAME = new Set(['can', 'could', 'i', 'see', 'it', 'that', 'them', 'show', 'me', 'pls', 'plz', 'please', 'lemme', 'let', 'look', 'at', 'put', 'place', 'throw', 'in', 'the', 'u', 'you', 'ur', 'your', 'first', 'item', 'one', 'this', 'thing', 'what', 'its', 'is', 'there', 'window', 'trade']);
 /** What a side is worth at what things go for. */
 const worthOf = (side) => side.meso + side.items.reduce((s, i) => s + i.qty * valueOf(i.id), 0);
 
@@ -179,8 +182,10 @@ export class TradeDesk {
     const bot = this.bot, r = this.room, deal = this.dealWith(r.partner);
     if (!deal || r.placing) return;
     r.placing = true;
-    // (what it is putting in and for what, so a deal it took the wrong way shows before anything changes hands)
-    this.say(Math.random() < 0.75 ? pickOne([dealWords(deal), `${dealWords(deal)} right?`, `hi, ${dealWords(deal)}`]) : pickOne(['hi', 'hey', 'k sec']), 'hi');
+    // (what it is putting in and for what, so a deal it took the wrong way shows before anything changes hands; a
+    // window opened with nothing agreed yet: just a hello)
+    const agreed = deal.give.meso || deal.give.items.length || deal.get.meso || deal.get.items.length;
+    this.say(agreed && Math.random() < 0.75 ? pickOne([dealWords(deal), `${dealWords(deal)} right?`, `hi, ${dealWords(deal)}`]) : pickOne(['hi', 'hey', 'k sec']), 'hi');
     // (nothing from them a while after its side is in: a nudge, once)
     later(rand(22000, 32000), () => {
       if (this.room !== r || r.confirmed) return;
@@ -245,6 +250,34 @@ export class TradeDesk {
     later(rand(1200, 2500), () => { if (this.room === r) { this.bot.ch?.tradeConfirm(); this.bot.log(`confirmed the trade with ${r.partner}`); } });
   }
 
+  /**
+   * Asked to put something in to look at: what they named, else what it is advertising, else the best it has to sell,
+   * put in at its asking price (it confirms only once that is in, so a look gives nothing away). True when it did.
+   */
+  show(text) {
+    const bot = this.bot, r = this.room, have = this.dealWith(r.partner);
+    if (r.confirmed) return false;
+    // (its side of a deal already in: they can see it)
+    if (have?.give.items.length && r.mine) { this.say(pickOne(['its in there', 'already put it in', 'check the window']), 'shown'); return true; }
+    const sells = sellable(bot), ids = sells.map((s) => s.id);
+    if (!ids.length) { this.say(pickOne(['i dont have anything to sell rn', 'nothing for sale atm sry']), 'noshow'); return true; }
+    const named = String(text).toLowerCase().replace(/[^a-z0-9% ]+/g, ' ').split(/\s+/).filter((w) => w && !NOT_A_NAME.has(w)).join(' ');
+    const ads = [...(bot.service?.market?.ads?.values() || [])].filter((a) => a.bot === bot.id && a.side === 'S' && ids.includes(a.id)).sort((a, b) => b.at - a.at);
+    const id = (named && findItem(named, ids)) || have?.give.items[0]?.id || ads[0]?.id || sells.sort((a, b) => b.value * b.qty - a.value * a.qty)[0].id;
+    const s = sells.find((x) => x.id === id), ad = ads.find((a) => a.id === id), g = good(id);
+    if (!s || !g) { this.say(pickOne(['i dont have that', 'dont have one sry']), 'noshow'); return true; }
+    const qty = Math.min(s.qty, ad?.qty || (g.set ? 1 : s.qty));
+    const each = ad ? ad.price : Math.max(1, Math.round(g.value * rand(1.0, 1.15)));
+    const price = each * qty;   // (an ad's price is for one)
+    const ok = this.agreeParsed(r.partner, { meso: 0, items: [{ id, qty }] }, { meso: price, items: [] }, { open: false });
+    if (!ok.ok) { this.say(ok.why === 'needs it' ? 'sry not selling that one' : 'hmm cant do that one', 'noshow'); return true; }
+    this.say(pickOne([`sure, ${dealWords(this.deal)}`, `here, ${dealWords(this.deal)}`, `k ${dealWords(this.deal)}`]), `show:${id}`);
+    r.placing = false; r.mine = false;
+    this.joined();
+    bot.log(`showed ${itemName(id)} in the trade with ${r.partner} (${priceWords(price)})`);
+    return true;
+  }
+
   /** Something said in the window: answered, and a deal made there taken up (more put in). */
   chatted(text) {
     const bot = this.bot, r = this.room;
@@ -252,6 +285,8 @@ export class TradeDesk {
     if (!m || m[1] === bot.name || !r) return;
     // (another bot's lines in the window are its own say-so; answering them would only start the two talking in circles)
     if (bot.service?.isBotName?.(m[1])) return;
+    // asked to see something: put in at its price, not just a "sure"
+    if (SHOW.test(m[2]) && this.show(m[2])) return;
     answer(bot, m[2], { name: m[1], bot: bot.name, inTrade: { mine: this.dealWith(r.partner)?.give, theirs: r.theirs }, near: true }).then((out) => {
       if (!out || this.room !== r) return;
       this.say(out.line);

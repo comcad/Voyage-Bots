@@ -187,8 +187,10 @@ export class Body {
     }
     action ??= 'stand';
     this.x = Math.max(fh.wallL, Math.min(fh.wallR, this.x));
-    // fell out of the map: back at a spawn point, as the client does
+    // fell out of the map: back at a spawn point, as the client does; and so from a place no one stays on (the Free
+    // Market's tree), to the map's first one
     if (this.y > fh.bottom + 400) { this.placeAtPortal(this.map.spawnPortal(null)); this.respawned = true; }
+    else if (this.fh && this.map.keptOff?.(this.x, this.y)) { this.placeAtPortal(this.map.portals.find((p) => p.pt === 0) || this.map.spawnPortal(null)); this.respawned = true; }
     this.action = action;
     this.record(dt);
     return action;

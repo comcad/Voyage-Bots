@@ -42,6 +42,13 @@ export function mapName(id) {
 /** Every map's names: id -> { street, name }. */
 export function allMapNames() { mapName(0); return mapNames; }
 
+/**
+ * Places no one stays on: stand there and you are put back at the map's first spawn point. The Free Market
+ * Entrance's tree, where its keepers stand (Fredrick and Scrooge, Inkwell and Mr. Moneybags): they are talked to from
+ * below.
+ */
+const KEEP_OFF = { 910000000: [{ x1: 0, x2: 360, y1: -340, y2: -160 }] };
+
 export class GameMap {
   constructor(id, data) {
     this.id = id;
@@ -76,6 +83,9 @@ export class GameMap {
     this.swimAreas ??= vals(this.data.swimArea || this.info.swimArea).map(([, r]) => ({ x1: Number(r.x1), y1: Number(r.y1), x2: Number(r.x2), y2: Number(r.y2) }));
     return this.swimAreas.some((r) => x >= r.x1 && x <= r.x2 && y >= r.y1 && y <= r.y2);
   }
+
+  /** Whether (x, y) is a place no one stays on (KEEP_OFF). */
+  keptOff(x, y) { return !!KEEP_OFF[this.id]?.some((r) => x >= r.x1 && x <= r.x2 && y >= r.y1 && y <= r.y2); }
 
   /** Whether any of it is water (a swim map, or one with swim areas). */
   get watery() { return !!Number(this.info.swim) || vals(this.data.swimArea || this.info.swimArea).length > 0; }

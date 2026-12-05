@@ -43,6 +43,15 @@ button:hover { filter: brightness(1.06); }
 #c-look-roll { justify-self: start; }
 .look .small { grid-column: 1 / -1; margin: 0; }
 .actions { margin-top: 12px; }
+/* the make-a-bot form in even columns: its nine settings three across, the look's eight pickers four across beside
+   the preview, every box the full width of its cell and the same height */
+#create-form .fields { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 16px; }
+#create-form .look-pickers { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 16px; }
+#create-form .fields > label > input, #create-form .fields > label > select, #create-form .look-pickers select, #create-form .fields .row { width: 100%; height: 32px; }
+#create-form .fields .row { gap: 6px; }
+#create-form .fields .row input { height: 32px; }
+#create-form .fields .row button { flex: none; width: 32px; height: 32px; padding: 0; }
+@media (max-width: 900px) { #create-form .fields, #create-form .look-pickers { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .group { padding: 8px 0; border-bottom: 1px solid var(--line); margin-bottom: 6px; }
 .table-wrap { overflow: auto; max-height: 460px; }
 table { width: 100%; border-collapse: collapse; }

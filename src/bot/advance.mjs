@@ -45,10 +45,14 @@ export function menuOf(text = '') {
 }
 
 export class JobSeeker extends Townsperson {
-  // (its mind on the job: no shopping trips or other roles on the way)
+  // (its mind on the job: no shopping trips, other roles, party quests asked along to or stops to chat on the way;
+  // runs.mjs busyWith reads onJob)
+  onJob = true;
   needsShopping() { return false; }
   outOfSupplies() { return false; }
   lifeCheck() { return false; }
+  asGrinder() { return null; }
+  stopsToTalk() { return false; }
 
   *main() {
     const bot = this.bot, step = jobStep(bot);

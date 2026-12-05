@@ -16,8 +16,11 @@ import { BOSSES, bossByKey } from '../world/bosses.mjs';
 import { itemName } from '../world/items.mjs';
 
 const MIN = 60000;
-/** On an order from the page, or on something it agreed to in chat (going somewhere, tagging along, training): left alone. */
-export const busyWith = (bot) => ['go', 'follow', 'train', 'trainWith'].includes(bot.def.doing?.kind) || !!bot.brain?.following;
+/**
+ * On an order from the page, on something it agreed to in chat (going somewhere, tagging along, training), or off for
+ * its next job: left alone.
+ */
+export const busyWith = (bot) => ['go', 'follow', 'train', 'trainWith'].includes(bot.def.doing?.kind) || !!bot.brain?.following || !!bot.brain?.onJob;
 const rand = (a, b) => a + Math.random() * (b - a);
 /** "a" or "an" before a name ("an Orbis PQ", "a Mano hunt"). */
 export const an = (name) => (/^[aeiou]/i.test(String(name)) ? `an ${name}` : `a ${name}`);

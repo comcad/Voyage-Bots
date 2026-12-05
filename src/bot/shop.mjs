@@ -131,6 +131,8 @@ export const Shopping = (Base) => class extends Base {
     bot.ch?.shopLeave();
     this.shop = null;
     bot.log(`shopped: ${sold} sold, ${bought} bought, mesos ${meso0} -> ${bot.meso}`);
+    // (nothing it could sell or afford: not back for a while, rather than in and out of the store)
+    if (!sold && !bought) bot.noShopUntil = Date.now() + rand(8, 15) * 60000;
     return true;
   }
 

@@ -172,7 +172,7 @@ const Orders = (Base) => class extends Base {
   *follow(name, opts = {}) {
     const bot = this.bot;
     this.keepPlan = true;
-    let lastSeen = null, lostFor = 0;
+    let lastSeen = null, lostFor = 0, noWay = 0;
     try {
       for (;;) {
         if ((this.following !== name && !opts.leader) || opts.until?.()) return;
@@ -221,7 +221,8 @@ const Orders = (Base) => class extends Base {
           // (a party quest's own doors first, where its map data has none)
           const way = pqFor(this.map.id)?.wayTo(member.map);
           if (way) { if (!(yield* this.takePortal(way))) yield* this.wait(3); continue; }
-          if (!(yield* this.travel(member.map))) yield* this.wait(3);
+          // (no way there, again and again: a longer while between tries, not one every few seconds)
+          if (yield* this.travel(member.map)) noWay = 0; else yield* this.wait(++noWay > 2 ? rand(20, 40) : 3);
           continue;
         }
         bot.setActivity(`waiting for ${name}`);

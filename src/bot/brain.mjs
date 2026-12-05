@@ -7,13 +7,14 @@
 import { navFor } from '../world/nav.mjs';
 import { getMap } from '../world/maps.mjs';
 import { mobKind } from '../world/mobs.mjs';
-import { line, answer, asks, typingDelay, nameIn, TALK_X } from './chat.mjs';
+import { line, answer, asks, proposes, typingDelay, nameIn, TALK_X } from './chat.mjs';
 import { stockValue } from './market.mjs';
 import { nextRole, stintFor, WHY } from './day.mjs';
-import { routeBetween, inFm } from '../world/route.mjs';
+import { routeBetween, inFm, portalIndex } from '../world/route.mjs';
 import { pqFor } from '../pq/index.mjs';
 import { an } from './runs.mjs';
 
+const FM_ENTRANCE = 910000000;
 export const rand = (a, b) => a + Math.random() * (b - a);
 export const chance = (p) => Math.random() < p;
 export const pick = (list) => list[Math.floor(Math.random() * list.length)];
@@ -79,7 +80,13 @@ export class Brain {
       // (maps it keeps dying on: round them for a while, where there is another way)
       const shy = this.shyOf();
       for (let hops = 0; hops < 40 && this.map.id !== target; hops++) {
-        const route = routeBetween(this.map.id, target, [...avoid, ...shy].filter((m) => m !== target && m !== this.map.id), 40, this.bot.def.fmFrom);
+        let route = routeBetween(this.map.id, target, [...avoid, ...shy].filter((m) => m !== target && m !== this.map.id), 40, this.bot.def.fmFrom);
+        // (in the Free Market not knowing where it came in from, as one in it since before that was noted: out the way
+        // the server lets it out, and planned again from wherever that is)
+        if (!route?.length && inFm(this.map.id) && !inFm(target) && !this.bot.def.fmFrom) {
+          const exit = portalIndex().get(FM_ENTRANCE)?.find((p) => p.script === 'market00');
+          route = this.map.id === FM_ENTRANCE ? (exit ? [{ map: FM_ENTRANCE, portal: exit }] : null) : routeBetween(this.map.id, FM_ENTRANCE);
+        }
         if (!route?.length) {
           const kept = shy.length && routeBetween(this.map.id, target, avoid.filter((m) => m !== target), 40, this.bot.def.fmFrom);
           this.bot.log(kept ? `not going through ${shy.map((m) => getMap(m)?.name || m).join(', ')} again for now` : `no way from ${this.map.name} to map ${target}`, 'warn');
@@ -242,6 +249,8 @@ export class Brain {
       const named = mates.find((m) => nameIn(text, m.name));
       if (named ? named.name !== me : svc?.claimLine && !svc.claimLine(`party:${bot.party?.id}:${from}:${text}`, bot.id)) return;
     }
+    // (a no from the one it is keeping with, or "stop following me": it stops, whatever it says back)
+    if (!fromBot && asks.no(text) && this.keepingWith(from)) this.letGo(from);
     if (now - (this.talkedTo.get(from) || 0) < 1500) return;
     this.talkedTo.set(from, now);
     // (with a language model its answer says what it agrees to; without one the role's own requests come first)
@@ -252,8 +261,9 @@ export class Brain {
       if (!this.conversing) { this.convoGen = this.converse(this.gen); this.switchTo(this.convoGen); }
       return;
     }
-    const out = await answer(bot, text, { name: from, bot: me, private: kind === 'whisper', party: kind === 'party', near: kind === 'map' && !fromBot });
+    const out = await answer(bot, text, { name: from, bot: me, private: kind === 'whisper', party: kind === 'party', near: kind === 'map' && !fromBot, with: this.keepingWith(from) });
     if (!out) return;
+    if (proposes(out.line) && ['follow', 'train', 'go', 'party'].includes(out.do)) out.do = 'nothing';
     this.speak(out.line, { whisper: kind === 'whisper' ? from : null, party: kind === 'party' });
     if (out.do && out.do !== 'nothing' && !fromBot) setTimeout(() => { if (bot.state === 'online') this.act(out, from); }, typingDelay(out.line) + 800);
   }
@@ -340,6 +350,20 @@ export class Brain {
     if (was && this.gen === this.chatGen && bot.state === 'online') this.gen = was;
   }
 
+  /** Whether it is keeping with this person: following them, or training alongside them. */
+  keepingWith(name) {
+    const n = String(name).toLowerCase(), d = this.bot.def.doing;
+    return (!!this.following && this.following.toLowerCase() === n) || ((d?.kind === 'follow' || d?.kind === 'trainWith') && String(d.name).toLowerCase() === n);
+  }
+  /** They said no (or to stop following them): it lets them be and goes back to its own day. */
+  letGo(name) {
+    const d = this.bot.def.doing;
+    this.following = null;
+    if ((d?.kind === 'follow' || d?.kind === 'trainWith') && String(d.name).toLowerCase() === String(name).toLowerCase()) this.remember(null);
+    this.bot.log(`stopped going along with ${name}: they said no`);
+    this.switchTo(null);
+  }
+
   /** Whether it can stop what it is doing to talk with someone who walked up to it (a role's choice). */
   stopsToTalk() { return false; }
   /** Does what it agreed to in chat (roles that take orders do; see roles.mjs). */
@@ -376,8 +400,8 @@ export class Brain {
       const o = them();
       if (o && !this.body.seat) yield* this.face(o.x);
       let out = null, done = false;
-      answer(bot, lines.map((l) => l.text).join(' / '), { name: last.from, bot: bot.name, near: true })
-        .then((a) => { out = a; }, () => {}).finally(() => { done = true; });
+      answer(bot, lines.map((l) => l.text).join(' / '), { name: last.from, bot: bot.name, near: true, with: this.keepingWith(last.from) })
+        .then((a) => { out = a; if (a && proposes(a.line) && ['follow', 'train', 'go', 'party'].includes(a.do)) a.do = 'nothing'; }, () => {}).finally(() => { done = true; });
       // reading it, then the answer coming back, then typed out
       yield* this.wait(rand(0.8, 1.8));
       for (let t = 0; !done && t < 20;) t += yield {};

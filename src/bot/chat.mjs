@@ -110,7 +110,17 @@ export const asks = {
   follow: (t) => has(t, 'follow', 'come', 'come here', 'this way', 'lead'),
   stop: (t) => has(t, 'stop', 'stay', 'wait', 'stay here'),
   leave: (t) => has(t, 'leave', 'go away', 'leave party'),
+  /** A no, or telling it to stop keeping with them ("nah", "no thanks", "stop following me", "leave me alone"). */
+  no: (t) => /^\s*(no+(?!\s+way)|nah+|nope|nty|no ty|no thanks?|no thx|im good|i'?m good|not now|maybe later|pass|stop|go away)\b/i.test(String(t))
+    || /\b((stop|quit|dont|don'?t|do not) follow(ing)?( me)?|leave me alone|go away|im busy|i'?m busy)\b/i.test(String(t)),
 };
+
+/**
+ * Whether the bot's own line only asks or suggests something ("wanna hunt together?"): nothing is agreed until they
+ * say yes, so nothing is done on it yet.
+ */
+export const proposes = (line) => /\?\s*(lol|lmao|haha|xd)?\s*$/i.test(String(line))
+  && /\b(wanna|want to|u want|you want|shall we|should we|lets|let'?s|down to|come with|join me|how about|hunt together|train together)\b/i.test(String(line));
 
 /** How long a person takes to answer: reading, thinking, typing (ms). */
 export function typingDelay(text) { return 1200 + Math.random() * 2500 + String(text).length * (90 + Math.random() * 70); }

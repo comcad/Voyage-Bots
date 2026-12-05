@@ -389,8 +389,8 @@ const opq = {
         let w = 0; while (Math.abs(b.y - y0) < 50 && w < 4) w += yield {};
         yield* brain.wait(rand(0.5, 1));
       } finally { brain.keepPlan = keep; }
-      // (the right one always takes you up; one that does nothing at all is a wrong one, as some of the climb's rows
-      // leave a wrong pick where it is)
+      // (the right one always takes you up and a wrong one drops you down; one that does nothing at all is taken as a
+      // wrong one too)
       if (Math.abs(b.y - y0) < 50) {
         bot.log(`the portal ${pick} did nothing`);
         if (!K.good[row] && Math.abs(b.x - p.x) <= 12) K.bad[row] = [...new Set([...bad, pick])];

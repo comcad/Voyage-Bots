@@ -64,7 +64,8 @@ export class Hub {
       case 'ready': this.choices = m.choices || this.choices; this.roster(); break;
       case 'emit':
         if (m.kind === 'bots') for (const s of m.data) { const e = this.bots.get(s.id); if (e) e.sum = s; }
-        if (m.kind === 'log') { this.logs.push(m.data); if (this.logs.length > SERVICE_LOG) this.logs.shift(); console.log(`[${m.data.level}] ${m.data.text}`); }
+        // (the thread has printed it already: kept here for the page only)
+        if (m.kind === 'log') { this.logs.push(m.data); if (this.logs.length > SERVICE_LOG) this.logs.shift(); }
         this.emit(m.kind, m.data);
         break;
       case 'defs': for (const d of m.defs) this.keep(d); this.store.save(); break;

@@ -196,10 +196,12 @@ export class Brain {
     }
     if (this.map.id === station) { bot.log(`couldn't get on ${s.name}`, 'warn'); return false; }
     bot.log(`on ${s.name}`);
+    let toCabin = true;
     for (let t = 0; t < 1500 && this.map.id !== s.to && bot.state === 'online';) {
       bot.setActivity(`on ${s.name}`);
-      const cabin = s.cabins?.[this.map.id];
-      if (cabin) yield* this.travel(cabin);
+      // (into the cabin off the deck, once: through its door here, not a trip that would wait for the ship to land)
+      const cabin = s.cabins?.[this.map.id], door = cabin && portalIndex().get(this.map.id)?.find((p) => p.tm === cabin);
+      if (door && toCabin) { toCabin = false; yield* this.takePortal(door.pn); }
       yield* this.wait(2); t += 2;
     }
     if (this.map.id !== s.to) bot.log(`${s.name} didn't get it there`, 'warn');
@@ -266,6 +268,8 @@ export class Brain {
     try {
       // (a big map takes minutes to cross; standing within the portal's reach is as good as on it)
       const there = yield* this.walk(p.x, p.y, 6, 300);
+      // (somewhere else meanwhile, as a ship that lands: that portal is no more)
+      if (this.map !== was) return false;
       if (!there && !(this.map.portalAt(this.body.x, this.body.y)?.pn === name)) { this.bot.log(`could not reach the portal ${name} on ${was.name}`, 'warn'); return false; }
       yield* this.wait(rand(0.15, 0.7));
       // (the server lets no one through a portal before they have told it the map is loaded)

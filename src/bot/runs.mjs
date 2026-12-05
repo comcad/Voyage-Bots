@@ -221,7 +221,8 @@ export class RunBoard {
       const g = b.inventory ? gains(run.start[id], snapshot(b)) : null;
       members.push({ name: b.name, leader: id === run.leaderId, gained: g, ...(run.joined.has(id) || id === run.leaderId ? {} : { left: true }) });
       if (b.def.joinRun?.id === run.id) b.def.joinRun = null;
-      b.def.lastRun = now;
+      // (only a run that got going counts as one done: a party that never formed leaves nobody wanting a rest)
+      if (run.startedAt) b.def.lastRun = now;
     }
     const entry = { id: run.id, kind: run.kind, key: run.key, name: run.name, channel: run.channel + 1, leader: run.leaderName, opened: run.opened, started: run.startedAt || null, ended: now, ok: !!result.ok, why: result.why || '', reached: result.reached || null, members };
     this.history.push(entry);

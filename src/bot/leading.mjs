@@ -80,7 +80,8 @@ export const Leading = (Base) => class extends Base {
     if (bot.party) { bot.ch?.partyLeave(); yield* this.wait(rand(1, 2)); }
     bot.log(`${run ? `the ${run.name}` : 'the run'}: ${result?.ok ? 'done' : 'over'}${result?.why ? ` (${result.why})` : ''}`);
     this.run = null; this.joiners = null;
-    d.lead = null; d.lastRun = Date.now();
+    d.lead = null;
+    if (run?.startedAt) d.lastRun = Date.now();
     svc?.store?.save?.();
     if ((d.baseRole || d.role) === 'leader') { yield* this.idle(rand(60, 240)); return; }
     svc?.switchRole(bot, d.baseRole || 'grinder', 0, result?.ok ? 'back from the run' : 'the run fell through');

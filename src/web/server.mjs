@@ -19,7 +19,7 @@ function lookNames(opts) {
 }
 import { assetPath, mapName, getMap } from '../world/maps.mjs';
 import { PROVIDERS, DEFAULT_LLM } from '../llm.mjs';
-import { TOWNS } from '../world/training.mjs';
+import { START_MAPS } from '../world/training.mjs';
 
 const PUBLIC = path.join(ROOT, 'public');
 const SESSION_MS = 12 * 60 * 60 * 1000, LOCK_MS = 60000, TRIES = 5;
@@ -120,7 +120,7 @@ async function api(service, req, res, url) {
         runs: service.runs.choices(),
         looks: { 0: { ...starterOptions(0), ...lookCatalog(0) }, 1: { ...starterOptions(1), ...lookCatalog(1) } },
         lookNames: lookNames([{ ...starterOptions(0), ...lookCatalog(0) }, { ...starterOptions(1), ...lookCatalog(1) }]),
-        towns: TOWNS.filter((id) => getMap(id)).map((id) => ({ id, name: mapName(id) })),
+        towns: START_MAPS.filter((id) => getMap(id)).map((id) => ({ id, name: id === 10000 ? `${mapName(id)} (Maple Island: its quests, then the ship to Victoria)` : mapName(id) })),
       });
       return;
     }

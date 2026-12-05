@@ -8,7 +8,7 @@ import { Store } from './store.mjs';
 import { serverApi } from './serverapi.mjs';
 import { Bot } from './bot/bot.mjs';
 import { makeName, nameAllowed, starterLook, makeSetup, jobFor, PERSONALITIES, isAmmo, weaponOf, ammoItems, lookCatalog } from './bot/looks.mjs';
-import { brainFor } from './bot/roles.mjs';
+import { brainOf as brainFor } from './bot/island.mjs';
 import { getMap } from './world/maps.mjs';
 import { Llm } from './llm.mjs';
 import { nameIn, TALK_X, TALK_Y } from './bot/chat.mjs';

@@ -29,12 +29,20 @@ export const Questing = (Base) => class extends Base {
     return best;
   }
 
-  /** A quest to do now: one it can start, fits its level, and starts not far away; among the nearest few, any. */
-  pickQuest() {
+  /**
+   * A quest to do now: first one it has started that can be finished now (one that waited on others, or was left part
+   * way); else one it can start, fits its level, and starts not far away; among the nearest few, any. `only(q)`: which
+   * quests to think of at all.
+   */
+  pickQuest(only = () => true) {
     const bot = this.bot, level = bot.stats.level || 1, job = bot.stats.job || 0;
     this.badQuests ??= new Set();
-    const options = startable(level, job, bot.quests || {})
-      .filter((q) => !this.badQuests.has(q.id) && q.lvmin >= level - 30 && this.questFits(q, level))
+    const recs = bot.quests || {};
+    const ready = botQuests().filter((q) => recs[q.id]?.status === 1 && only(q) && !this.badQuests.has(q.id) && !this.questLeft(q).some((l) => l.kind === 'quest')
+      && q.end.maps.some((m) => this.hops(m) < Infinity));
+    if (ready.length) return ready[0];
+    const options = startable(level, job, recs)
+      .filter((q) => only(q) && !this.badQuests.has(q.id) && q.lvmin >= level - 30 && this.questFits(q, level))
       .map((q) => ({ q, d: Math.min(...q.start.maps.map((m) => this.hops(m))) }))
       .filter((o) => o.d < 12)
       .sort((a, b) => a.d - b.d);
@@ -52,7 +60,38 @@ export const Questing = (Base) => class extends Base {
     const kills = this.killsOf(q), left = [];
     q.mobs.forEach((m, i) => { if (kills[i] < m.count) left.push({ kind: 'mob', ids: countsFor(m.id), maps: m.maps, need: m.count - kills[i] }); });
     for (const it of q.items) if (!it.given && this.bot.count(it.id) < it.count) left.push({ kind: 'item', ids: countsFor(it.mob), item: it.id, maps: it.maps, need: it.count - this.bot.count(it.id) });
+    // (other quests to be done first: not hunted here, it comes back to this one when they are)
+    for (const e of q.endQuests || []) if ((this.bot.quests?.[e.id]?.status || 0) !== e.state) left.push({ kind: 'quest', id: e.id, maps: [], need: 1 });
     return left;
+  }
+
+  /**
+   * A quest's script talked through, as its NPC's pages come: each answered yes / next / Accept, until it says no more
+   * (or `done()`). Sent with the quest window's scripted start (4) or end (5).
+   */
+  *questScript(action, q) {
+    const bot = this.bot;
+    this.talk = null;
+    bot.ch?.questAction(action, q.id, action === 4 ? q.start.npc : q.end.npc, this.body.pos);
+    let page = null;
+    for (let t = 0; !this.talk && t < 5;) t += yield {};
+    page = this.talk;
+    for (let i = 0; page && i < 10; i++) {
+      yield* this.wait(rand(1, 3));   // (reading it)
+      page = yield* this.answer(page, 1, 0);
+    }
+  }
+  /** What a quest's script asks it to use from the bag (Roger's Apple): used, and HP left to come back. */
+  *useForQuest(q) {
+    const bot = this.bot;
+    for (const id of q.use || []) {
+      const it = bot.combat.find(Math.floor(id / 1000000), (x) => x === id);
+      if (!it) continue;
+      yield* this.wait(rand(1.5, 4));
+      bot.ch?.useItem(it.slot, it.id);
+      bot.log(`used ${id} for the quest "${q.name}"`);
+      yield* this.wait(rand(1, 2));
+    }
   }
 
   /** Up to an NPC on one of its maps, close enough to talk, facing it; the NPC (its oid and place), or null. */
@@ -87,16 +126,20 @@ export const Questing = (Base) => class extends Base {
       bot.setActivity(`talking to an NPC about "${name}"`);
       yield* this.wait(rand(3, 8));
       this.questAnswer = null;
-      bot.ch?.questAction(1, q.id, q.start.npc, this.body.pos);
+      if (q.startScript) yield* this.questScript(4, q);
+      else bot.ch?.questAction(1, q.id, q.start.npc, this.body.pos);
       for (let t = 0; !this.questAnswer && bot.quests?.[q.id]?.status !== 1 && t < 5;) t += yield {};
       if (bot.quests?.[q.id]?.status !== 1) return giveUp('the NPC did not give it');
       bot.log(`started the quest "${name}"`);
+      yield* this.useForQuest(q);
     }
+    // (one that waits on other quests: left started, and taken up again once they are done)
+    if (this.questLeft(q).some((l) => l.kind === 'quest')) { bot.log(`the quest "${name}" waits on others first`); this.remember(null); return false; }
 
     // the hunting
     let tries = 0;
     const emptyMaps = new Set();   // (maps where none of them turned up)
-    for (let left = this.questLeft(q); left.length; left = this.questLeft(q)) {
+    for (let left = this.questLeft(q).filter((l) => l.kind !== 'quest'); left.length; left = this.questLeft(q).filter((l) => l.kind !== 'quest')) {
       if (Date.now() > ends) return giveUp('taking too long');
       if (this.outOfSupplies?.() && this.needsShopping?.()) { yield* this.restock(); continue; }
       const job = left[0], maps = job.maps.filter((x) => !emptyMaps.has(x));
@@ -119,6 +162,8 @@ export const Questing = (Base) => class extends Base {
       yield* this.loot();
     }
 
+    // (one handed in where it can't go yet - past a ship - is carried until it gets there)
+    if (!q.end.maps.some((m) => this.hops(m) < Infinity)) { bot.log(`carrying the quest "${name}" on`); this.badQuests.add(q.id); this.remember(null); return false; }
     // the hand-in: back to the NPC, Complete (a reward to pick: one for its job)
     bot.setActivity(`handing in "${name}"`);
     if (q.rewardItems.length && [2, 4].some((tab) => bot.freeSlots(tab) < 2)) yield* this.restock?.();
@@ -129,7 +174,10 @@ export const Questing = (Base) => class extends Base {
     const choices = q.choose.filter((c) => (!c.job || c.job & bit) && (c.gender === 2 || c.gender === gender));
     const choice = choices.length ? Math.floor(Math.random() * choices.length) : -1;
     this.questAnswer = null;
-    bot.ch?.questAction(2, q.id, q.end.npc, this.body.pos, choice);
+    // (a script's end wants its HP back first: Roger's Apple)
+    if (q.use?.length) for (let t = 0; (bot.stats.hp || 0) < Math.min(50, bot.stats.maxHp || 50) && t < 120; t += 2) yield* this.wait(2);
+    if (q.endScript) yield* this.questScript(5, q);
+    else bot.ch?.questAction(2, q.id, q.end.npc, this.body.pos, choice);
     for (let t = 0; bot.quests?.[q.id]?.status !== 2 && t < 6;) t += yield {};
     if (bot.quests?.[q.id]?.status !== 2) return giveUp('the NPC did not take it');
     bot.log(`finished the quest "${name}"${q.exp ? ` (+${q.exp} exp)` : ''}`);

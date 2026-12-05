@@ -1,9 +1,10 @@
 /**
  * The quests a bot can take: the game data's quests (Quest/Check, Act, QuestInfo) whose start asks only for a level,
- * a job or earlier quests, and whose end asks only for monsters killed or items they drop, given and handed in to
- * NPCs on Maple Island or Victoria Island, with no script on either side (started and finished as the game's own
- * quest window does: a word with the NPC, then its Accept or Complete). Where each NPC and monster is comes from the
- * maps; which monster drops an item, from the server's drop data (read only, from its data folder).
+ * a job or earlier quests, and whose end asks for monsters killed, items they drop, other quests done, or nothing but
+ * a word (a message or a parcel carried from one NPC to another), given and handed in to NPCs on Maple Island or
+ * Victoria Island, started and finished as the game's own quest window does: a word with the NPC, then its Accept or
+ * Complete. A quest with a script on either side only when the bots know it (SCRIPTED). Where each NPC and monster is
+ * comes from the maps; which monster drops an item, from the server's drop data (read only, from its data folder).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -14,9 +15,16 @@ const list = (n) => (n ? Object.keys(n).filter((k) => /^\d+$/.test(k)).sort((a, 
 const num = (v) => Number(v?.value ?? v) || 0;
 // quest-only monster ids the server counts for real ones
 const ALIAS = { 9101000: [1110100, 1110130], 9101001: [2230101, 2230131], 9101002: [1140100, 1140130] };
-const START_OK = new Set(['npc', 'lvmin', 'lvmax', 'job', 'quest', 'interval', 'dayByDay', 'start', 'end']);
-const END_OK = new Set(['npc', 'mob', 'item', 'quest']);
+const START_OK = new Set(['npc', 'lvmin', 'lvmax', 'job', 'quest', 'interval', 'dayByDay', 'start', 'end', 'startscript']);
+const END_OK = new Set(['npc', 'mob', 'item', 'quest', 'endscript']);
 const vic = (m) => m < 200000000;
+/** Maple Island's maps (where a new character comes into the world; a ship is the only way off). */
+export const onMapleIsland = (m) => Number(m) >= 0 && Number(m) < 2010000;
+/**
+ * The quests with a script the bots can play through (every page answered yes / next): what they use from the bag
+ * after starting one. Roger's Apple takes HP away and gives the apple; eaten, the HP is back, as he wants to see.
+ */
+export const SCRIPTED = { 1021: { use: [2010007] } };
 
 let life = null;
 /** Where each NPC and monster stands: { npc: id -> [map], mob: id -> [map] }, built from the maps once, then cached. */
@@ -75,6 +83,7 @@ export function botQuests() {
     if (num(qi.autoStart) || num(qi.autoComplete) || num(qi.autoPreComplete)) continue;
     if (!c0.npc || !c1.npc) continue;
     if (Object.keys(c0).some((k) => !START_OK.has(k)) || Object.keys(c1).some((k) => !END_OK.has(k))) continue;
+    if ((c0.startscript || c1.endscript) && !SCRIPTED[id]) continue;
     if ((c0.end && num(c0.end) < now) || (c0.start && num(c0.start) > now)) continue;
     const start = num(c0.npc), end = num(c1.npc);
     const sMaps = npcMaps(start).filter(vic), eMaps = npcMaps(end).filter(vic);
@@ -85,13 +94,15 @@ export function botQuests() {
       const item = num(i.id), from = (dropIndex()[item] || []).filter((d) => mobMaps(d.mob).some(vic)).sort((a, b) => b.chance - a.chance);
       return { id: item, count: num(i.count), given: given.has(item), mob: from[0]?.mob || 0, maps: from[0] ? mobMaps(from[0].mob).filter(vic) : [] };
     });
-    if (!mobs.length && !items.length) continue;
+    // (one that asks only for a word, or for other quests done first, is taken too)
+    const endQuests = list(c1.quest).map((q) => ({ id: num(q.id), state: num(q.state) }));
     if (mobs.some((m) => !m.maps.length) || items.some((i) => !i.given && !i.maps.length)) continue;
     const a1 = act[id]?.['1'] || {};
     all.push({
       id, name: String(qi.name), lvmin: num(c0.lvmin), lvmax: num(c0.lvmax), jobs: list(c0.job).map(Number),
       pre: list(c0.quest).map((q) => ({ id: num(q.id), state: num(q.state) })), interval: c0.interval !== undefined ? num(c0.interval) : null,
-      start: { npc: start, maps: sMaps }, end: { npc: end, maps: eMaps }, mobs, items,
+      start: { npc: start, maps: sMaps }, end: { npc: end, maps: eMaps }, mobs, items, endQuests,
+      startScript: !!c0.startscript, endScript: !!c1.endscript, use: SCRIPTED[id]?.use || [],
       choose: list(a1.item).filter((i) => num(i.prop) < 0).map((i) => ({ id: num(i.id), job: num(i.job), gender: i.gender === undefined ? 2 : num(i.gender) })),
       rewardItems: list(a1.item).filter((i) => num(i.count) > 0).map((i) => num(i.id)),
       exp: num(a1.exp),

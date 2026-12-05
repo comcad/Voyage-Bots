@@ -104,13 +104,22 @@ export class Brain {
           const went = yield* this.voyage(target, [...avoid, ...shy]);
           if (went !== null) return went;
         }
+        // (the only way is through a map it keeps dying on: through it after all, healed up first, when it has the
+        // potions to keep itself up on the way; with none, not for now)
+        let braving = false;
         if (!route?.length) {
           const kept = shy.length && routeBetween(this.map.id, target, avoid.filter((m) => m !== target), 40, this.bot.def.fmFrom);
-          this.bot.log(kept ? `not going through ${shy.map((m) => getMap(m)?.name || m).join(', ')} again for now` : `no way from ${this.map.name} to map ${target}`, 'warn');
-          return false;
+          if (kept && (this.bot.combat?.potionCount?.() ?? 0) >= 20) {
+            if (!this.braved) this.bot.log(`going through ${shy.map((m) => getMap(m)?.name || m).join(', ')} after all: the only way there`, 'warn');
+            this.braved = true; braving = true; route = kept;
+          } else {
+            this.bot.log(kept ? `not going through ${shy.map((m) => getMap(m)?.name || m).join(', ')} again for now` : `no way from ${this.map.name} to map ${target}`, 'warn');
+            return false;
+          }
         }
-        // (little HP left, as after dying: well again first, before setting off through monsters)
-        if (hops === 0) yield* this.readyFor(route);
+        // (little HP left, as after dying: well again first, before setting off through monsters; nearly all of it
+        // before a map it keeps dying on)
+        if (hops === 0 || braving) yield* this.readyFor(route, braving ? 0.9 : 0.6);
         if (!(yield* this.takePortal(route[0].portal.pn))) return false;
       }
       return this.map.id === target;
@@ -228,15 +237,15 @@ export class Brain {
    * and nothing about to fight it, a rest where it stands (natural recovery), ten minutes at most, as a player sits it
    * out in town. Not when keeping up with someone or in a party quest.
    */
-  *readyFor(route) {
-    const bot = this.bot, s = bot.stats;
-    if (!s.maxHp || s.hp >= s.maxHp * 0.6 || this.following || this.leader?.() || pqFor(this.map.id)) return;
+  *readyFor(route, want = 0.6) {
+    const bot = this.bot, s = bot.stats, enough = Math.max(0.7, want);
+    if (!s.maxHp || s.hp >= s.maxHp * want || this.following || this.leader?.() || pqFor(this.map.id)) return;
     if (!route.some((h) => { const m = getMap(h.portal.tm); return m && !m.town && m.mobSpawns.length > 0; })) return;
     const restHere = this.map.town || !this.map.mobSpawns.length;
     const was = bot.activity;
     bot.setActivity('getting its HP back before heading out');
-    for (let t = 0; t < 600 && s.hp < s.maxHp * 0.7 && bot.state === 'online' && !this.body?.dead;) {
-      if (bot.combat?.topUp(0.7)) { yield* this.wait(1.2); t += 1.2; continue; }
+    for (let t = 0; t < 600 && s.hp < s.maxHp * enough && bot.state === 'online' && !this.body?.dead;) {
+      if (bot.combat?.topUp(enough)) { yield* this.wait(1.2); t += 1.2; continue; }
       if (!restHere) break;
       yield* this.wait(5); t += 5;
     }

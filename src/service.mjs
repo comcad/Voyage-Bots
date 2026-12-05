@@ -192,15 +192,68 @@ export class BotService {
     return online.length * 150 + 400;
   }
 
-  /** After a restart: the bots that were in the game when the service stopped, back in, a few seconds apart. */
+  /**
+   * After a restart: the bots that were in the game when the service stopped back in, and the ones still waiting to go
+   * in when it stopped (queueLogin), through the same line.
+   */
   comeBack() {
     const back = [...this.bots.values()].filter((b) => b.def.backAfterRestart);
-    back.forEach((b, i) => setTimeout(() => {
-      delete b.def.backAfterRestart;
-      if (b.state === 'offline') this.login(b.id).catch((e) => this.log(`${b.name} could not come back in: ${e.message}`, 'warn'));
-    }, 3000 + i * (1500 + Math.random() * 1500)));
+    for (const b of back) { delete b.def.backAfterRestart; b.def.wantIn ??= {}; }
+    const waiting = [...this.bots.values()].filter((b) => b.def.wantIn && b.state === 'offline').length;
     if (back.length) this.log(`${back.length} bot${back.length === 1 ? '' : 's'} coming back in after the restart`);
+    if (waiting > back.length) this.log(`${waiting - back.length} more still on their way in`);
+    this.store.save();
+    setTimeout(() => this.pumpLogins(), 3000);
   }
+
+  /**
+   * Bots to send in (`opts`: channel, 1-based; map to start on), through a line: a few logging in at once, a moment
+   * apart, as the game's login server takes them in turn. The line is kept with each bot (`def.wantIn`), so a restart of
+   * the service carries on with it; answers at once with how many joined it. Each bot's log says how its login went.
+   */
+  queueLogin(ids, opts = {}) {
+    let n = 0;
+    for (const id of ids) {
+      const bot = this.bots.get(Number(id));
+      if (!bot || bot.state !== 'offline') continue;
+      bot.def.manual = true;
+      bot.def.wantIn = { ...(opts.channel ? { channel: opts.channel } : {}), ...(opts.map ? { map: opts.map } : {}) };
+      n++;
+    }
+    this.store.save();
+    this.pumpLogins();
+    return n;
+  }
+  /**
+   * The line in: the next one waiting sent in while fewer than three are logging in (and the settings' most allows),
+   * one each second or two. A login that fails is tried again later, three times in all.
+   */
+  pumpLogins() {
+    if (this.pumping) return;
+    this.pumping = true;
+    const next = () => {
+      const now = Date.now(), all = [...this.bots.values()];
+      const waiting = all.filter((b) => b.def.wantIn && b.state === 'offline');
+      if (!waiting.length) { this.pumping = false; return; }
+      const ready = waiting.filter((b) => !(b.def.wantIn.after > now));
+      const busy = all.filter((b) => b.state === 'connecting').length;
+      if (ready.length && busy < 3 && this.online().length < this.settings.maxOnline) {
+        const b = ready[0], want = b.def.wantIn;
+        want.after = now + 60000;   // (not picked again while this login is under way)
+        this.login(b.id, want).then(() => { delete b.def.wantIn; this.store.save(); }, (e) => {
+          want.tries = (want.tries || 0) + 1;
+          want.after = Date.now() + 20000 * want.tries;
+          b.log(`could not go in: ${e.message}`, 'warn');
+          if (want.tries >= 3 || /settings allow|kept out|no such/.test(e.message)) delete b.def.wantIn;
+          this.store.save();
+        });
+      }
+      setTimeout(next, 1200 + Math.random() * 1300);
+    };
+    next();
+  }
+  /** How many are waiting in the line to go in. */
+  loginsWaiting() { return [...this.bots.values()].filter((b) => b.def.wantIn && b.state === 'offline').length; }
 
   // ---------------------------------------------------------------- making and removing
   /**
@@ -296,7 +349,7 @@ export class BotService {
     this.store.save();
     return bot;
   }
-  logout(id) { const bot = this.bots.get(id); bot?.stop('logged out'); this.store.save(); }
+  logout(id) { const bot = this.bots.get(id); if (bot) delete bot.def.wantIn; bot?.stop('logged out'); this.store.save(); }
   /** A new brain for it as things stand (Maple Island, a job due, its role), its plan in hand dropped. */
   rebrain(bot) { if (bot.state === 'online') { bot.walker?.stop(); bot.brain = brainFor(bot); } }
   /** Out and back in after a person's pause (a bot the server left stuck). */

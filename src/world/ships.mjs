@@ -8,26 +8,26 @@ import { waysFrom, portalIndex, routeBetween } from './route.mjs';
 
 /**
  * The ships, each way: who sells the ticket ([map, npc, menu choice]), who lets you aboard and where ([map, npc, menu
- * choice]), the ticket, what it costs, where the ride ends, and the cabin off each deck (out of the way of whatever
- * boards the ship on the way).
+ * choice]), the ticket, what it costs, where the ride ends, the cabin off each deck (out of the way of whatever
+ * boards the ship on the way), and the maps it is aboard on the way (its waiting room, deck, cabin).
  */
 export const SHIPS = [
-  { name: 'the ship to Orbis', seller: [101000300, 1032007], board: [101000300, 1032008], ticket: 4031045, cost: 5000, to: 200000100, cabins: { 200090010: 200090011 } },
-  { name: 'the ship to Ellinia', seller: [200000100, 2012000, /ellinia/i], board: [200000111, 2012001], ticket: 4031047, cost: 5000, to: 101000300, cabins: { 200090000: 200090001 } },
-  { name: 'the train to Ludibrium', seller: [200000100, 2012000, /ludibrium/i], board: [200000121, 2012013], ticket: 4031074, cost: 6000, to: 220000100 },
-  { name: 'the train to Orbis', seller: [220000100, 2040000], board: [220000110, 2041000], ticket: 4031045, cost: 6000, to: 200000100 },
-  { name: 'the flight to Leafre', seller: [200000100, 2012000, /leafre/i], board: [200000131, 2012021], ticket: 4031331, cost: 30000, to: 240000100 },
-  { name: 'the flight to Orbis', seller: [240000100, 2082000], board: [240000110, 2082001], ticket: 4031045, cost: 30000, to: 200000100 },
-  { name: 'the genie to Ariant', seller: [200000100, 2012000, /ariant/i], board: [200000151, 2012025], ticket: 4031576, cost: 6000, to: 260000100 },
-  { name: 'the genie to Orbis', seller: [260000100, 2102002], board: [260000100, 2102000], ticket: 4031045, cost: 6000, to: 200000100 },
-  { name: 'the subway to New Leaf City', seller: [103000100, 9201057], board: [103000100, 1052007, 2], ticket: 4031711, cost: 5000, to: 600010001 },
-  { name: 'the subway to Kerning City', seller: [600010001, 9201057], board: [600010001, 9201068, 0], ticket: 4031713, cost: 5000, to: 103000100 },
+  { name: 'the ship to Orbis', seller: [101000300, 1032007], board: [101000300, 1032008], ticket: 4031045, cost: 5000, to: 200000100, cabins: { 200090010: 200090011 }, aboard: [101000301, 200090010, 200090011] },
+  { name: 'the ship to Ellinia', seller: [200000100, 2012000, /ellinia/i], board: [200000111, 2012001], ticket: 4031047, cost: 5000, to: 101000300, cabins: { 200090000: 200090001 }, aboard: [200000112, 200090000, 200090001] },
+  { name: 'the train to Ludibrium', seller: [200000100, 2012000, /ludibrium/i], board: [200000121, 2012013], ticket: 4031074, cost: 6000, to: 220000100, aboard: [200000122, 200090100] },
+  { name: 'the train to Orbis', seller: [220000100, 2040000], board: [220000110, 2041000], ticket: 4031045, cost: 6000, to: 200000100, aboard: [220000111, 200090110] },
+  { name: 'the flight to Leafre', seller: [200000100, 2012000, /leafre/i], board: [200000131, 2012021], ticket: 4031331, cost: 30000, to: 240000100, aboard: [200000132, 200090200] },
+  { name: 'the flight to Orbis', seller: [240000100, 2082000], board: [240000110, 2082001], ticket: 4031045, cost: 30000, to: 200000100, aboard: [240000111, 200090210] },
+  { name: 'the genie to Ariant', seller: [200000100, 2012000, /ariant/i], board: [200000151, 2012025], ticket: 4031576, cost: 6000, to: 260000100, aboard: [200000152, 200090400] },
+  { name: 'the genie to Orbis', seller: [260000100, 2102002], board: [260000100, 2102000], ticket: 4031045, cost: 6000, to: 200000100, aboard: [260000110, 200090410] },
+  { name: 'the subway to New Leaf City', seller: [103000100, 9201057], board: [103000100, 1052007, 2], ticket: 4031711, cost: 5000, to: 600010001, aboard: [600010004, 600010005] },
+  { name: 'the subway to Kerning City', seller: [600010001, 9201057], board: [600010001, 9201068, 0], ticket: 4031713, cost: 5000, to: 103000100, aboard: [600010002, 600010003] },
 ];
 
 /** Rides paid for on the spot (no ticket, no timetable): where, who, the menu choice, the fare, where it ends. */
 export const RIDES = [
-  { name: 'the crane to Mu Lung', at: 200000141, npc: 2090005, pick: 0, cost: 1500, to: 250000100 },
-  { name: 'the crane to Orbis', at: 250000100, npc: 2090005, pick: 1, cost: 1500, to: 200000141 },
+  { name: 'the crane to Mu Lung', at: 200000141, npc: 2090005, pick: 0, cost: 1500, to: 250000100, aboard: [200090300] },
+  { name: 'the crane to Orbis', at: 250000100, npc: 2090005, pick: 1, cost: 1500, to: 200000141, aboard: [200090310] },
   { name: 'the crane to Herb Town', at: 250000100, npc: 2090005, pick: 2, cost: 500, to: 251000000 },
   { name: 'the crane to Mu Lung', at: 251000000, npc: 2090005, cost: 500, to: 250000100 },
   { name: 'the dolphin to Herb Town', at: 230000000, npc: 2060009, pick: 1, cost: 10000, to: 251000100 },
@@ -45,6 +45,9 @@ export const GATES = [
   { name: "Orbis Station's usher", at: 200000100, npc: 2012006, pick: 4, to: 200000150 },
   { name: 'Jeff', at: 211040200, npc: 2030000, to: 211040300, level: 50 },
 ];
+
+/** Aboard (a waiting room, a deck, a cabin, a crane in flight): map -> the ship or ride, which carries it on to its end. */
+export const AFLOAT = new Map([...SHIPS, ...RIDES].flatMap((s) => (s.aboard || []).map((m) => [m, s])));
 
 const HOPS = [
   ...SHIPS.map((s) => ({ kind: 'ship', leg: s, from: s.seller[0], board: s.board[0], to: s.to, cost: s.cost, ticket: s.ticket })),

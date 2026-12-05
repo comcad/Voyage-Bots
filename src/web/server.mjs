@@ -142,10 +142,11 @@ async function api(service, req, res, url) {
     }
     if (route === '/group' && method === 'POST') {
       const b = await body(req), ids = (b.ids || []).map(Number), errors = [];
-      for (const [i, id] of ids.entries()) {
+      // (in: into the line, a few at a time; answered at once)
+      if (b.action === 'login') { const queued = service.queueLogin(ids, { channel: b.channel, map: b.map }); send(res, 200, { ok: true, errors, queued, waiting: service.loginsWaiting() }); return; }
+      for (const id of ids) {
         try {
-          if (b.action === 'login') { await new Promise((r) => setTimeout(r, i ? 800 + Math.random() * 1500 : 0)); const bot = service.bots.get(id); if (bot) bot.def.manual = true; await service.login(id, { channel: b.channel, map: b.map }); }
-          else if (b.action === 'logout') { const bot = service.bots.get(id); if (bot) { bot.def.manual = false; bot.def.nextSession = Date.now() + 30 * 60000; } service.logout(id); }
+          if (b.action === 'logout') { const bot = service.bots.get(id); if (bot) { bot.def.manual = false; bot.def.nextSession = Date.now() + 30 * 60000; } service.logout(id); }
           else if (b.action === 'remove') await service.remove(id);
           else if (b.action === 'command') service.command(id, b.order || {});
           else throw new Error('what should they do?');

@@ -6,7 +6,7 @@
  */
 import { navFor } from '../world/nav.mjs';
 import { getMap, mapName } from '../world/maps.mjs';
-import { voyage, canWalk, gateTo } from '../world/ships.mjs';
+import { voyage, canWalk, gateTo, AFLOAT } from '../world/ships.mjs';
 import { mobKind } from '../world/mobs.mjs';
 import { line, answer, asks, proposes, typingDelay, nameIn, TALK_X } from './chat.mjs';
 import { stockValue } from './market.mjs';
@@ -83,6 +83,12 @@ export class Brain {
     const keep = this.keepPlan;
     this.keepPlan = true;
     try {
+      // (aboard, as one back in the game in a waiting room or on a deck: carried on to the ride's end first)
+      for (let t = 0, s; (s = AFLOAT.get(this.map.id)) && this.map.id !== target && t < 1500 && this.bot.state === 'online'; t += 2) {
+        this.bot.setActivity(`on ${s.name}`);
+        yield* this.wait(2);
+      }
+      if (this.map.id === target) return true;
       // (maps it keeps dying on: round them for a while, where there is another way)
       const shy = this.shyOf();
       for (let hops = 0; hops < 40 && this.map.id !== target; hops++) {

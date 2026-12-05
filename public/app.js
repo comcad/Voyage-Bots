@@ -145,7 +145,9 @@ document.querySelectorAll('[data-group]').forEach((btn) => btn.addEventListener(
   toast(`${action === 'login' ? 'Sending in' : action === 'logout' ? 'Logging out' : 'Removing'} ${ids.length}...`);
   try {
     const out = await api('/group', { method: 'POST', body: { action, ids, channel: $('g-channel').value || undefined, map: Number($('g-map').value) || undefined } });
-    if (out.errors.length) toast(out.errors.slice(0, 3).join(' · '), true); else toast('Done.');
+    if (out.errors.length) toast(out.errors.slice(0, 3).join(' · '), true);
+    else if (action === 'login') toast(`${out.queued} on their way in, a few at a time (${out.waiting} waiting in all)`);
+    else toast('Done.');
     if (action === 'remove') selected.clear();
     await refresh();
   } catch (err) { toast(err.message, true); }

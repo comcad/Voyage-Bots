@@ -5,7 +5,8 @@
  */
 import { itemInfo } from '../world/items.mjs';
 import { notePrice } from '../world/prices.mjs';
-import { townOf } from '../world/training.mjs';
+import { townsFrom } from '../world/training.mjs';
+import { storeItems, storeKeepers } from '../world/stores.mjs';
 import { keeps as marketKeeps, noteSold } from './market.mjs';
 
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -19,6 +20,7 @@ export const STORES = {
   104000000: { map: 104000002, npc: 1001100 },   // Lith Harbor (Mina)
 };
 const RED = 2000000, ORANGE = 2000001, WHITE = 2000002, BLUE = 2000003;
+const POTION_PRICE = { [RED]: 50, [ORANGE]: 160, [WHITE]: 320 };
 const HP_KINDS = new Set([2000000, 2000001, 2000002, 2000004, 2000005, 2001000, 2001001, 2001002, 2002000, 2022000, 2022003]);
 const MP_KINDS = new Set([2000003, 2000006]);
 /** The weapon's ammunition in the stores, by weapon kind (bow, crossbow, claw, gun). */
@@ -31,27 +33,41 @@ export const Shopping = (Base) => class extends Base {
   wantPotions() { return this.bot.def.role === 'helper' || this.bot.def.role === 'leader' ? 150 : 80; }
   ammoKind() { const w = this.bot.combat.weapon; return w ? AMMO_FOR[Math.floor(w.id / 10000) % 100] || null : null; }
 
-  /** Time to shop: potions or ammunition running low (or the bag nearly full of drops), with mesos to spend. */
+  /**
+   * Time to shop: potions or ammunition running low (or the bag nearly full of drops), with mesos to spend; not for a
+   * while after a trip that didn't get to the store.
+   */
   needsShopping() {
     const bot = this.bot, c = bot.combat;
-    if ((bot.meso || 0) < 300 || !bot.inventory) return false;
+    if ((bot.meso || 0) < 300 || !bot.inventory || Date.now() < (bot.noShopUntil || 0)) return false;
     const ammo = c.ammoCount();
     return c.potionCount() < this.wantPotions() * 0.25 || (ammo !== null && ammo < 200) || bot.freeSlots(4) < 3;
   }
   /** So low it should stop hunting and go now. */
   outOfSupplies() { const c = this.bot.combat, ammo = c.ammoCount(); return c.potionCount() < 5 || (ammo !== null && ammo < 30); }
 
-  /** The store to go to: the town this map belongs to, else the one it was in last. */
+  /**
+   * The store to go to: the potion store of the nearest town it can walk to (this one, when it is in a town), or null
+   * when it can walk to none.
+   */
   storeFor() {
-    const town = this.map.town ? this.map.id : this.map.returnMap;
-    return STORES[town] || STORES[townOf(this.bot)] || STORES[100000000];
+    const bot = this.bot;
+    for (const t of townsFrom(this.map.id, this.settings.keepOut || [], bot.def.fmFrom)) {
+      if (STORES[t.id]) return STORES[t.id];
+      const k = storeKeepers().find((s) => s.town === t.id && storeItems().get(s.npc)?.some((r) => HP_KINDS.has(r.id)));
+      if (k) return { map: k.map, npc: k.npc };
+    }
+    return null;
   }
 
   /** To the store, the selling and the buying, and out again. True when it got to shop. */
   *restock() {
     const bot = this.bot, store = this.storeFor();
+    // (no store to get to, or one it couldn't reach: not tried again for a while)
+    const later = () => { bot.noShopUntil = Date.now() + rand(8, 15) * 60000; return false; };
+    if (!store) { bot.log('no store it can walk to from here', 'warn'); return later(); }
     bot.setActivity('going shopping');
-    if (!(yield* this.openStore(store))) return false;
+    if (!(yield* this.openStore(store))) return later();
     bot.setActivity('shopping');
     const rows = this.shop.rows, meso0 = bot.meso;
     for (const r of rows) if (r.price > 0 && !r.unitPrice) notePrice(r.id, r.price, 'store');
@@ -89,7 +105,11 @@ export const Shopping = (Base) => class extends Base {
       }
       return got;
     };
-    const hp = this.potionKind(), haveHp = [...HP_KINDS].reduce((n, id) => n + bot.count(id), 0);
+    // (its potion if this store sells it, else the one here nearest it in price)
+    const pref = this.potionKind(), hpRows = rows.filter((r) => HP_KINDS.has(r.id) && r.price > 0);
+    const hp = hpRows.some((r) => r.id === pref) || !hpRows.length ? pref
+      : hpRows.reduce((a, b) => (Math.abs(b.price - POTION_PRICE[pref]) < Math.abs(a.price - POTION_PRICE[pref]) ? b : a)).id;
+    const haveHp = [...HP_KINDS].reduce((n, id) => n + bot.count(id), 0);
     bought += yield* buy(this, hp, Math.min(this.wantPotions() - haveHp, Math.floor((bot.meso * 0.5) / (rows.find((r) => r.id === hp)?.price || 50))));
     const job = bot.stats.job || 0;
     if (Math.floor(job / 100) % 10 === 2) {
@@ -138,7 +158,7 @@ export const Shopping = (Base) => class extends Base {
   *buyGear(goal) {
     const bot = this.bot;
     bot.setActivity(`going to buy ${goal.name}`);
-    if (!(yield* this.openStore(goal.store))) return false;
+    if (!(yield* this.openStore(goal.store))) { goal.tripFailed = Date.now(); bot.memory?.touch(); return false; }
     bot.setActivity(`buying ${goal.name}`);
     const row = this.shop.rows.find((r) => r.id === goal.id && r.price > 0);
     yield* this.wait(rand(1.5, 4));   // (looking it over)

@@ -3,7 +3,7 @@
  * from the assets (the portal index and each map's monster spawns), the user's own maps left out. Bots have no home
  * town: they train around any town they can walk to, and come back to the nearest.
  */
-import { portalIndex } from './route.mjs';
+import { portalIndex, waysFrom, inFm } from './route.mjs';
 import { getMap } from './maps.mjs';
 import { mobKind } from './mobs.mjs';
 
@@ -25,17 +25,18 @@ export const townOf = (bot) => bot.def.town || bot.def.startMap || bot.def.homeM
 const reach = new Map();
 /**
  * The towns it can walk to from a map, through portals only (no ships), never through a map left out:
- * [{ id, hops }], nearest first; the map itself first when it is a town.
+ * [{ id, hops }], nearest first; the map itself first when it is a town. `fmExit`: where the Free Market lets out,
+ * for a bot in it (route.mjs waysFrom).
  */
-export function townsFrom(from, avoid = []) {
-  const key = `${from}|${avoid.join(',')}`;
+export function townsFrom(from, avoid = [], fmExit = null) {
+  const key = `${from}|${avoid.join(',')}|${inFm(Number(from)) ? fmExit || '' : ''}`;
   if (reach.has(key)) return reach.get(key);
   const idx = portalIndex(), skip = new Set(avoid.map(Number));
   const seen = new Set([Number(from)]), out = TOWN_SET.has(Number(from)) ? [{ id: Number(from), hops: 0 }] : [];
   let frontier = [Number(from)];
   for (let d = 1; d <= 60 && frontier.length; d++) {
     const next = [];
-    for (const m of frontier) for (const p of idx.get(m) || []) {
+    for (const m of frontier) for (const p of waysFrom(m, Number(from), fmExit)) {
       if (seen.has(p.tm) || !idx.has(p.tm) || skip.has(p.tm)) continue;
       seen.add(p.tm); next.push(p.tm);
       if (TOWN_SET.has(p.tm)) out.push({ id: p.tm, hops: d });
@@ -51,10 +52,10 @@ export function townsFrom(from, avoid = []) {
  * Where a character of some level could go to train, anywhere it can walk to from where it is: the best maps around
  * here and around each town it can reach, the nearer a little ahead. [{ id, name, level, mobs, hops, score }], best first.
  */
-export function trainingSpots(level, from, avoid = []) {
+export function trainingSpots(level, from, avoid = [], fmExit = null) {
   const best = new Map();
-  for (const t of [{ id: Number(from), hops: 0 }, ...townsFrom(from, avoid)]) {
-    for (const m of trainingMaps(level, t.id, avoid).slice(0, 4)) {
+  for (const t of [{ id: Number(from), hops: 0 }, ...townsFrom(from, avoid, fmExit)]) {
+    for (const m of trainingMaps(level, t.id, avoid, fmExit).slice(0, 4)) {
       const score = m.score + t.hops * 0.15;
       if (!best.has(m.id) || best.get(m.id).score > score) best.set(m.id, { ...m, score });
     }
@@ -63,8 +64,8 @@ export function trainingSpots(level, from, avoid = []) {
 }
 
 /** Training maps for a level around a map (a town, mostly): [{ id, name, level, mobs, hops }], best first. */
-export function trainingMaps(level, home, avoid = []) {
-  const key = `${level}|${home}|${avoid.join(',')}`;
+export function trainingMaps(level, home, avoid = [], fmExit = null) {
+  const key = `${level}|${home}|${avoid.join(',')}|${inFm(Number(home)) ? fmExit || '' : ''}`;
   if (cache.has(key)) return cache.get(key);
   const idx = portalIndex(), skip = new Set(avoid.map(Number));
   const seen = new Map([[Number(home), 0]]);
@@ -72,7 +73,7 @@ export function trainingMaps(level, home, avoid = []) {
   for (let d = 1; d <= 7 && frontier.length; d++) {
     const next = [];
     // (never through a map left out: what lies only beyond it is out of reach too)
-    for (const m of frontier) for (const p of idx.get(m) || []) if (!seen.has(p.tm) && idx.has(p.tm) && !skip.has(p.tm)) { seen.set(p.tm, d); next.push(p.tm); }
+    for (const m of frontier) for (const p of waysFrom(m, Number(home), fmExit)) if (!seen.has(p.tm) && idx.has(p.tm) && !skip.has(p.tm)) { seen.set(p.tm, d); next.push(p.tm); }
     frontier = next;
   }
   const out = [];

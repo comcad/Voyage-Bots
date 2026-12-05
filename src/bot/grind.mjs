@@ -365,8 +365,9 @@ export class GrindBrain extends HiredMerchanting(Questing(Shopping(Fighting(Town
       if (chance(0.45)) { const q = this.pickQuest(); if (q) { yield* this.doQuest(q); continue; } }
       // where to train: anywhere it can walk to (staying on where it is, mostly, when that is one)
       const level = bot.stats.level || bot.def.level || 1;
-      const maps = trainingSpots(level, this.map.id, this.settings.keepOut || []);
-      if (!maps.length) { bot.setActivity('no map fits its level'); yield* super.main(); return; }
+      const maps = trainingSpots(level, this.map.id, this.settings.keepOut || [], bot.def.fmFrom);
+      // (nowhere to train from here: about where it is a while, until its day moves it on)
+      if (!maps.length) { bot.setActivity('no map fits its level'); yield* this.idle(rand(60, 180)); continue; }
       const here = maps.find((m) => m.id === this.map.id);
       const spot = here && chance(0.7) ? here : pick(maps.slice(0, 6));
       if (spot.id !== this.map.id) {

@@ -16,6 +16,7 @@ import { TradeDesk } from './trade.mjs';
 import { Memory } from './memory.mjs';
 import { Wardrobe } from './gear.mjs';
 import { bossById, bossesOn } from '../world/bosses.mjs';
+import { inFm } from '../world/route.mjs';
 
 const LOG_KEEP = 200;
 
@@ -169,7 +170,13 @@ export class Bot {
     const map = getMap(f.mapId);
     this.others.clear(); this.mobs.clear(); this.drops.clear(); this.npcs.clear(); this.reactors.clear(); this.merchants.clear();
     if (!map) { this.log(`no map data for ${f.mapId}`, 'error'); return; }
+    // the Free Market lets you out where you came in from: that map, noted on the way in (kept over a relog, as the
+    // server keeps it); gone once out
+    const was = this.map?.id;
+    if (!inFm(map.id)) delete this.def.fmFrom;
+    else if (was !== undefined && !inFm(was)) this.def.fmFrom = was;
     this.map = map;
+    this.loadedMap = null;
     if (!this.body) this.body = new Body(map, (start, moves) => this.ch?.move(start, moves));
     else this.body.map = map;
     if (f.pos) this.body.placeAt(f.pos.x, f.pos.y);
@@ -182,7 +189,7 @@ export class Bot {
     // the town it is in, or was in last: bots have no home, they go where they like and come back to the nearest town
     if (map.town && this.def.town !== map.id) { this.def.town = map.id; this.def.townSince = Date.now(); this.def.stayFor = 20 + Math.random() * 40; }
     // a person takes a moment to load the map; the server ignores portals until it hears this
-    setTimeout(() => { if (this.map === map) this.ch?.mapLoaded(); }, 300 + Math.random() * 700);
+    setTimeout(() => { if (this.map === map) { this.ch?.mapLoaded(); this.loadedMap = map; } }, 300 + Math.random() * 700);
     this.brain?.mapChanged?.(map);
     this.service?.onBotChange?.(this);
     // a boss's map: whether it is up, noted once the map's monsters have shown up

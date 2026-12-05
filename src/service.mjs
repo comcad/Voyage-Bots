@@ -9,6 +9,7 @@ import { serverApi } from './serverapi.mjs';
 import { Bot } from './bot/bot.mjs';
 import { makeName, nameAllowed, starterLook, makeSetup, jobFor, PERSONALITIES, isAmmo, weaponOf, ammoItems, lookCatalog } from './bot/looks.mjs';
 import { brainOf as brainFor } from './bot/island.mjs';
+import { stintFor } from './bot/day.mjs';
 import { getMap } from './world/maps.mjs';
 import { Llm } from './llm.mjs';
 import { nameIn, TALK_X, TALK_Y } from './bot/chat.mjs';
@@ -111,17 +112,20 @@ export class BotService {
   }
 
   /**
-   * A bot taking up another role for a while (to earn, or to sell), and back to its own (`baseRole`) after: its brain
+   * A bot taking up another role, for a stint of `minutes` (0: the role's usual, day.mjs) after which it moves on to
+   * another; `baseRole` is the one it was made with (or given on the page), a little ahead when it picks. Its brain
    * changes at once, and what it was doing is left behind.
    */
   switchRole(bot, role, minutes, why) {
     const d = bot.def;
     d.baseRole ??= d.role;
     if (d.role === role) return;
+    if (d.role === 'merchant') d.leftMarket = Date.now();
     d.role = role;
-    d.roleUntil = role === d.baseRole ? 0 : Date.now() + minutes * 60000;
+    d.roleSince = Date.now();
+    d.roleUntil = Date.now() + (minutes > 0 ? minutes : stintFor(role)) * 60000;
     d.doing = null;
-    bot.log(role === d.baseRole ? `back to being a ${role}: ${why}` : `a ${role} for a while: ${why}`);
+    bot.log(role === d.baseRole ? `back to being a ${role}: ${why}` : `now a ${role}: ${why}`);
     this.store.save();
     if (bot.state === 'online') { bot.walker?.stop(); bot.brain = brainFor(bot); }
     this.onBotChange(bot);

@@ -5,9 +5,10 @@
  * helper in their own files.
  */
 import { navFor } from '../world/nav.mjs';
-import { routeBetween } from '../world/route.mjs';
 import { line, answer, asks, typingDelay, nameIn, TALK_X } from './chat.mjs';
 import { stockValue } from './market.mjs';
+import { nextRole, stintFor, WHY } from './day.mjs';
+import { routeBetween, inFm } from '../world/route.mjs';
 import { pqFor } from '../pq/index.mjs';
 import { an } from './runs.mjs';
 
@@ -74,7 +75,7 @@ export class Brain {
     this.keepPlan = true;
     try {
       for (let hops = 0; hops < 40 && this.map.id !== target; hops++) {
-        const route = routeBetween(this.map.id, target, avoid.filter((m) => m !== target));
+        const route = routeBetween(this.map.id, target, avoid.filter((m) => m !== target), 40, this.bot.def.fmFrom);
         if (!route?.length) { this.bot.log(`no way from ${this.map.name} to map ${target}`, 'warn'); return false; }
         if (!(yield* this.takePortal(route[0].portal.pn))) return false;
       }
@@ -92,13 +93,34 @@ export class Brain {
       const there = yield* this.walk(p.x, p.y, 6, 300);
       if (!there && !(this.map.portalAt(this.body.x, this.body.y)?.pn === name)) { this.bot.log(`could not reach the portal ${name} on ${was.name}`, 'warn'); return false; }
       yield* this.wait(rand(0.15, 0.7));
-      this.bot.usePortal(p);
-      let t = 0;
-      while (this.map === was && t < 6) t += yield {};
-      if (this.map === was) { this.bot.log(`the portal ${name} on ${was.name} did not take`, 'warn'); return false; }
+      // (the server lets no one through a portal before they have told it the map is loaded)
+      for (let t = 0; this.bot.loadedMap !== was && this.map === was && t < 3;) t += yield {};
+      // a plain portal pressed again when nothing happens, as a player would (a scripted one says no for a reason)
+      const tries = p.script || p.tm === was.id || pqFor(was.id) ? 1 : 3;
+      for (let i = 0; i < tries && this.map === was; i++) {
+        this.bot.usePortal(p);
+        let t = 0;
+        while (this.map === was && t < (i ? 3 : 6)) t += yield {};
+      }
+      if (this.map === was) {
+        this.bot.log(`the portal ${name} on ${was.name} did not take`, 'warn');
+        if (tries > 1) this.portalRefused();
+        return false;
+      }
       yield* this.wait(rand(0.6, 1.6));
       return true;
     } finally { this.keepPlan = keep; }
+  }
+  /**
+   * A plain portal the server let it through none of three times: the server has left it stuck (it then lets that
+   * character change maps no more until it logs in again), so out and back in, as a player would; once in a while.
+   */
+  portalRefused() {
+    const bot = this.bot, d = bot.def;
+    if (!bot.service?.relog || Date.now() - (d.relogAt || 0) < 30 * 60000) return;
+    d.relogAt = Date.now();
+    bot.log('the server lets it through no portal: logging out and back in', 'warn');
+    bot.service.relog(bot.id);
   }
   /** Turns to face a point (a tap of the arrow key that way). */
   *face(x) {
@@ -197,35 +219,51 @@ export class Brain {
     if (out.do && out.do !== 'nothing' && !fromBot) setTimeout(() => { if (bot.state === 'online') this.act(out, from); }, typingDelay(out.line) + 800);
   }
 
+  /** On a map with monsters, away from town and the market. */
+  onField() { return !!this.map && !this.map.town && !inFm(this.map.id) && this.map.mobSpawns.length > 0 && this.map.returnMap !== this.map.id; }
   /**
-   * Whether to take up another role for a while, as a player's day goes: a merchant with next to nothing to sell and
-   * few mesos goes out hunting; a hunter whose bag fills with things worth selling goes to the Free Market; a helper
-   * that's broke hunts a while; each back to its own role after. Now and then one out to earn gets a party quest or a
-   * boss hunt up (it leads it; others come along as helpers for it). True when it switched (the plan in hand ends there).
+   * Whether to take up another role, as a player's day goes (day.mjs). Where it is first: in the Free Market it is a
+   * merchant, out on a hunting map a grinder. Then what it needs: a merchant with next to nothing to sell and few
+   * mesos goes out hunting, a hunter whose bag fills with things worth selling goes to the Free Market, a helper
+   * that's broke hunts a while. And once a stint is over, another role for the next. Now and then one out to earn gets
+   * a party quest or a boss hunt up (it leads it; others come along as helpers for it). Leading or going along on a
+   * run, or in a person's party, it stays as it is until that is over. True when it switched (the plan in hand ends
+   * there).
    */
   lifeCheck() {
     const bot = this.bot, d = bot.def, svc = bot.service;
-    if (!svc?.switchRole || d.manualRole) return false;
+    if (!svc?.switchRole || d.manualRole || !this.map) return false;
     // (not on a party quest's maps: its own role couldn't find the way out)
-    if (this.map && pqFor(this.map.id)) return false;
-    const base = d.baseRole || d.role, value = stockValue(bot), meso = bot.meso || 0, over = !!d.roleUntil && Date.now() > d.roleUntil;
-    const to = (role, minutes, why) => { svc.switchRole(bot, role, minutes, why); return true; };
+    if (pqFor(this.map.id)) return false;
+    const role = d.role, base = d.baseRole || role, value = stockValue(bot), meso = bot.meso || 0;
+    const to = (r, minutes, why) => { svc.switchRole(bot, r, minutes, why); return true; };
     const inRun = !!(d.joinRun && Date.now() < d.joinRun.until && svc.runs?.get(d.joinRun.id));
     if (d.joinRun && !inRun) d.joinRun = null;
-    if (d.role === 'merchant') {
-      if (base !== 'merchant' && (value < 15000 || over)) return to(base, 0, 'sold what it had');
+    if (role === 'leader' || inRun || this.leader?.()) return false;
+    // (a stint for one that has none yet: the role it is in now, from here)
+    if (!d.roleUntil) { d.roleUntil = Date.now() + stintFor(role) * 60000; svc.store?.save?.(); }
+    const next = (why) => { const r = nextRole(bot); return r ? to(r, 0, why || WHY[r]) : false; };
+
+    // where it is (one that was a merchant a moment ago is on its way out of the market, not back to trading)
+    if (inFm(this.map.id) && role !== 'merchant' && Date.now() - (d.leftMarket || 0) > 15 * 60000) return to('merchant', 0, 'in the Free Market: trading for a while');
+    // (out on a hunting map in another role it took up a while ago; one just taken up is on its way to town)
+    if (this.onField() && role !== 'grinder' && Date.now() - (d.roleSince || 0) > 3 * 60000) return to('grinder', 0, `out at ${this.map.name}: hunting for a while`);
+    // what it needs (a merchant gives the market a few minutes first)
+    if (role === 'merchant' && Date.now() - (d.roleSince || 0) > 5 * 60000) {
       if (value < 20000 && meso < 50000) return to('grinder', rand(45, 90), 'nothing left to sell and short of mesos: out to hunt and quest');
-    } else if (d.role === 'grinder') {
-      if (base === 'merchant' && (over || value >= 100000)) return to('merchant', 0, 'back to the market with things to sell');
-      if (base === 'helper' && (over || meso >= 30000)) return to('helper', 0, 'mesos enough again');
-      if (base !== 'merchant' && value >= 150000 && Math.random() < 0.5) return to('merchant', rand(20, 40), 'a bag of things worth selling: off to the Free Market');
-    } else if (d.role === 'helper') {
-      // (a helper only for a bots' run: its own role again once that is over)
-      if (base !== 'helper' && !this.leader?.() && !inRun) return to(base, 0, 'back from the party');
-      if (!inRun && !this.leader?.() && meso < 5000 && (bot.combat?.potionCount?.() ?? 99) < 20) return to('grinder', rand(30, 60), 'broke and out of potions: hunting for a while');
+      if (value < 15000 && base !== 'merchant') return next('sold what it had');
+    } else if (role === 'helper') {
+      if (meso < 5000 && (bot.combat?.potionCount?.() ?? 99) < 20) return to('grinder', rand(30, 60), 'broke and out of potions: hunting for a while');
+      // (a helper only for a bots' run: on to something else once that is over)
+      if (base !== 'helper') return next('back from the party');
+    } else {
+      if (base === 'merchant' && value >= 100000) return to('merchant', 0, 'back to the market with things to sell');
+      if (value >= 150000 && chance(0.5)) return to('merchant', rand(20, 40), 'a bag of things worth selling: off to the Free Market');
     }
+    // the stint over: something else for a while
+    if (Date.now() > d.roleUntil && next()) return true;
     // a party quest or a boss hunt of its own, now and then (the board says whether one fits and is worth it)
-    if (d.role === base && (base === 'grinder' || base === 'helper') && !bot.party && !inRun) {
+    if ((role === 'grinder' || role === 'helper') && !bot.party) {
       const go = svc.runs?.pickLead(bot);
       if (go) {
         d.lead = go;
@@ -487,6 +525,21 @@ export class TownBrain extends Brain {
     const bot = this.bot;
     yield* this.wait(rand(1, 3));
     for (;;) {
+      // (a role whose day is this loop: whether it takes up another now)
+      if (this.ownLife && this.lifeCheck()) return;
+      // (about town is its day: out on a hunting map, back to town first)
+      if (this.ownLife && this.onField()) {
+        bot.setActivity('back to town');
+        if (!(yield* this.travel(this.map.returnMap))) yield* this.idle(rand(20, 60));
+        continue;
+      }
+      // (no merchant any more but still in the Free Market: out of it, the way it came in; the server sends one it
+      // doesn't know where from to Henesys)
+      if (inFm(this.map.id) && bot.def.role !== 'merchant') {
+        bot.setActivity('leaving the Free Market');
+        if (!(yield* this.travel(bot.def.fmFrom || 100000000))) yield* this.idle(rand(20, 60));
+        continue;
+      }
       const watched = bot.watched;
       const r = Math.random();
       if (this.needsShopping?.() && chance(0.5)) { yield* this.restock(); continue; }

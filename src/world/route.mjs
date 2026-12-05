@@ -42,11 +42,32 @@ export function portalIndex() {
   return index;
 }
 
+const ENTRANCE = 910000000, HENESYS = 100000000;
+export const inFm = (map) => map >= 910000000 && map <= 910000022;
+
+/**
+ * A map's ways to other maps, as a search that began on `start` can take them. The Free Market's way out (its
+ * Entrance's exit) takes you back to the map you came in from: for a search that began outside it is no way on at
+ * all (going in and out again only ends where you were), and for one that began inside it leads to `fmExit`, the map
+ * the bot came in from (the server sends one it has no such map for to Henesys).
+ */
+export function waysFrom(m, start, fmExit = null) {
+  const list = portalIndex().get(m) || [];
+  if (m !== ENTRANCE) return list;
+  const out = [];
+  for (const p of list) {
+    if (p.script !== 'market00') out.push(p);
+    else if (inFm(start)) out.push({ ...p, tm: Number(fmExit) || HENESYS });
+  }
+  return out;
+}
+
 /**
  * The portals to take from one map to another, fewest first: [{ map, portal }] (portal is the one on `map` to go
- * through), or null when there is no way within `most` maps. `avoid`: maps never to pass through.
+ * through), or null when there is no way within `most` maps. `avoid`: maps never to pass through. `fmExit`: where
+ * the Free Market lets out, for a bot in it (waysFrom).
  */
-export function routeBetween(from, to, avoid = [], most = 40) {
+export function routeBetween(from, to, avoid = [], most = 40, fmExit = null) {
   from = Number(from); to = Number(to);
   if (from === to) return [];
   const idx = portalIndex(), skip = new Set(avoid.map(Number));
@@ -55,7 +76,7 @@ export function routeBetween(from, to, avoid = [], most = 40) {
   for (let depth = 0; depth < most && frontier.length; depth++) {
     const next = [];
     for (const m of frontier) {
-      for (const p of idx.get(m) || []) {
+      for (const p of waysFrom(m, from, fmExit)) {
         if (prev.has(p.tm) || (skip.has(p.tm) && p.tm !== to) || !idx.has(p.tm)) continue;
         prev.set(p.tm, { map: m, portal: p });
         if (p.tm === to) {

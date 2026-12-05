@@ -43,8 +43,23 @@ const Orders = (Base) => class extends Base {
     if (this.following === name) this.following = null;
     if (this.bot.def.doing?.kind === 'follow' && this.bot.def.doing.name === name) this.remember(null);
   }
+  /**
+   * Off to train: one about town or in the market turns grinder for it, as that is what it is doing now (the
+   * training its first plan as one, its stint a while longer). The grinder's brain, or null when it stays as it is.
+   */
+  asGrinder(why, sec) {
+    const bot = this.bot, d = bot.def, svc = bot.service;
+    if (!svc?.switchRole || d.manualRole || !['townsperson', 'merchant'].includes(d.role)) return null;
+    svc.switchRole(bot, 'grinder', sec / 60 + rand(10, 30), why);
+    return bot.brain !== this ? bot.brain : null;
+  }
   /** Goes to a map to train there a while (a quarter of an hour or so), then back to town. */
-  orderTrain(map, sec = rand(600, 1500)) { this.remember({ kind: 'train', map, until: Date.now() + sec * 1000 }); this.switchTo(this.trainAt(map, sec)); }
+  orderTrain(map, sec = rand(600, 1500)) {
+    const g = this.asGrinder(`off to train at ${mapName(map)}`, sec);
+    if (g) { g.orderTrain(map, sec); return; }
+    this.remember({ kind: 'train', map, until: Date.now() + sec * 1000 });
+    this.switchTo(this.trainAt(map, sec));
+  }
   *trainAt(map, sec) {
     const bot = this.bot;
     bot.setActivity(`going to train at ${mapName(map)}`);
@@ -61,6 +76,8 @@ const Orders = (Base) => class extends Base {
   }
   /** Trains alongside someone: keeps with them, map to map, and fights the monsters near them, for a while. */
   orderTrainWith(name, sec = rand(600, 1500)) {
+    const g = this.asGrinder(`training with ${name}`, sec);
+    if (g) { g.expectInviteFrom = this.expectInviteFrom; g.orderTrainWith(name, sec); return; }
     this.following = name;
     this.remember({ kind: 'trainWith', name, until: Date.now() + sec * 1000 });
     this.switchTo(this.trainWith(name, sec));
@@ -216,6 +233,8 @@ const Orders = (Base) => class extends Base {
 
 export class Townsperson extends Orders(Questing(Shopping(Fighting(TownBrain)))) {
   get gearTrips() { return true; }
+  /** Its day is the town's loop: it looks there whether to take up another role (brain.mjs lifeCheck). */
+  get ownLife() { return true; }
   /**
    * Off to another town now and then, as a player moves on: once it has been in this one a while (each stay its own
    * length), one it can walk to, the nearer the likelier, one with hunting for its level likelier still. False when
@@ -225,7 +244,7 @@ export class Townsperson extends Orders(Questing(Shopping(Fighting(TownBrain))))
     const bot = this.bot, d = bot.def;
     if (!this.map.town || Date.now() < (d.townSince || 0) + (d.stayFor || 30) * 60000) return false;
     const keepOut = this.settings.keepOut || [], level = bot.stats.level || d.level || 1;
-    const towns = townsFrom(this.map.id, keepOut).filter((t) => t.id !== this.map.id);
+    const towns = townsFrom(this.map.id, keepOut, d.fmFrom).filter((t) => t.id !== this.map.id);
     if (!towns.length) return false;
     const weight = towns.map((t) => (trainingMaps(level, t.id, keepOut).length ? 2 : 1) / (1 + t.hops / 8));
     let r = Math.random() * weight.reduce((a, b) => a + b, 0), to = towns[0];

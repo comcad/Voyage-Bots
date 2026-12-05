@@ -6,7 +6,7 @@
  */
 import { equipIndex, CLASSES, classOf } from './looks.mjs';
 import { itemName } from '../world/items.mjs';
-import { soldAt } from '../world/stores.mjs';
+import { soldAt, storeKeepers } from '../world/stores.mjs';
 import { dropIndex, mobMaps } from '../world/quests.mjs';
 import { mobKind } from '../world/mobs.mjs';
 import { townsFrom } from '../world/training.mjs';
@@ -93,7 +93,7 @@ export function bestSwap(bot, skip = () => false) {
  */
 function source(e, level, towns) {
   const store = soldAt(e.id).find((s) => !towns || towns.has(s.town));
-  if (store) return { store: { npc: store.npc, map: store.map, price: store.price } };
+  if (store) return { store: { npc: store.npc, map: store.map, town: store.town, price: store.price } };
   const d = (dropIndex()[e.id] || []).filter((x) => !x.quest && mobMaps(x.mob).length && !mobKind(x.mob).boss && mobKind(x.mob).level <= level + 15)
     .sort((a, b) => b.chance - a.chance)[0];
   return d ? { drop: { mob: d.mob, level: mobKind(d.mob).level } } : null;
@@ -107,7 +107,7 @@ function source(e, level, towns) {
  */
 export function pickGoal(bot, skip = []) {
   const level = bot.stats.level || 1, f = jobFacts(bot.stats.job || 0), worn = bot.inventory?.equipped || {};
-  const towns = bot.map ? new Set(townsFrom(bot.map.id, bot.service?.settings?.keepOut || []).map((t) => t.id)) : null;
+  const towns = bot.map ? new Set(townsFrom(bot.map.id, bot.service?.settings?.keepOut || [], bot.def.fmFrom).map((t) => t.id)) : null;
   const out = [];
   for (const e of equipIndex()) {
     if (e.cash || e.lv < level - 3 || e.lv > level + 10 || skip.includes(e.id) || posOf(e.id) === null) continue;
@@ -200,6 +200,10 @@ export class Wardrobe {
   storeTrip() {
     const b = this.bot, goal = b.memory?.goals.find((g) => !g.got);
     if (!goal?.store || goal.lv > (b.stats.level || 1)) return null;
+    // (not again soon after a trip that didn't get there, nor to a town it can't walk to from here)
+    if (Date.now() - (goal.tripFailed || 0) < 30 * 60000) return null;
+    const town = goal.store.town ?? storeKeepers().find((k) => k.map === goal.store.map && k.npc === goal.store.npc)?.town;
+    if (b.map && town && !townsFrom(b.map.id, b.service?.settings?.keepOut || [], b.def.fmFrom).some((t) => t.id === town)) return null;
     const spare = 2000 + 200 * (b.stats.level || 1);
     return (b.meso || 0) >= goal.store.price + spare ? goal : null;
   }

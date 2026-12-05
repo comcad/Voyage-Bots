@@ -172,7 +172,7 @@ export class SocialBoard {
     const la = a.stats.level || 1, lb = b.stats.level || 1;
     const v = { a: a.name, b: b.name, alv: la, blv: lb, bjob: jobName(b.stats.job || 0).toLowerCase(), map: (a.map?.name || 'here').toLowerCase() };
     const keepOut = this.service.settings.keepOut || [];
-    const spots = trainingSpots(Math.min(la, lb), a.map.id, keepOut).slice(0, 3);
+    const spots = trainingSpots(Math.min(la, lb), a.map.id, keepOut, a.def.fmFrom).slice(0, 3);
     const spot = spots.length ? pick(spots) : null;
     v.place = spot ? mapName(spot.id).toLowerCase() : 'the hunting grounds';
     // training together: near in level, neither in a party, both of a role that trains
@@ -210,7 +210,7 @@ export class SocialBoard {
     if (x.do === 'party' || x.do === 'train') {
       const level = Math.min(who.stats.level || 1, to.stats.level || 1);
       const named = x.place && !x.spot ? findPlace(x.place, to.map.id, keepOut, { training: true }) : null;
-      const spot = x.spot || named || trainingSpots(level, to.map.id, keepOut)[0]?.id;
+      const spot = x.spot || named || trainingSpots(level, to.map.id, keepOut, to.def.fmFrom)[0]?.id;
       if (!spot) { who.say(pick(['wait where do we even go lol', 'hmm idk where to go'])); return; }
       this.trainTogether(to, who, spot);
     } else if (x.do === 'follow') {

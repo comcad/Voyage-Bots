@@ -10,6 +10,8 @@ import { mobKind } from './mobs.mjs';
 const cache = new Map();
 
 /** The towns: where a bot can be made, and the ones it goes between. */
+/** Where people hang out and socialize: the town townspeople go to most and stay longest in. */
+export const HANGOUT = 100000000;   // Henesys
 export const TOWNS = [100000000, 101000000, 102000000, 103000000, 104000000, 105040300, 120000000, 200000000, 211000000, 220000000, 221000000, 222000000,
   230000000, 240000000, 250000000, 251000000, 260000000, 261000000, 600000000, 800000000];
 const TOWN_SET = new Set(TOWNS);

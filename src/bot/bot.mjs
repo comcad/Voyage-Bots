@@ -19,6 +19,7 @@ import { Growth } from './growth.mjs';
 import { classOf } from './looks.mjs';
 import { bossById, bossesOn } from '../world/bosses.mjs';
 import { inFm } from '../world/route.mjs';
+import { HANGOUT } from '../world/training.mjs';
 
 const LOG_KEEP = 200;
 
@@ -200,7 +201,8 @@ export class Bot {
     if (f.hp !== undefined) this.stats.hp = f.hp;
     this.def.map = map.id;
     // the town it is in, or was in last: bots have no home, they go where they like and come back to the nearest town
-    if (map.town && this.def.town !== map.id) { this.def.town = map.id; this.def.townSince = Date.now(); this.def.stayFor = 20 + Math.random() * 40; }
+    // (Henesys, where people hang out, kept to longest: an hour to two and a half there, else 20 minutes to an hour)
+    if (map.town && this.def.town !== map.id) { this.def.town = map.id; this.def.townSince = Date.now(); this.def.stayFor = map.id === HANGOUT ? 60 + Math.random() * 90 : 20 + Math.random() * 40; }
     // a person takes a moment to load the map; the server ignores portals until it hears this
     setTimeout(() => { if (this.map === map) { this.ch?.mapLoaded(); this.loadedMap = map; } }, 300 + Math.random() * 700);
     // (the same map on another channel: the plan in hand goes on)

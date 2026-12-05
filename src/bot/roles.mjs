@@ -18,7 +18,7 @@ import { dealWords, parseSide } from './trade.mjs';
 import { HP_POTIONS } from './combat.mjs';
 import { mapName } from '../world/maps.mjs';
 import { routeBetween } from '../world/route.mjs';
-import { townOf, townsFrom, trainingMaps, TOWNS } from '../world/training.mjs';
+import { townOf, townsFrom, trainingMaps, TOWNS, HANGOUT } from '../world/training.mjs';
 import { voyage } from '../world/ships.mjs';
 import { BossFighting } from './hunting.mjs';
 import { Leading } from './leading.mjs';
@@ -358,8 +358,9 @@ export class Townsperson extends Orders(Questing(Shopping(Fighting(TownBrain))))
   get ownLife() { return true; }
   /**
    * Off to another town now and then, as a player moves on: once it has been in this one a while (each stay its own
-   * length), one it can walk to, the nearer the likelier, one with hunting for its level likelier still. False when
-   * it stays.
+   * length), one it can walk to, the nearer the likelier, one with hunting for its level likelier still, and Henesys,
+   * where people hang out, the likeliest of all (a ship away, more often than other towns over the sea). False when it
+   * stays.
    */
   *roam() {
     const bot = this.bot, d = bot.def;
@@ -369,16 +370,17 @@ export class Townsperson extends Orders(Questing(Shopping(Fighting(TownBrain))))
     const safe = (to, from = this.map.id) => (routeBetween(from, to, keepOut, 40, from === this.map.id ? d.fmFrom : null) || []).every((h) => h.portal.tm === to || !this.risky(h.portal.tm));
     let towns = townsFrom(this.map.id, keepOut, d.fmFrom).filter((t) => t.id !== this.map.id && safe(t.id));
     // (now and then, with mesos to spare, one over the sea: a ship (or two) away, counted as a long walk)
-    if ((bot.meso || 0) > 40000 && chance(0.3)) {
+    const overSea = (bot.meso || 0) > 40000 && chance(0.3), toHangout = this.map.id !== HANGOUT && !towns.some((t) => t.id === HANGOUT) && (bot.meso || 0) > 10000 && chance(0.6);
+    if (overSea || toHangout) {
       const near = new Set(towns.map((t) => t.id));
-      for (const t of TOWNS) {
+      for (const t of overSea ? TOWNS : [HANGOUT]) {
         if (t === this.map.id || near.has(t)) continue;
         const plan = voyage(this.map.id, t, { avoid: keepOut, level, meso: (bot.meso || 0) / 3, has: (id) => bot.count(id) > 0, fmExit: d.fmFrom });
         if (plan && safe(t, plan[plan.length - 1].to)) towns.push({ id: t, hops: 12 * plan.length });
       }
     }
     if (!towns.length) return false;
-    const weight = towns.map((t) => (trainingMaps(level, t.id, keepOut).length ? 2 : 1) / (1 + t.hops / 8));
+    const weight = towns.map((t) => (t.id === HANGOUT ? 5 : 1) * (trainingMaps(level, t.id, keepOut).length ? 2 : 1) / (1 + t.hops / 8));
     let r = Math.random() * weight.reduce((a, b) => a + b, 0), to = towns[0];
     for (let i = 0; i < towns.length; i++) if ((r -= weight[i]) <= 0) { to = towns[i]; break; }
     bot.log(`off to ${mapName(to.id)} for a change`);

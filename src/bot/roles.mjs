@@ -7,6 +7,8 @@ import { GrindBrain, Fighting } from './grind.mjs';
 import { line, asks } from './chat.mjs';
 import { pqFor } from '../pq/index.mjs';
 import { findPlace } from '../world/places.mjs';
+import { Questing } from './questing.mjs';
+import { Shopping } from './shop.mjs';
 import { mapName } from '../world/maps.mjs';
 import '../pq/kpq.mjs';
 import '../pq/lpq.mjs';
@@ -31,8 +33,13 @@ const Orders = (Base) => class extends Base {
   *trainAt(map, sec) {
     const bot = this.bot;
     bot.setActivity(`going to train at ${mapName(map)}`);
-    if (this.map.id !== map && !(yield* this.travel(map))) { bot.log(`could not get to ${mapName(map)} to train`, 'warn'); this.remember(null); return; }
-    yield* this.session(sec);
+    const end = Date.now() + sec * 1000;
+    while (Date.now() < end) {
+      if (this.map.id !== map && !(yield* this.travel(map))) { bot.log(`could not get to ${mapName(map)} to train`, 'warn'); break; }
+      yield* this.session((end - Date.now()) / 1000);
+      // (cut short for the store: stocked up, and back to it)
+      if (Date.now() < end - 60000 && this.needsShopping?.()) yield* this.restock(); else break;
+    }
     this.remember(null);
     bot.setActivity('back to town');
     yield* this.travel(this.map.returnMap || bot.def.homeMap);
@@ -82,6 +89,7 @@ const Orders = (Base) => class extends Base {
       return this.trainWith(d.name, left);
     }
     if (d.kind === 'grind' && left > 60) return null;   // (the grinder's own plan takes that up)
+    if (d.kind === 'quest' && this.questToResume) { const g = this.questToResume(d.id); if (g) { again(`back to a quest`); return g; } }
     this.remember(null);
     return null;
   }
@@ -97,6 +105,11 @@ const Orders = (Base) => class extends Base {
       // (their invite may already be open: taken now; else the next one they send is)
       this.expectInviteFrom = { name: from, until: Date.now() + 180000 };
       if (!this.acceptPending(from)) bot.log(`said yes to ${from}'s party`);
+      return;
+    }
+    if (what === 'trade') {
+      const r = bot.trade.agree(from, a.give, a.get);
+      if (!r.ok) this.speak(r.why === 'broke' ? 'oh wait i dont have that many mesos' : ['oh wait i dont have that lol', 'hmm actually i dont have that', 'nvm i dont have it'][Math.floor(Math.random() * 3)]);
       return;
     }
     if (this.leader?.()) return;
@@ -176,7 +189,7 @@ const Orders = (Base) => class extends Base {
   *waitFor(sec) { let t = 0; while (t < sec) t += yield {}; return t; }
 };
 
-export class Townsperson extends Orders(Fighting(TownBrain)) {}
+export class Townsperson extends Orders(Questing(Shopping(Fighting(TownBrain)))) {}
 export class Grinder extends Orders(GrindBrain) {}
 
 /**
@@ -184,7 +197,7 @@ export class Grinder extends Orders(GrindBrain) {}
  * allow (anyone, or the names listed); in a party it sticks with the leader, and in a party quest it does the stage's
  * job (pq/).
  */
-export class Helper extends Orders(Fighting(TownBrain)) {
+export class Helper extends Orders(Shopping(Fighting(TownBrain))) {
   acceptsInvite(name) {
     const allow = this.bot.def.helpWith || 'anyone';
     if (this.bot.service?.isBotName?.(name)) return false;
@@ -216,6 +229,8 @@ export class Helper extends Orders(Fighting(TownBrain)) {
       const lead = this.leader();
       if (!lead) {
         // waiting to be asked: about town, as a townsperson does
+        // (stocked up while waiting: a party quest takes potions)
+        if (this.needsShopping()) { yield* this.restock(); continue; }
         bot.setActivity('waiting for a party');
         const town = super.main();
         let t = 0, keys = {};

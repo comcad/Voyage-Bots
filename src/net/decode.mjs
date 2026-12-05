@@ -41,7 +41,7 @@ export function readCharEntry(r) {
   return { stats, look };
 }
 
-const isRechargeable = (id) => Math.floor(id / 10000) === 207 || Math.floor(id / 10000) === 233;
+export const isRechargeable = (id) => Math.floor(id / 10000) === 207 || Math.floor(id / 10000) === 233;
 
 /** addItemInfo: an item where it lies (position unless zeroPosition), what it is, and its stats. */
 export function readItem(r, withPos = true, equipShort = false) {
@@ -52,7 +52,7 @@ export function readItem(r, withPos = true, equipShort = false) {
   r.skip(8);                                     // its expiration
   if (it.type === 3) { r.skip(13 + 1 + 2 + 1 + 8 + 2 + 2 + 4 + 2); return it; }   // a pet
   if (it.type !== 1) {
-    it.qty = r.short(); r.string(); r.short();
+    it.qty = r.short(); r.string(); it.flag = r.short();
     if (isRechargeable(it.id)) r.skip(8);
     return it;
   }
@@ -116,7 +116,21 @@ export function readCharacterInfo(r) {
   const meso = r.int();
   const inventory = readInventory(r);
   const skills = readSkills(r);
-  return { stats, meso, inventory, skills };
+  const quests = readQuests(r);
+  return { stats, meso, inventory, skills, quests };
+}
+
+/** A FILETIME (100ns steps since 1601) as ms since 1970. */
+export const fileTimeMs = (ft) => Number(BigInt.asUintN(64, ft) / 10000n) - 11644473600000;
+
+/** The quest records after the skills: started ones with their progress, then done ones with when. id -> record. */
+export function readQuests(r) {
+  const out = {};
+  try {
+    for (let n = r.short(); n > 0; n--) { const id = r.ushort(); out[id] = { status: 1, progress: r.string() }; }
+    for (let n = r.short(); n > 0; n--) { const id = r.ushort(); out[id] = { status: 2, at: fileTimeMs(r.long()) }; }
+  } catch { /* (what was read is kept) */ }
+  return out;
 }
 
 /** Movement elements (the server passes them on as they came). */

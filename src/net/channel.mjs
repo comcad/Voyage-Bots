@@ -5,7 +5,7 @@
 import { Connection } from './connection.mjs';
 import { Writer } from './packet.mjs';
 import { C, S } from './opcodes.mjs';
-import { readCharacterInfo, readSpawnPlayer, readMovement, writeMovement, readMob, readItem, readPartyStatus, hasSpTable } from './decode.mjs';
+import { readCharacterInfo, readSpawnPlayer, readMovement, writeMovement, readMob, readItem, readPartyStatus, hasSpTable, readCharLook, isRechargeable, fileTimeMs } from './decode.mjs';
 
 /** STAT_CHANGED's bits, smallest first, as the server writes them. */
 const STAT_KEYS = { 0x1: 'skin', 0x2: 'face', 0x4: 'hair', 0x10: 'level', 0x20: 'job', 0x40: 'str', 0x80: 'dex', 0x100: 'int', 0x200: 'luk',
@@ -94,6 +94,56 @@ export class ChannelSession {
         else ops.push({ mode, tab, pos });
       }
       this.emit('inventory', ops);
+    });
+    // a quest's record (SHOW_STATUS_INFO 1): 1 started (with its progress, three digits a monster), 2 done, 0 dropped
+    on(S.SHOW_STATUS_INFO, (r) => {
+      if (r.ubyte() !== 1) return;
+      const id = r.ushort(), status = r.ubyte();
+      const rec = { id, status };
+      if (status === 1) rec.progress = r.available >= 2 ? r.string() : '';
+      else if (status === 2 && r.available >= 8) rec.at = fileTimeMs(r.long());
+      this.emit('questRecord', rec);
+    });
+    // a quest action's answer: 8 done (then the NPC and the next quest), the rest refusals
+    on(S.UPDATE_QUEST_INFO, (r) => {
+      const mode = r.ubyte();
+      if (mode === 8) { const id = r.ushort(), npc = r.int(); this.emit('questResult', { ok: true, id, npc, next: r.available >= 2 ? r.ushort() : 0 }); }
+      else if (mode !== 6 && mode !== 7) this.emit('questResult', { ok: false, mode, id: r.available >= 2 ? r.ushort() : 0 });
+    });
+    on(S.INVENTORY_GROW, (r) => { const tab = r.ubyte(); this.emit('inventoryGrow', tab, r.ubyte()); });
+    // an NPC's shop: its rows in order (a buy names its row): the price, then a star's or bullet's unit price, or the
+    // bundle size, and the most at once
+    on(S.OPEN_NPC_SHOP, (r) => {
+      const npc = r.int(), rows = [];
+      for (let n = r.short(), row = 0; row < n; row++) {
+        const it = { row, id: r.int(), price: r.int(), pitch: r.int() };
+        r.skip(8);   // (its period and level limit)
+        if (isRechargeable(it.id)) { it.unitPrice = r.v.getFloat64(r.pos, true); r.skip(8); } else r.short();
+        it.max = r.short();
+        rows.push(it);
+      }
+      this.emit('npcShop', { npc, rows });
+    });
+    // 0 bought, 8 sold or recharged, 2 not enough mesos, 3 bag full, 5 sell failed, 6 refused
+    on(S.CONFIRM_SHOP_TRANSACTION, (r) => this.emit('shopResult', r.ubyte()));
+    // the trade window: invited, the room, the partner joining, each side's items and mesos, a confirm, chat, the end
+    on(S.PLAYER_INTERACTION, (r) => {
+      const op = r.ubyte();
+      if (op === 2) { if (r.ubyte() === 3) { const name = r.string(); this.emit('trade', { kind: 'invite', name, serial: r.available >= 4 ? r.int() : 0 }); } }
+      else if (op === 5) {
+        if (r.ubyte() !== 3) return;
+        r.ubyte();
+        const me = r.ubyte();
+        let partner = null;
+        if (me === 1) { r.ubyte(); readCharLook(r); partner = r.string(); }
+        this.emit('trade', { kind: 'room', me, partner });
+      } else if (op === 4) { r.ubyte(); readCharLook(r); this.emit('trade', { kind: 'partner', name: r.string() }); }
+      else if (op === 3) { const code = r.ubyte(); this.emit('trade', { kind: 'refused', code, name: r.available >= 2 ? r.string() : '' }); }
+      else if (op === 0x0F) { const side = r.ubyte(), slot = r.ubyte(); this.emit('trade', { kind: 'item', side, slot, item: readItem(r, false) }); }
+      else if (op === 0x10) { const side = r.ubyte(); this.emit('trade', { kind: 'meso', side, total: r.int() }); }
+      else if (op === 0x11) this.emit('trade', { kind: 'confirm' });
+      else if (op === 0x0A) { r.ubyte(); this.emit('trade', { kind: 'end', result: r.available ? r.ubyte() : 2 }); }
+      else if (op === 6 && r.ubyte() === 8) { r.ubyte(); this.emit('trade', { kind: 'chat', text: r.string() }); }
     });
     on(S.DAMAGE_PLAYER, (r) => { const id = r.int(), from = r.byte(), damage = r.int(); this.emit('playerDamaged', { id, from, damage }); });
     // social
@@ -191,6 +241,28 @@ export class ChannelSession {
   pickup(oid, pos) { this.send(new Writer(C.ITEM_PICKUP).byte(0).int(Date.now() | 0).pos(pos).int(oid).int(0)); }
   healOverTime(hp, mp) { this.send(new Writer(C.HEAL_OVER_TIME).zero(8).short(hp).short(mp).byte(0)); }
   npcTalk(oid, pos) { this.send(new Writer(C.NPC_TALK).int(oid).pos(pos)); }
+  // an NPC's shop: buy (its row, the item, how many, the price), sell (bag slot, item, how many), recharge (a star or
+  // bullet slot), leave
+  // a quest (as the quest window's Accept and Complete send it): 1 start, 2 complete (with the reward picked, -1 none)
+  questAction(action, id, npc, pos, choice = -1) {
+    const w = new Writer(C.QUEST_ACTION).byte(action).short(id);
+    if (action !== 3) { w.int(npc).pos(pos); if (action === 2) w.int(choice); }
+    this.send(w);
+  }
+  shopBuy(row, id, qty, price) { this.send(new Writer(C.NPC_SHOP).byte(0).short(row).int(id).short(qty).int(price)); }
+  shopSell(slot, id, qty) { this.send(new Writer(C.NPC_SHOP).byte(1).short(slot).int(id).short(qty)); }
+  shopRecharge(slot) { this.send(new Writer(C.NPC_SHOP).byte(2).short(slot)); }
+  shopLeave() { this.send(new Writer(C.NPC_SHOP).byte(3)); }
+  // the trade window: open one and invite (a character on the map), take or turn down an invite, put in an item
+  // (tab, bag slot, how many, window slot 1-9) or mesos (added to what is in), confirm, chat, leave
+  tradeStart(charId) { this.send(new Writer(C.PLAYER_INTERACTION).byte(0).byte(3).byte(0)); this.send(new Writer(C.PLAYER_INTERACTION).byte(2).int(charId)); }
+  tradeAccept(serial = 0) { this.send(new Writer(C.PLAYER_INTERACTION).byte(4).int(serial).byte(0).byte(0)); }
+  tradeDecline(serial = 0, reason = 3) { this.send(new Writer(C.PLAYER_INTERACTION).byte(3).int(serial).byte(reason)); }
+  tradeItem(tab, slot, qty, at) { this.send(new Writer(C.PLAYER_INTERACTION).byte(0x0F).byte(tab).short(slot).short(qty).byte(at)); }
+  tradeMeso(amount) { this.send(new Writer(C.PLAYER_INTERACTION).byte(0x10).int(amount)); }
+  tradeConfirm() { this.send(new Writer(C.PLAYER_INTERACTION).byte(0x11).byte(0)); }
+  tradeChat(text) { this.send(new Writer(C.PLAYER_INTERACTION).byte(6).string(text)); }
+  tradeExit() { this.send(new Writer(C.PLAYER_INTERACTION).byte(0x0A)); }
   /** A reactor hit by an attack that reaches it: the side of it the character is on, the attack's stance, its skill. */
   hitReactor(oid, side, stance, skill = 0) { this.send(new Writer(C.DAMAGE_REACTOR).int(oid).int(side).short(stance).int(0).int(skill)); }
   /** Answering an NPC: its page's type, 1 on / yes / OK (0 back or no, -1 end), a menu's choice. */

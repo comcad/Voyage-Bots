@@ -12,6 +12,7 @@ import { MobField } from '../world/mobs.mjs';
 import { Combat } from './combat.mjs';
 import { reactorKind } from '../world/reactors.mjs';
 import { pqFor } from '../pq/index.mjs';
+import { TradeDesk } from './trade.mjs';
 
 const LOG_KEEP = 200;
 
@@ -26,6 +27,7 @@ export class Bot {
     this.stats = {}; this.inventory = null; this.meso = 0; this.skills = [];
     this.channel = 0;
     this.others = new Map();     // character id -> { id, name, level, job, x, y, bot }
+    this.trade = new TradeDesk(this);   // the trade window and deals agreed in chat
     this.mobs = new MobField(this);   // the monsters on the map (some controlled by this bot)
     this.combat = new Combat(this);
     this.drops = new Map();      // oid -> { oid, id, meso, x, y, owner }
@@ -113,6 +115,8 @@ export class Bot {
     if (d?.until) d.left = Math.max(0, d.until - Date.now());
     this.def.heard = (this.heardLines || []).slice(-12);
     this.def.loggedOutAt = Date.now();
+    this.trade.room = null;
+    this.def.meso = this.meso;
     this.service?.store?.save?.();
     this.state = 'offline';
     try { this.body?.flush(); } catch { /* closed */ }
@@ -129,7 +133,7 @@ export class Bot {
   entered(e) {
     if (e.info) {
       Object.assign(this.stats, e.info.stats);
-      this.inventory = e.info.inventory; this.meso = e.info.meso; this.skills = e.info.skills || [];
+      this.inventory = e.info.inventory; this.meso = e.info.meso; this.skills = e.info.skills || []; this.quests = e.info.quests || {};
       this.def.level = this.stats.level; this.def.job = this.stats.job;
     }
     this.channel = e.channel;
@@ -195,7 +199,7 @@ export class Bot {
       this.reviveSoon(12000, tries - 1);
     }, ms);
   }
-  on_setField(f) { if (f.charData && f.info) { Object.assign(this.stats, f.info.stats); this.inventory = f.info.inventory; this.meso = f.info.meso; } this.fieldChanged(f); }
+  on_setField(f) { if (f.charData && f.info) { Object.assign(this.stats, f.info.stats); this.inventory = f.info.inventory; this.meso = f.info.meso; this.quests = f.info.quests || {}; } this.fieldChanged(f); }
   /** A packet that couldn't be read (logged once a minute per kind, so a layout mistake shows). */
   on_packetError(op, e) {
     const k = `pe${op}`, now = Date.now();
@@ -267,6 +271,35 @@ export class Bot {
       else if (o.mode === 2) { const from = at(o.tab, o.pos), it = from[o.pos]; delete from[o.pos]; if (it) at(o.tab, o.to)[o.to] = { ...it, pos: o.to }; }
       else if (o.mode === 3) delete at(o.tab, o.pos)[o.pos];
     }
+  }
+  on_trade(e) { this.trade.event(e); }
+  on_inventoryGrow(tab, limit) { if (this.inventory) this.inventory.limits[tab] = limit; }
+  /** A quest's record from the server: started (with its progress), done, or dropped. */
+  on_questRecord(rec) {
+    this.quests ??= {};
+    if (rec.status === 0) delete this.quests[rec.id];
+    else this.quests[rec.id] = { status: rec.status, progress: rec.progress ?? this.quests[rec.id]?.progress, at: rec.at ?? Date.now() };
+  }
+  /** Empty slots in a tab of the bag. */
+  freeSlots(tab) {
+    const inv = this.inventory, lim = inv?.limits?.[tab] || 24;
+    let used = 0;
+    for (const [slot, it] of Object.entries(inv?.[tab] || {})) if (it && Number(slot) > 0 && Number(slot) <= lim) used++;
+    return lim - used;
+  }
+  /** Whether `qty` more of an item fit: on top of its stacks, then in empty slots. */
+  fits(id, qty, info) {
+    const tab = Math.floor(id / 1000000), max = Math.max(1, info?.slotMax || 100);
+    if (tab === 1) return this.freeSlots(1) >= qty;
+    let room = 0;
+    for (const it of Object.values(this.inventory?.[tab] || {})) if (it?.id === id) room += Math.max(0, max - (it.qty || 0));
+    return room >= qty || this.freeSlots(tab) >= Math.ceil((qty - room) / max);
+  }
+  /** Where an item is in the bag: [{ tab, slot, qty }], fullest stacks first. */
+  slotsOf(id) {
+    const tab = Math.floor(id / 1000000), out = [];
+    for (const [slot, it] of Object.entries(this.inventory?.[tab] || {})) if (it?.id === id && Number(slot) > 0) out.push({ tab, slot: Number(slot), qty: it.qty ?? 1, item: it });
+    return out.sort((a, b) => b.qty - a.qty);
   }
   /** How many of an item the bot carries. */
   count(id) { let n = 0; const tab = Math.floor(id / 1000000); for (const it of Object.values(this.inventory?.[tab] || {})) if (it?.id === id) n += it.qty ?? 1; return n; }

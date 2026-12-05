@@ -36,6 +36,8 @@ export const config = {
   adminUrl: get('VOYAGE_ADMIN_URL', 'http://127.0.0.1:8585'),
   /** The shared assets folder (read only). */
   assets: abs(get('VOYAGE_ASSETS', '../voyage-assets')),
+  /** The game server's data folder (read only): which monsters drop what, for quests that ask for items. */
+  serverData: abs(get('VOYAGE_SERVER_DATA', '../Voyage-Server/src/main/resources/db/data')),
   /** The page: its address, port and password (without one it only answers this machine). */
   webHost: get('VOYAGE_BOTS_HOST', '0.0.0.0'),
   webPort: Number(get('VOYAGE_BOTS_PORT', '3012')),

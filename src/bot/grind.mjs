@@ -7,6 +7,8 @@ import { trainingMaps } from '../world/training.mjs';
 import { navFor } from '../world/nav.mjs';
 import { line } from './chat.mjs';
 import { reactorDone } from '../world/reactors.mjs';
+import { Questing } from './questing.mjs';
+import { Shopping } from './shop.mjs';
 
 /** Fighting, shared by every role that fights (the grinder, the party-quest helper). */
 export const Fighting = (Base) => class extends Base {
@@ -325,6 +327,7 @@ export const Fighting = (Base) => class extends Base {
         else yield* this.wait(rand(30, 60));
         continue;
       }
+      if (this.outOfSupplies?.() && this.needsShopping?.()) { bot.log('out of potions or ammunition: off to the store'); return; }
       const m = this.pickMob();
       if (!m) { bot.setActivity('waiting for monsters'); const w = rand(2, 5); yield* this.wait(w); t += w; continue; }
       bot.setActivity(`fighting at ${this.map.name}`);
@@ -336,7 +339,7 @@ export const Fighting = (Base) => class extends Base {
   }
 };
 
-export class GrindBrain extends Fighting(TownBrain) {
+export class GrindBrain extends Questing(Shopping(Fighting(TownBrain))) {
   /** Training: it answers whoever talks to it, but keeps at it (monsters don't wait). */
   stopsToTalk() { return false; }
 
@@ -352,6 +355,9 @@ export class GrindBrain extends Fighting(TownBrain) {
       if (yield* this.travel(this.map.returnMap || bot.def.homeMap)) yield* this.idle(rand(20, 90));
     } else if (d?.kind === 'grind') this.remember(null);
     for (;;) {
+      // the store first when low on potions or ammunition, and a quest now and then when one fits
+      if (this.needsShopping()) yield* this.restock();
+      if (chance(0.45)) { const q = this.pickQuest(); if (q) { yield* this.doQuest(q); continue; } }
       // where to train
       const level = bot.stats.level || bot.def.level || 1;
       let maps = trainingMaps(level, bot.def.homeMap || 100000000, this.settings.keepOut || []);

@@ -56,7 +56,7 @@ function persona(bot, extra) {
   return [character, ...rules, extra ? `Extra notes from the server owner: ${extra}` : ''].filter(Boolean).join('\n');
 }
 
-const ACTIONS = ['nothing', 'follow', 'go', 'train', 'party', 'stay'];
+const ACTIONS = ['nothing', 'follow', 'go', 'train', 'party', 'stay', 'trade'];
 
 /** The model's answer ({"line", "do", "place"}) as { line, do, place }; a bare line is taken as one, agreeing to nothing. */
 export function parseAnswer(text, botName) {
@@ -68,7 +68,7 @@ export function parseAnswer(text, botName) {
       const line = cleanLine(o.line, botName);
       if (!line) return null;
       const what = ACTIONS.includes(String(o.do).toLowerCase()) ? String(o.do).toLowerCase() : 'nothing';
-      return { line, do: what, place: String(o.place || '').slice(0, 60) };
+      return { line, do: what, place: String(o.place || '').slice(0, 60), give: String(o.give || '').slice(0, 80), get: String(o.get || '').slice(0, 80) };
     } catch { /* not JSON after all */ }
   }
   if (/^\s*\{/.test(text)) return null;
@@ -119,9 +119,14 @@ export class Llm {
     if (!this.allowed(bot)) return null;
     const where = ctx.private ? `${ctx.name} whispers to you` : ctx.party ? `${ctx.name} says in party chat`
       : ctx.near ? `${ctx.name} walked up to you and says to you` : `${ctx.name} says near you`;
+    const side = (s) => (s ? [s.meso ? `${s.meso} mesos` : '', ...(s.items || []).map((i) => `${i.qty} of item ${i.id}`)].filter(Boolean).join(', ') || 'nothing' : 'nothing');
     const said = ctx.invite
       ? `${ctx.name} just sent you a party invite (the window asking you to join their party is open on your screen; "party" takes it).`
-      : `${where}: "${ctx.text}"`;
+      : ctx.tradeInvite
+        ? `${ctx.name} just sent you a trade request (the invite is open on your screen; "trade" takes it: say what you'd swap, or leave "give" and "get" empty to just see what they offer).`
+        : ctx.inTrade
+          ? `You are in the trade window with ${ctx.name}. You have put in: ${side(ctx.inTrade.mine)}. They have put in: ${side(ctx.inTrade.theirs)}. They type: "${ctx.text}"`
+          : `${where}: "${ctx.text}"`;
     const history = (bot.heardLines || []).slice(-10).map((l) => `${l.name}: ${l.text}`).join('\n');
     const level = bot.stats.level || bot.def.level || 1;
     const never = (this.service.settings.keepOut || []).map((id) => mapName(id)).filter(Boolean);
@@ -129,8 +134,9 @@ export class Llm {
       history ? `Recent chat around you (yours included):\n${history}\n` : '',
       said,
       '',
-      'Answer with JSON only: {"line": "your chat reply", "do": "nothing", "place": ""}',
-      `"do" is what your line agrees to, and you will really do it right after: "follow" = go along with ${ctx.name} wherever they go; "go" = head to a place; "train" = go hunt monsters at a place ("place" empty: hunt together with ${ctx.name} wherever they go); "party" = join ${ctx.name}'s party (they invite you); "stay" = stop following and stay here; "nothing" = anything else. Only pick one your line says yes to.`,
+      'Answer with JSON only: {"line": "your chat reply", "do": "nothing", "place": "", "give": "", "get": ""}',
+      `"do" is what your line agrees to, and you will really do it right after: "follow" = go along with ${ctx.name} wherever they go; "go" = head to a place; "train" = go hunt monsters at a place ("place" empty: hunt together with ${ctx.name} wherever they go); "party" = join ${ctx.name}'s party (they invite you); "stay" = stop following and stay here; "trade" = a trade with ${ctx.name} through the trade window: "give" what you hand over ("20 red potion", "500 mesos"), "get" what you want for it ("1000 mesos", "nothing" for a gift); "nothing" = anything else. Only pick one your line says yes to.`,
+      `You carry: ${bot.trade?.carrying?.() || 'not much'}. Only offer what you carry; ask a fair price (a Red Potion is 50 mesos at the store, an Orange 160, a White 320); never give away much for nothing.`,
       '"place": the map named for "go" or "train", as they called it ("ellinia", "ant tunnel"), else "".',
       `You are level ${level}: turn down hunting spots far too strong or too weak for you.${level < 10 ? ' Under level 10 you cannot be in a party yet (the game won\'t let you), so say so if asked.' : ''}${never.length ? ` You never go to ${never.join(', ')}, nor anywhere you can only get to through it.` : ''}`,
     ].filter((l, i) => l || i > 0).join('\n');

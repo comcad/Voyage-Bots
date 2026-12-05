@@ -224,7 +224,8 @@ export class BotService {
     // potions or ammunition running out (the bots don't shop yet): topped up while it is logged out, as its setup gave
     // them, the ammunition the one its weapon shoots (the setup replaces the bag, so both go in together)
     const lowPots = (bot.def.potions ?? 999) < (bot.def.role === 'helper' ? 80 : 25), lowAmmo = bot.def.ammo != null && bot.def.ammo < 300;
-    if (bot.def.charId && bot.def.setup && (lowPots || lowAmmo)) {
+    // (a bot with mesos shops for them itself)
+    if (bot.def.charId && bot.def.setup && (lowPots || lowAmmo) && (bot.def.meso ?? 0) < 2000) {
       const items = (bot.def.setup.items || []).filter((i) => (Math.floor(i.id / 1000000) === 2 || Math.floor(i.id / 1000000) === 3) && !isAmmo(i.id)).concat(ammoItems(weaponOf(bot.def.setup.equipped)));
       try { await serverApi.setup(bot.def.charId, { items }); bot.def.potions = 99; bot.def.ammo = null; bot.log('potions and ammunition topped up'); } catch (e) { bot.log(`could not top up potions: ${e.message}`, 'warn'); }
     }

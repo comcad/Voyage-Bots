@@ -1,0 +1,143 @@
+/**
+ * Shopping at a town's store between hunts, as players do: the monster drops it has no use for sold (and gear it
+ * picked up but doesn't wear), then potions and its weapon's ammunition bought with what it has. Each request waits
+ * for the store's answer before the next, with a person's pause between.
+ */
+import { itemInfo } from '../world/items.mjs';
+import { botQuests } from '../world/quests.mjs';
+
+const rand = (a, b) => a + Math.random() * (b - a);
+
+/** Each town's store: the map it is on and its keeper. */
+export const STORES = {
+  100000000: { map: 100000102, npc: 1011100 },   // Henesys (Luna)
+  101000000: { map: 101000002, npc: 1031100 },   // Ellinia (Len)
+  102000000: { map: 102000002, npc: 1021100 },   // Perion (Arturo)
+  103000000: { map: 103000002, npc: 1051002 },   // Kerning City (Dr. Faymus)
+  104000000: { map: 104000002, npc: 1001100 },   // Lith Harbor (Mina)
+};
+const RED = 2000000, ORANGE = 2000001, WHITE = 2000002, BLUE = 2000003;
+const HP_KINDS = new Set([2000000, 2000001, 2000002, 2000004, 2000005, 2001000, 2001001, 2001002, 2002000, 2022000, 2022003]);
+const MP_KINDS = new Set([2000003, 2000006]);
+/** The weapon's ammunition in the stores, by weapon kind (bow, crossbow, claw, gun). */
+const AMMO_FOR = { 45: 2060000, 46: 2061000, 47: 2070000, 49: 2330000 };
+const isStarOrBullet = (id) => [207, 233].includes(Math.floor(id / 10000));
+
+export const Shopping = (Base) => class extends Base {
+  /** The potion of its level: Red to 14, Orange to 34, White after. */
+  potionKind() { const lv = this.bot.stats.level || 1; return lv < 15 ? RED : lv < 35 ? ORANGE : WHITE; }
+  wantPotions() { return this.bot.def.role === 'helper' ? 150 : 80; }
+  ammoKind() { const w = this.bot.combat.weapon; return w ? AMMO_FOR[Math.floor(w.id / 10000) % 100] || null : null; }
+
+  /** Time to shop: potions or ammunition running low (or the bag nearly full of drops), with mesos to spend. */
+  needsShopping() {
+    const bot = this.bot, c = bot.combat;
+    if ((bot.meso || 0) < 300 || !bot.inventory) return false;
+    const ammo = c.ammoCount();
+    return c.potionCount() < this.wantPotions() * 0.25 || (ammo !== null && ammo < 200) || bot.freeSlots(4) < 3;
+  }
+  /** So low it should stop hunting and go now. */
+  outOfSupplies() { const c = this.bot.combat, ammo = c.ammoCount(); return c.potionCount() < 5 || (ammo !== null && ammo < 30); }
+
+  /** The store to go to: the town this map belongs to, else the bot's own. */
+  storeFor() {
+    const town = this.map.town ? this.map.id : this.map.returnMap;
+    return STORES[town] || STORES[this.bot.def.homeMap] || STORES[100000000];
+  }
+
+  /** How many of each item it keeps: as many as a quest it has, or could soon take, asks for. id -> count. */
+  keeps() {
+    const bot = this.bot, keep = new Map(), recs = bot.quests || {}, level = bot.stats.level || 1;
+    for (const q of botQuests()) {
+      const started = recs[q.id]?.status === 1, could = !recs[q.id] && level >= q.lvmin - 2 && level <= q.lvmin + 15;
+      if (started || could) for (const i of q.items) keep.set(i.id, Math.max(keep.get(i.id) || 0, i.count));
+    }
+    return keep;
+  }
+
+  /** To the store, the selling and the buying, and out again. True when it got to shop. */
+  *restock() {
+    const bot = this.bot, store = this.storeFor();
+    bot.setActivity('going shopping');
+    if (this.map.id !== store.map && !(yield* this.travel(store.map))) { bot.log('could not get to the store', 'warn'); return false; }
+    const npc = [...bot.npcs.values()].find((n) => n.id === store.npc);
+    if (!npc) return false;
+    const near = this.spotNear(npc.x, npc.y, 40) || { x: npc.x, y: npc.y };
+    yield* this.walk(near.x, near.y, 12, 40);
+    yield* this.face(npc.x);
+    yield* this.wait(rand(0.6, 1.6));
+    this.shop = null;
+    bot.ch?.npcTalk(npc.oid, this.body.pos);
+    for (let t = 0; !this.shop && t < 5;) t += yield {};
+    if (!this.shop) { bot.log('the store did not open', 'warn'); return false; }
+    bot.setActivity('shopping');
+    const rows = this.shop.rows, meso0 = bot.meso;
+    let sold = 0, bought = 0;
+    yield* this.wait(rand(1, 2.5));   // (looking it over)
+
+    // selling: drops no quest wants, and gear in the bag
+    // (what a quest wants is kept, up to what it asks for; the rest of the stack goes)
+    const keep = this.keeps(), kept = new Map();
+    for (const tab of [4, 1]) {
+      for (const [slot, it] of Object.entries(bot.inventory?.[tab] || {})) {
+        if (!it || Number(slot) <= 0) continue;
+        const info = itemInfo(it.id);
+        if (!info.price || info.quest || info.cash) continue;
+        if (tab === 4 && Math.floor(it.id / 1000) !== 4000) continue;   // (monster drops only, not ores or quest items)
+        const have = it.qty || 1, room = Math.max(0, (keep.get(it.id) || 0) - (kept.get(it.id) || 0));
+        const qty = have - Math.min(have, room);
+        kept.set(it.id, (kept.get(it.id) || 0) + Math.min(have, room));
+        if (qty > 0 && (yield* this.shopDo(() => bot.ch?.shopSell(Number(slot), it.id, qty))) === 8) sold++;
+      }
+    }
+
+    // buying: potions to what it wants, mana potions for a magician, then its ammunition
+    const buy = function* (self, id, want) {
+      const row = rows.find((r) => r.id === id && r.price > 0);
+      if (!row || want <= 0) return 0;
+      const info = itemInfo(id), per = Math.max(1, info.slotMax || 100);
+      let got = 0;
+      while (got < want) {
+        const budget = Math.floor((bot.meso - 200) / row.price);
+        const qty = Math.min(per, want - got, budget);
+        if (qty < 1 || !bot.fits(id, qty, info)) break;
+        if ((yield* self.shopDo(() => bot.ch?.shopBuy(row.row, id, qty, row.price))) !== 0) break;
+        got += qty;
+      }
+      return got;
+    };
+    const hp = this.potionKind(), haveHp = [...HP_KINDS].reduce((n, id) => n + bot.count(id), 0);
+    bought += yield* buy(this, hp, Math.min(this.wantPotions() - haveHp, Math.floor((bot.meso * 0.5) / (rows.find((r) => r.id === hp)?.price || 50))));
+    const job = bot.stats.job || 0;
+    if (Math.floor(job / 100) % 10 === 2) {
+      const haveMp = [...MP_KINDS].reduce((n, id) => n + bot.count(id), 0);
+      bought += yield* buy(this, BLUE, Math.min(50 - haveMp, Math.floor((bot.meso * 0.4) / 200)));
+    }
+    const ammo = this.ammoKind();
+    if (ammo) {
+      if (isStarOrBullet(ammo)) {
+        // stars and bullets: the stacks it has refilled, and a new set when it has few
+        for (const s of bot.slotsOf(ammo)) if ((yield* this.shopDo(() => bot.ch?.shopRecharge(s.slot))) === 8) bought++;
+        if ((bot.combat.ammoCount() || 0) < 400) {
+          const row = rows.find((r) => r.id === ammo && r.price > 0);
+          if (row && bot.meso > row.price + 200 && bot.freeSlots(2) > 0 && (yield* this.shopDo(() => bot.ch?.shopBuy(row.row, ammo, 1, row.price))) === 0) bought++;
+        }
+      } else bought += yield* buy(this, ammo, Math.max(0, 2000 - (bot.combat.ammoCount() || 0)));
+    }
+    yield* this.wait(rand(0.5, 1.5));
+    bot.ch?.shopLeave();
+    this.shop = null;
+    bot.log(`shopped: ${sold} sold, ${bought} bought, mesos ${meso0} -> ${bot.meso}`);
+    return true;
+  }
+
+  /** One request to the open store, and its answer (0 bought, 8 sold or refilled, else refused), then a pause. */
+  *shopDo(send) {
+    this.shopCode = null;
+    send();
+    for (let t = 0; this.shopCode === null && t < 3;) t += yield {};
+    const code = this.shopCode;
+    yield* this.wait(rand(0.35, 0.9));
+    return code;
+  }
+};

@@ -286,6 +286,9 @@ export class Brain {
   event(name, a) {
     const bot = this.bot;
     if (name === 'npcTalk') { this.talk = a[0]; return; }
+    if (name === 'npcShop') { this.shop = a[0]; return; }
+    if (name === 'shopResult') { this.shopCode = a[0]; return; }
+    if (name === 'questResult') { this.questAnswer = a[0]; return; }
     // (the last few kept to look back on; running counts of all of them and of the wrong answers, which a stage can need
     // more of than the list keeps)
     if (name === 'fieldEffect') { this.lastEffect = { mode: a[0], name: a[1], at: Date.now() }; this.effects = [...(this.effects || []).slice(-20), this.lastEffect]; this.effectCount = (this.effectCount || 0) + 1; if (/wrong/i.test(a[1])) this.wrongCount = (this.wrongCount || 0) + 1; return; }
@@ -394,6 +397,8 @@ export class TownBrain extends Brain {
     for (;;) {
       const watched = bot.watched;
       const r = Math.random();
+      if (this.needsShopping?.() && chance(0.5)) { yield* this.restock(); continue; }
+      if (r < 0.06 && this.pickQuest) { const q = this.pickQuest(); if (q) { yield* this.doQuest(q); continue; } }
       if (r < 0.42) {
         bot.setActivity('walking around');
         const spot = this.randomSpot();

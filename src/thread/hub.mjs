@@ -12,6 +12,7 @@ import { Llm } from '../llm.mjs';
 import { publicDef } from '../service.mjs';
 import { mapName } from '../world/maps.mjs';
 import { nameIn, TALK_X, TALK_Y } from '../bot/chat.mjs';
+import { makeName } from '../bot/looks.mjs';
 
 const SERVICE_LOG = 500;
 /** What the page shows of a bot not heard of from its thread yet. */
@@ -145,9 +146,19 @@ export class Hub {
   edit(id, b) { return this.call(id, 'edit', Number(id), b || {}); }
   async remove(id) { await this.call(id, 'remove', Number(id)); this.drop(Number(id)); this.store.save(); this.emit('removed', { id: Number(id) }); }
   async create(spec) {
+    // (the name settled here, where every thread's bots are known, and held while the bot is made: two threads making
+    // bots at once can't both take one)
+    this.naming ??= new Set();
+    const taken = (n) => this.naming.has(n.toLowerCase()) || [...this.bots.values()].some((e) => String(e.def.name).toLowerCase() === n.toLowerCase());
+    let name = String(spec.name || '').trim();
+    const madeUp = !name;
+    if (!madeUp && taken(name)) throw new Error(`there is already a bot called ${name}`);
+    for (let i = 0; i < 50 && (!name || taken(name)); i++) name = makeName();
+    this.naming.add(name.toLowerCase());
     const id = this.store.nextId++;
     this.store.save();
-    const out = await this.call(id, 'createAs', spec, id);
+    let out;
+    try { out = await this.call(id, 'createAs', { ...spec, name, madeUpName: madeUp }, id); } finally { this.naming.delete(name.toLowerCase()); }
     this.keep(out.def);
     const e = this.bots.get(id);
     e.sum = out.summary;

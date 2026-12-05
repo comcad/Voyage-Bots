@@ -73,8 +73,10 @@ export class Bot {
     this.heardLines = (this.def.heard || []).filter((l) => Date.now() - (l.at || 0) < 2 * 3600000);
     this.state = 'connecting'; this.setActivity('logging in');
     const pause = (ms) => new Promise((r) => setTimeout(r, ms * (0.6 + Math.random())));
+    let ls = null;
     try {
-      let { ls, world } = await openLogin(this.def, pause);
+      let world;
+      ({ ls, world } = await openLogin(this.def, pause));
       // (how many channels the world has: where a bot may move to when one is crowded)
       if (this.service && world.channels?.length) this.service.channelCount = world.channels.length;
       const list = await characterList(ls, world.id, channel);
@@ -103,8 +105,12 @@ export class Bot {
       this.log(`in the game on channel ${entered.channel + 1}, ${this.map?.name}`);
       this.service?.onBotChange?.(this);
     } catch (e) {
+      // (the login server let go of, so a failed login doesn't leave the account marked as logged in)
+      try { ls?.close(); } catch { /* closed already */ }
       this.state = 'offline'; this.setActivity('offline');
       this.log(`could not log in: ${e.message}`, 'error');
+      // (a name another character has: it can't come in as it is)
+      if (e.code === 'name' && !this.charId) { this.def.nameTaken = true; this.log('another character has its name: give it another name or remove it', 'error'); this.service?.store?.save(); }
       throw e;
     }
   }

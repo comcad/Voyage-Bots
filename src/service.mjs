@@ -329,7 +329,7 @@ export class BotService {
           want.tries = (want.tries || 0) + 1;
           want.after = Date.now() + 20000 * want.tries;
           b.log(`could not go in: ${e.message}`, 'warn');
-          if (want.tries >= 3 || /settings allow|kept out|no such/.test(e.message)) delete b.def.wantIn;
+          if (want.tries >= 3 || e.code === 'name' || /settings allow|kept out|no such/.test(e.message)) delete b.def.wantIn;
           this.store.save();
         });
       }
@@ -348,9 +348,15 @@ export class BotService {
    */
   async create(spec, id = undefined) {
     const gender = spec.gender === 'random' || spec.gender === undefined ? Math.round(Math.random()) : Number(spec.gender);
+    // (a name no bot and no character on the server's bot accounts has; one made up here, or by the main thread for
+    // it, is made up again until it is free)
+    const madeUp = !String(spec.name || '').trim() || !!spec.madeUpName;
     let name = (spec.name || '').trim() || makeName();
+    for (let i = 0; madeUp && i < 30 && (this.isBotName(name) || await this.nameOnServer(name)); i++) name = makeName();
     if (!nameAllowed(name)) throw new Error(`"${name}" can't be a character name: 4-12 letters and digits, and none of the words the server blocks`);
     if (this.isBotName(name)) throw new Error(`there is already a bot called ${name}`);
+    if (await this.nameOnServer(name)) throw new Error(`there is already a character called ${name}`);
+    this.serverNames?.names.add(name.toLowerCase());
     const cls = spec.cls || 'beginner', level = Math.max(1, Math.min(200, Number(spec.level) || 1));
     const job = spec.job !== undefined && spec.job !== '' && spec.job !== null ? Number(spec.job) : jobFor(cls, level);
     const startMap = Number(spec.startMap ?? spec.homeMap) || 100000000;
@@ -385,6 +391,15 @@ export class BotService {
   }
 
   /** Several like this one, each with its own name, look and a level near it. */
+  /** Whether a character on the server's bot accounts (the bots', and test characters') has this name already. */
+  async nameOnServer(name) {
+    const now = Date.now();
+    if (!this.serverNames || now - this.serverNames.at > 10000) {
+      const list = await serverApi.list();
+      this.serverNames = { at: now, names: new Set((list.accounts || []).flatMap((a) => (a.characters || []).map((c) => String(c.name).toLowerCase()))) };
+    }
+    return this.serverNames.names.has(String(name).toLowerCase());
+  }
   async createMany(spec, n) {
     const out = [], errors = [];
     for (let i = 0; i < Math.min(50, n); i++) {

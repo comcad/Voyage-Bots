@@ -33,9 +33,12 @@ export const Leading = (Base) => class extends Base {
   /** Someone on the map answered the call ("me", "inv pls", "can i join"): a person of the run's level is invited. */
   answered(m) {
     const o = this.bot.others.get(m.id), run = this.run;
-    if (!o || o.bot || !run) return;
+    if (!o || !run) return;
     // ("J>KPQ@@@@": someone looking for that party quest's party, whenever they say it)
     const j = /^\s*j\s*>\s*([a-z]+)/i.exec(m.text);
+    // (its own bots are asked along from what they are doing, in gather; a bot run by another thread is known only by
+    // what it says, as a person is: its J> counts, the invite going over the game as anyone's does)
+    if (o.bot && (!j || botOf(this, o.id))) return;
     const wants = j ? j[1].toLowerCase() === String(run.short).toLowerCase() : Date.now() - (this.lastCall || 0) <= 3 * MIN && /^\s*(me+|meee*|\+1|inv|invite|join|can i (join|come)|i('ll| will) (go|join|come)|me pls|me please)\b|\b(inv|invite) me\b|\bcan i join\b/i.test(m.text);
     if (!wants) return;
     if (o.level && (o.level < run.levels[0] || o.level > run.levels[1])) { this.speak(`sorry ${run.short} is ${run.levels[0]}-${run.levels[1]}`); return; }

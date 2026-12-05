@@ -1,15 +1,17 @@
 /**
  * Trading with people through the trade window, as a player does. A deal is agreed in chat first ("20 reds for 1k?"
- * "sure"): what the bot gives and what it wants back. Then whoever opens the window, the bot puts in its side, waits
- * for theirs, and confirms once what it wanted is there; a gift (nothing asked) it takes. An invite with no deal
- * behind it the language model weighs, when there is one; another bot's is turned down. Every invite is answered,
- * as the server holds the bot busy until it is.
+ * "sure"): what the bot gives and what it wants back. Only a deal it would make: it gives only what it can spare,
+ * takes only what it needs or wants (or a gift), and not at a price far from what things go for. Then whoever opens
+ * the window, the bot puts in its side, waits for theirs, and confirms only once what it asked for is there (more
+ * mesos than asked is fine), talking in the window as it goes: a hello, "ur turn", what is still missing, a thanks.
+ * An invite with no deal behind it the language model weighs, when there is one; another bot's is turned down.
+ * Every invite is answered, as the server holds the bot busy until it is.
  */
 import { findItem, itemInfo, itemName } from '../world/items.mjs';
 import { valueOf } from '../world/prices.mjs';
 import { answer } from './chat.mjs';
 import { notePrice } from '../world/prices.mjs';
-import { noteBought, noteSold } from './market.mjs';
+import { noteBought, noteSold, wouldWant, spare, priceWords } from './market.mjs';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const later = (ms, fn) => setTimeout(fn, ms);
@@ -32,6 +34,10 @@ export function parseSide(words, ids = null) {
   return out;
 }
 const words = (side) => [side.meso ? `${side.meso} mesos` : '', ...side.items.map((i) => `${i.qty} ${itemName(i.id)}`)].filter(Boolean).join(', ') || 'nothing';
+const pickOne = (list) => list[Math.floor(Math.random() * list.length)];
+const GIFT = /^\s*(nothing|none|free|gift|a gift)\s*$/i;
+/** What a side is worth at what things go for. */
+const worthOf = (side) => side.meso + side.items.reduce((s, i) => s + i.qty * valueOf(i.id), 0);
 
 export class TradeDesk {
   constructor(bot) { this.bot = bot; this.deal = null; this.room = null; }
@@ -48,22 +54,33 @@ export class TradeDesk {
    * A deal agreed in chat with `name`: what the bot gives and what it gets, in words. False (and why) when it can't
    * be done: something to give it doesn't have. `opts` as for agreeParsed.
    */
-  agree(name, give, get, opts) {
+  agree(name, give, get, opts = {}) {
     const bot = this.bot, carried = new Set();
     for (const tab of [1, 2, 3, 4]) for (const [slot, it] of Object.entries(bot.inventory?.[tab] || {})) if (it && Number(slot) > 0) carried.add(it.id);
     const g = parseSide(give, [...carried]), w = parseSide(get);
     if (!g) return { ok: false, why: 'missing' };
-    return this.agreeParsed(name, g, w || { meso: 0, items: [] }, opts);
+    // (what it wants back has to be clear: a price it can check, or plainly nothing, a gift)
+    const gift = GIFT.test(String(get || ''));
+    if (!w || (!gift && !w.meso && !w.items.length && (g.meso || g.items.length))) return { ok: false, why: 'unclear' };
+    return this.agreeParsed(name, g, w, { ...opts, gift });
   }
 
   /**
    * A deal as sides ({ meso, items: [{ id, qty }] }). `open`: the bot opens the window once they are on its map (they
    * may open it first); `minutes`: how long the deal stands.
    */
-  agreeParsed(name, give, get, { open = true, minutes = 3 } = {}) {
+  agreeParsed(name, give, get, { open = true, minutes = 3, gift = false } = {}) {
     const bot = this.bot;
     for (const i of give.items) if (bot.count(i.id) < i.qty || itemInfo(i.id).tradeBlock || itemInfo(i.id).quest) return { ok: false, why: 'missing' };
     if (give.meso > (bot.meso || 0)) return { ok: false, why: 'broke' };
+    // only what it can spare goes (not its own potions, ammunition, quest items, the gear it works toward or something
+    // it just bought); only what it needs or wants comes, unless it gives nothing for it
+    for (const i of give.items) if (spare(bot, i.id) < i.qty) return { ok: false, why: 'needs it' };
+    const giving = give.meso > 0 || give.items.length > 0;
+    if (giving) for (const i of get.items) if (!wouldWant(bot, i.id)) return { ok: false, why: 'no use for it' };
+    // and at about what things go for: no selling for a song (a gift said plainly aside), no paying far over the odds
+    if (give.items.length && !give.meso && !get.items.length && !gift && get.meso < worthOf(give) * 0.7) return { ok: false, why: 'too cheap' };
+    if (give.meso && !give.items.length && get.items.length && !get.meso && give.meso > worthOf(get) * 1.5 + 500) return { ok: false, why: 'too dear' };
     const deal = this.deal = { name, give, get, until: Date.now() + minutes * 60000 };
     bot.log(`trade agreed with ${name}: gives ${words(give)} for ${words(get)}`);
     if (!open) return { ok: true };
@@ -81,6 +98,23 @@ export class TradeDesk {
     return { ok: true };
   }
   dealWith(name) { return this.deal && this.deal.name === name && Date.now() < this.deal.until ? this.deal : null; }
+
+  /** A line in the trade window (a person's moment after the last, never two of a kind running). */
+  say(text, kind = '') {
+    const r = this.room;
+    if (!r || !text || (kind && r.said?.[kind])) return;
+    if (kind) (r.said ??= {})[kind] = true;
+    const at = Math.max(Date.now(), (r.nextLine || 0)) + rand(900, 2200);
+    r.nextLine = at + 1500;
+    later(at - Date.now(), () => { if (this.room === r && this.bot.state === 'online') { this.bot.ch?.tradeChat(text); this.bot.log(`said in trade: ${text}`); } });
+  }
+  /** What it is still waiting for from them, in a player's words, or ''. */
+  missing(deal, r) {
+    const short = (deal.get.meso || 0) - r.theirs.meso;
+    const got = (id) => r.theirs.items.filter((i) => i.id === id).reduce((n, i) => n + i.qty, 0);
+    const items = deal.get.items.filter((i) => got(i.id) < i.qty).map((i) => `${i.qty - got(i.id)} ${itemName(i.id).toLowerCase()}`);
+    return [short > 0 ? `${priceWords(short)} mesos` : '', ...items].filter(Boolean).join(' and ');
+  }
 
   /** The server's word on the trade window. */
   event(e) {
@@ -138,6 +172,13 @@ export class TradeDesk {
     const bot = this.bot, r = this.room, deal = this.dealWith(r.partner);
     if (!deal || r.placing) return;
     r.placing = true;
+    if (Math.random() < 0.5) this.say(pickOne(['hi', 'hey', 'k sec', 'yo', 'hii']), 'hi');
+    // (nothing from them a while after its side is in: a nudge, once)
+    later(rand(22000, 32000), () => {
+      if (this.room !== r || r.confirmed) return;
+      const want = this.missing(deal, r);
+      if (want && !r.theirs.meso && !r.theirs.items.length) this.say(pickOne([`u gonna put in the ${want}?`, `${want} pls`, `waiting on the ${want}`]), 'nudge');
+    });
     const steps = [];
     let at = 1;
     for (const want of deal.give.items) {
@@ -153,7 +194,12 @@ export class TradeDesk {
     if (deal.give.meso) steps.push(() => bot.ch?.tradeMeso(deal.give.meso));
     let t = rand(1500, 3000);
     for (const s of steps) { later(t, () => this.room === r && s()); t += rand(700, 1300); }
-    later(t + 300, () => { if (this.room === r) { r.mine = true; this.check(); } });
+    later(t + 300, () => {
+      if (this.room !== r) return;
+      r.mine = true;
+      if (steps.length && Math.random() < 0.4) this.say(pickOne(['there', 'ur turn', 'ok put it in', 'k']), 'placed');
+      this.check();
+    });
   }
 
   /** Whether what it wanted is in, and if so its confirm (after a look). */
@@ -161,11 +207,20 @@ export class TradeDesk {
     const r = this.room, deal = r && this.dealWith(r.partner);
     if (!r || !r.mine || r.confirmed || !deal) return;
     const got = (id) => r.theirs.items.filter((i) => i.id === id).reduce((n, i) => n + i.qty, 0);
+    // what it asked for, all of it (more mesos than asked, or more of an item, is fine)
     const enough = r.theirs.meso >= (deal.get.meso || 0) && deal.get.items.every((i) => got(i.id) >= i.qty);
     // (a deal with nothing asked: what they offer is taken once they confirm it)
     const nothingAsked = !deal.get.meso && !deal.get.items.length;
-    if (!enough || (nothingAsked && !r.theyConfirmed)) return;
+    if (!enough) {
+      // they confirmed (or put in something) short of what was agreed: it says what is missing, and waits
+      const want = this.missing(deal, r), odd = r.theirs.items.find((i) => !deal.get.items.some((x) => x.id === i.id));
+      if (r.theyConfirmed && want) this.say(pickOne([`still need ${want}`, `thats not enough, need ${want} more`, `we said ${words(deal.get)}`, `need ${want} more pls`]), `short:${r.theirs.meso}:${r.theirs.items.length}`);
+      else if (odd && !r.said?.odd) this.say(pickOne(['thats not what we said lol', `i dont need ${itemName(odd.id).toLowerCase()}`, `i asked for ${words(deal.get)}`]), 'odd');
+      return;
+    }
+    if (nothingAsked && !r.theyConfirmed) return;
     r.confirmed = true;
+    if (Math.random() < 0.5) this.say(r.theirs.meso > (deal.get.meso || 0) && deal.get.meso ? pickOne(['oh ty for the extra', 'ty!', 'nice ty']) : pickOne(['ty', 'k', 'thx', 'ok confirming', 'nice']), 'thanks');
     later(rand(1200, 2500), () => { if (this.room === r) { this.bot.ch?.tradeConfirm(); this.bot.log(`confirmed the trade with ${r.partner}`); } });
   }
 
@@ -174,10 +229,16 @@ export class TradeDesk {
     const bot = this.bot, r = this.room;
     const m = String(text).match(/^(.+?) : (.*)$/);
     if (!m || m[1] === bot.name || !r) return;
+    // (another bot's lines in the window are its own say-so; answering them would only start the two talking in circles)
+    if (bot.service?.isBotName?.(m[1])) return;
     answer(bot, m[2], { name: m[1], bot: bot.name, inTrade: { mine: this.dealWith(r.partner)?.give, theirs: r.theirs }, near: true }).then((out) => {
       if (!out || this.room !== r) return;
-      later(rand(1000, 2500), () => this.room === r && bot.ch?.tradeChat(out.line));
-      if (out.do === 'trade' && !r.confirmed && this.agree(r.partner, out.give, out.get).ok) { r.placing = false; r.mine = false; this.joined(); }
+      this.say(out.line);
+      if (out.do === 'trade' && !r.confirmed) {
+        const ok = this.agree(r.partner, out.give, out.get, { open: false });
+        if (ok.ok) { r.placing = false; r.mine = false; this.joined(); }
+        else this.say(ok.why === 'needs it' ? 'actually i need that, sorry' : ok.why === 'no use for it' ? 'nah i dont need that' : ok.why === 'too cheap' ? 'nah thats too cheap' : ok.why === 'broke' ? 'i dont have that many mesos' : 'hmm nvm');
+      }
     }, () => {});
   }
 

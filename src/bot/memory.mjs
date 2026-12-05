@@ -14,7 +14,7 @@ const SAID = 40, DID = 80, PEOPLE = 80;
 const dir = () => path.join(config.data, 'memory');
 
 /** Log lines that are not worth remembering: moment-to-moment chatter of the service, not things it did. */
-const NOISE = /^(debug:|said: |whispered to |said in party: |opened a trade|confirmed the trade|chatting with)/;
+const NOISE = /^(debug:|said: |whispered to |said in party: |said in trade: |opened a trade|confirmed the trade|chatting with)/;
 
 /** Worn slots by position, as the game numbers them (cash items, at -101 and on, are for show only). */
 const SLOT = { '-1': 'hat', '-2': 'face', '-3': 'eyes', '-4': 'earrings', '-5': 'top', '-6': 'bottom', '-7': 'shoes', '-8': 'gloves', '-9': 'cape', '-10': 'shield', '-11': 'weapon', '-12': 'ring', '-13': 'ring', '-15': 'ring', '-16': 'ring', '-17': 'pendant' };
@@ -62,6 +62,7 @@ export class Memory {
     if ((m = /^said: (.*)$/.exec(text))) return this.noteSaid(m[1], 'map');
     if ((m = /^whispered to (\S+): (.*)$/.exec(text))) return this.noteSaid(m[2], 'whisper', m[1]);
     if ((m = /^said in party: (.*)$/.exec(text))) return this.noteSaid(m[1], 'party');
+    if ((m = /^said in trade: (.*)$/.exec(text))) return this.noteSaid(m[1], 'trade');
     if (NOISE.test(text)) return;
     this.noteDid(text);
   }

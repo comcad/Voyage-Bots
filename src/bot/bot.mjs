@@ -147,6 +147,9 @@ export class Bot {
       Object.assign(this.stats, e.info.stats);
       this.inventory = e.info.inventory; this.meso = e.info.meso; this.skills = e.info.skills || []; this.quests = e.info.quests || {};
       this.def.level = this.stats.level; this.def.job = this.stats.job;
+      // in the game: where it stands remembered, and a look at its gear once it has settled
+      setTimeout(() => { if (this.inventory) this.memory.snapshot(); }, 0);
+      this.wardrobe.soon(8000 + Math.random() * 8000);
     }
     this.channel = e.channel;
     this.fieldChanged(e);

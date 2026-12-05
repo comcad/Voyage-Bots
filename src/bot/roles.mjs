@@ -117,7 +117,10 @@ const Orders = (Base) => class extends Base {
     }
     if (what === 'trade') {
       const r = bot.trade.agree(from, a.give, a.get);
-      if (!r.ok) this.speak(r.why === 'broke' ? 'oh wait i dont have that many mesos' : ['oh wait i dont have that lol', 'hmm actually i dont have that', 'nvm i dont have it'][Math.floor(Math.random() * 3)]);
+      // (a deal it wouldn't make after all: what it said yes to, taken back as a player would)
+      const back = { broke: ['oh wait i dont have that many mesos'], 'needs it': ['actually i need that, sorry', 'wait i still need those lol'], 'no use for it': ['nah i dont really need that', 'hmm nvm i dont need it'],
+        'too cheap': ['hmm thats too cheap actually', 'nah worth more than that'], 'too dear': ['hmm too much for me', 'nah too expensive'], unclear: ['wait what do u want for it?', 'how much tho?'] };
+      if (!r.ok) this.speak(pick(back[r.why] || ['oh wait i dont have that lol', 'hmm actually i dont have that', 'nvm i dont have it']));
       return;
     }
     if (this.leader?.()) return;

@@ -119,6 +119,13 @@ function willWear(bot, it) {
   return worth(bot, it, e) > (cur ? worth(bot, cur) : 0) + 1;
 }
 
+/** Whether it would take an item in a trade: something it wants (see wanted), or gear it will wear soon that beats what it wears. */
+export function wouldWant(bot, id) {
+  return wanted(bot).some((g) => g.id === id) || (Math.floor(id / 1000000) === 1 && willWear(bot, { id }));
+}
+/** How many of an item it can spare: what it has, less what it keeps (see keeps). */
+export const spare = (bot, id) => Math.max(0, (bot.count?.(id) || 0) - (keeps(bot).get(id) || 0));
+
 /** What a bot has worth selling and no use for: [{ id, qty, value (each) }], what it keeps (see keeps) held back. */
 export function sellable(bot) {
   const out = [], keep = keeps(bot);

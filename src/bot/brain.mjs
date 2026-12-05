@@ -137,7 +137,7 @@ export class Brain {
     setTimeout(() => {
       if (this.bot.state !== 'online') return;
       if (how.whisper) this.bot.whisper(how.whisper, text);
-      else if (how.party && this.bot.party) this.bot.ch?.groupChat(1, text, this.bot.party.members?.filter((m) => m.id !== this.bot.charId).map((m) => m.id) || []);
+      else if (how.party) { if (this.bot.party) this.bot.ch?.groupChat(1, text, this.bot.party.members?.filter((m) => m.id !== this.bot.charId).map((m) => m.id) || []); }   // (no party any more: not said)
       else this.bot.say(text);
     }, how.now ? rand(300, 900) : typingDelay(text));
   }
@@ -302,16 +302,51 @@ export class Brain {
     }
   }
 
-  /** A party invite: helpers say yes to whoever their settings allow; others only to someone they agreed with. */
+  /**
+   * A party invite. Helpers say yes to whoever their settings allow, and anyone to someone they agreed with in chat.
+   * Another bot's invite they turn down. A person's stays open a while, as the invite window does for a player: with
+   * a language model the bot weighs it (and may say so), and saying yes to it in chat meanwhile takes it; left
+   * unanswered, it is turned down. Whether to take it is settled when it answers, so a yes said a moment before counts.
+   */
   invited({ id, name }) {
     const bot = this.bot;
-    const agreed = this.expectInviteFrom && this.expectInviteFrom.name === name && Date.now() < this.expectInviteFrom.until;
-    const ok = !bot.party && (agreed || this.acceptsInvite(name));
+    const agreed = () => this.expectInviteFrom && this.expectInviteFrom.name === name && Date.now() < this.expectInviteFrom.until;
+    const deny = () => { bot.ch?.partyDeny(name, bot.name, 0x17 /* declined, as the invite window's No */); bot.log(`turned down ${name}'s party invite`); };
+    if (bot.party || bot.service?.isBotName?.(name) || agreed() || this.acceptsInvite(name)) {
+      setTimeout(() => {
+        if (bot.state !== 'online') return;
+        if (!bot.party && (agreed() || this.acceptsInvite(name))) this.joinParty(id, name);
+        else deny();
+      }, rand(1200, 4000));
+      return;
+    }
+    const again = this.pendingInvite?.name === name && Date.now() - this.pendingInvite.at < 20000;
+    this.pendingInvite = { id, name, at: Date.now() };
     setTimeout(() => {
-      if (bot.state !== 'online') return;
-      if (ok) { bot.ch?.partyJoin(id); bot.log(`joined ${name}'s party`); this.expectInviteFrom = null; }
-      else { bot.ch?.partyDeny(name, bot.name, 0x17 /* declined, as the invite window's No */); bot.log(`turned down ${name}'s party invite`); }
-    }, rand(1200, 4000));
+      if (this.pendingInvite?.id !== id || this.pendingInvite.name !== name || bot.state !== 'online') return;
+      this.pendingInvite = null;
+      if (!bot.party && agreed()) this.joinParty(id, name); else deny();
+    }, 25000);
+    // (weighed once, not again for each invite they send while it is open)
+    if (again || !bot.service?.llm?.cfg?.enabled) return;
+    const o = [...bot.others.values()].find((p) => p.name === name);
+    answer(bot, '(sends you a party invite)', { name, bot: bot.name, invite: true, near: !!o }).then((out) => {
+      if (!out || bot.state !== 'online') return;
+      setTimeout(() => {
+        if (bot.state !== 'online') return;
+        if (o && bot.others.has(o.id)) bot.say(out.line); else bot.whisper(name, out.line);
+        if (out.do === 'party') this.act(out, name);
+      }, rand(800, 1600) + out.line.length * rand(50, 90));
+    }, () => {});
+  }
+  /** Joins a party it was invited to. */
+  joinParty(id, name) { this.bot.ch?.partyJoin(id); this.bot.log(`joined ${name}'s party`); this.expectInviteFrom = null; this.pendingInvite = null; }
+  /** Takes the invite from `name` still open, if there is one; true when it did. */
+  acceptPending(name) {
+    const p = this.pendingInvite;
+    if (!p || p.name.toLowerCase() !== String(name).toLowerCase() || this.bot.party || Date.now() - p.at > 25000) return false;
+    this.joinParty(p.id, p.name);
+    return true;
   }
   acceptsInvite() { return false; }
 

@@ -119,17 +119,20 @@ export class Llm {
     if (!this.allowed(bot)) return null;
     const where = ctx.private ? `${ctx.name} whispers to you` : ctx.party ? `${ctx.name} says in party chat`
       : ctx.near ? `${ctx.name} walked up to you and says to you` : `${ctx.name} says near you`;
+    const said = ctx.invite
+      ? `${ctx.name} just sent you a party invite (the window asking you to join their party is open on your screen; "party" takes it).`
+      : `${where}: "${ctx.text}"`;
     const history = (bot.heardLines || []).slice(-10).map((l) => `${l.name}: ${l.text}`).join('\n');
     const level = bot.stats.level || bot.def.level || 1;
     const never = (this.service.settings.keepOut || []).map((id) => mapName(id)).filter(Boolean);
     const prompt = [
       history ? `Recent chat around you (yours included):\n${history}\n` : '',
-      `${where}: "${ctx.text}"`,
+      said,
       '',
       'Answer with JSON only: {"line": "your chat reply", "do": "nothing", "place": ""}',
       `"do" is what your line agrees to, and you will really do it right after: "follow" = go along with ${ctx.name} wherever they go; "go" = head to a place; "train" = go hunt monsters at a place ("place" empty: hunt together with ${ctx.name} wherever they go); "party" = join ${ctx.name}'s party (they invite you); "stay" = stop following and stay here; "nothing" = anything else. Only pick one your line says yes to.`,
       '"place": the map named for "go" or "train", as they called it ("ellinia", "ant tunnel"), else "".',
-      `You are level ${level}: turn down hunting spots far too strong or too weak for you.${never.length ? ` You never go to ${never.join(', ')}, nor anywhere you can only get to through it.` : ''}`,
+      `You are level ${level}: turn down hunting spots far too strong or too weak for you.${level < 10 ? ' Under level 10 you cannot be in a party yet (the game won\'t let you), so say so if asked.' : ''}${never.length ? ` You never go to ${never.join(', ')}, nor anywhere you can only get to through it.` : ''}`,
     ].filter((l, i) => l || i > 0).join('\n');
     try {
       return parseAnswer(await this.complete(persona(bot, this.cfg.style), prompt, this.cfg), bot.name);

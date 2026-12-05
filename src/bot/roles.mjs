@@ -53,7 +53,12 @@ const Orders = (Base) => class extends Base {
   act(a, from) {
     const bot = this.bot, what = a?.do;
     if (!what || what === 'nothing') return;
-    if (what === 'party') { this.expectInviteFrom = { name: from, until: Date.now() + 180000 }; bot.log(`said yes to ${from}'s party`); return; }
+    if (what === 'party') {
+      // (their invite may already be open: taken now; else the next one they send is)
+      this.expectInviteFrom = { name: from, until: Date.now() + 180000 };
+      if (!this.acceptPending(from)) bot.log(`said yes to ${from}'s party`);
+      return;
+    }
     if (this.leader?.()) return;
     const keepOut = this.settings.keepOut || [];
     const place = a.place ? findPlace(a.place, this.map.id, keepOut, { training: what === 'train' }) : null;

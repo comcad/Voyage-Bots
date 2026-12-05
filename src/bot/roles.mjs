@@ -268,13 +268,23 @@ export class Helper extends Orders(BossFighting(Shopping(Fighting(TownBrain)))) 
         bot.walker?.stop();
         continue;
       }
+      // (a party whose leader is offline - one left from long ago - left after a minute, as a player would)
+      if (this.leaderOffline()) { bot.log(`left ${lead.name}'s party: they are offline`); bot.ch?.partyLeave(); this.offlineSince = 0; yield* this.wait(2); continue; }
       // in a party: a party quest's stage when we are in one, a boss hunt's boss when it is here, else with the leader
       const pq = pqFor(this.map.id);
       if (pq) { yield* pq.run(this, lead); continue; }
       const j = this.bot.def.joinRun, hunt = j?.kind === 'boss' ? bossByKey(j.key) : null;
       if (hunt && this.bossHere(hunt)) { yield* this.fightBoss(hunt); continue; }
-      yield* this.follow(lead.name, { leader: true, close: 120, until: () => this.leader()?.name !== lead.name || !!pqFor(this.map.id) || (!!hunt && !!this.bossHere(hunt)) });
+      yield* this.follow(lead.name, { leader: true, close: 120, until: () => this.leader()?.name !== lead.name || !!pqFor(this.map.id) || (!!hunt && !!this.bossHere(hunt)) || this.leaderOffline() });
     }
+  }
+
+  /** Has the party's leader been offline (channel -2 in the party list) a minute or more, outside a party quest? */
+  leaderOffline() {
+    const lead = this.leader();
+    if (!lead || lead.channel !== -2 || pqFor(this.map.id)) { this.offlineSince = 0; return false; }
+    this.offlineSince ||= Date.now();
+    return Date.now() - this.offlineSince > 60000;
   }
 
   /** To where the run's party meets, then close to its leader, a word that it is here, and about until the invite. */

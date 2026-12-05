@@ -8,6 +8,7 @@ import { rand, chance, pick } from './brain.mjs';
 import { pqByKey, pqFor } from '../pq/index.mjs';
 import { bossByKey } from '../world/bosses.mjs';
 import { botOf } from '../pq/common.mjs';
+import { an } from './runs.mjs';
 import { mapName } from '../world/maps.mjs';
 import { trainingMaps } from '../world/training.mjs';
 
@@ -110,7 +111,7 @@ export const Leading = (Base) => class extends Base {
     if (!bot.party) return false;
     const invited = new Map(), seen = new Map();
     let lastAsk = -Infinity, lastCall = -Infinity, here = [];
-    bot.setActivity(`getting a ${run.short} party together`);
+    bot.setActivity(`getting ${an(run.short)} party together`);
     while ((Date.now() - t0) / 1000 < most) {
       const party = bot.party?.members || [];
       here = party.filter((m) => m.id !== bot.charId && [...bot.others.values()].some((o) => o.id === m.id));
@@ -160,7 +161,7 @@ export const Leading = (Base) => class extends Base {
     if (level < info.levels[0] || level > info.levels[1]) return { ok: false, why: `level ${level} is not ${info.levels[0]}-${info.levels[1]}` };
     if (svc.runs.active('pq', key, bot.channel, bot)) return { ok: false, why: 'another party is getting one up' };
     if (this.needsShopping?.()) yield* this.restock();
-    bot.setActivity(`off to get a ${info.short} up`);
+    bot.setActivity(`off to get ${an(info.short)} up`);
     if (this.map.id !== info.recruit && !(yield* this.travel(info.recruit))) return { ok: false, why: `no way to ${mapName(info.recruit)}` };
     const run = this.run = svc.runs.open(bot, svc.runs.spec('pq', key));
     if (!(yield* this.gather(run))) return { ok: false, why: 'not enough for a party' };
@@ -189,7 +190,7 @@ export const Leading = (Base) => class extends Base {
     if (svc.runs.active('boss', key, bot.channel, bot)) return { ok: false, why: 'another party is after it' };
     if (this.needsShopping?.()) yield* this.restock();
     const spec = svc.runs.spec('boss', key);
-    bot.setActivity(`off to get a ${boss.name} hunt up`);
+    bot.setActivity(`off to get ${an(boss.name)} hunt up`);
     if (this.map.id !== spec.meet && !(yield* this.travel(spec.meet))) return { ok: false, why: `no way to ${mapName(spec.meet)}` };
     const run = this.run = svc.runs.open(bot, spec);
     const alone = level >= boss.alone;

@@ -17,6 +17,8 @@ import { itemName } from '../world/items.mjs';
 
 const MIN = 60000;
 const rand = (a, b) => a + Math.random() * (b - a);
+/** "a" or "an" before a name ("an Orbis PQ", "a Mano hunt"). */
+export const an = (name) => (/^[aeiou]/i.test(String(name)) ? `an ${name}` : `a ${name}`);
 const KEEP = 60;
 
 /** What a bot has, to tell what a run earned it: mesos, experience (and level), and its items by id. */
@@ -159,8 +161,8 @@ export class RunBoard {
     };
     this.runs.set(run.id, run);
     this.unclaim(leader);
-    leader.log(`getting a ${run.name} together (levels ${run.levels[0]}-${run.levels[1]}, meeting at map ${run.meet})`);
-    this.service.log(`${leader.name} is getting a ${run.name} together on channel ${run.channel + 1}`);
+    leader.log(`getting ${an(run.name)} together (levels ${run.levels[0]}-${run.levels[1]}, meeting at map ${run.meet})`);
+    this.service.log(`${leader.name} is getting ${an(run.name)} together on channel ${run.channel + 1}`);
     return run;
   }
 

@@ -9,6 +9,7 @@ import { routeBetween } from '../world/route.mjs';
 import { line, answer, asks, typingDelay, nameIn, TALK_X } from './chat.mjs';
 import { stockValue } from './market.mjs';
 import { pqFor } from '../pq/index.mjs';
+import { an } from './runs.mjs';
 
 export const rand = (a, b) => a + Math.random() * (b - a);
 export const chance = (p) => Math.random() < p;
@@ -227,7 +228,7 @@ export class Brain {
       if (go) {
         d.lead = go;
         const what = svc.runs.spec(go.kind, go.key);
-        return to('leader', 90, `getting a ${what?.name || 'run'} up, to earn`);
+        return to('leader', 90, `getting ${what ? an(what.name) : 'a run'} up, to earn`);
       }
     }
     return false;

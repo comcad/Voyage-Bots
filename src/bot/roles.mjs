@@ -499,6 +499,13 @@ export class Helper extends Orders(BossFighting(Shopping(Fighting(TownBrain)))) 
           if (key) svc.runs.seek(bot, key, rand(25, 45));
         }
         const want = this.seeking();
+        // (stocked up first: there is no store inside a party quest)
+        if (want && Date.now() - (this.pqStockAt || 0) > 10 * 60000 && this.lowForPq()) {
+          this.pqStockAt = Date.now();
+          bot.log(`stocking up before ${an(pqByKey(want.key).info.short)}`);
+          yield* this.restock();
+          continue;
+        }
         if (want) { yield* this.lookForPq(want); continue; }
         // (out on a map with monsters, as after a boss hunt: back to its town to wait, as it doesn't hunt meanwhile)
         if (this.map.mobSpawns.length && !this.map.town && this.map.returnMap !== this.map.id) {

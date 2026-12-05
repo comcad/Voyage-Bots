@@ -47,6 +47,15 @@ export const Shopping = (Base) => class extends Base {
     const ammo = c.ammoCount();
     return c.potionCount() < this.wantPotions() * 0.25 || (ammo !== null && ammo < 200) || bot.freeSlots(4) < 3;
   }
+  /**
+   * Before a party quest, where there is no store: short of potions (under half of what it likes to carry) or of
+   * ammunition, with mesos to spend.
+   */
+  lowForPq() {
+    const bot = this.bot, c = bot.combat, ammo = c.ammoCount();
+    if ((bot.meso || 0) < 300 || !bot.inventory || Date.now() < (bot.noShopUntil || 0)) return false;
+    return c.potionCount() < this.wantPotions() * 0.5 || (ammo !== null && ammo < 400) || this.needsShopping();
+  }
   /** So low it should stop hunting and go now. */
   outOfSupplies() { const c = this.bot.combat, ammo = c.ammoCount(); return c.potionCount() < 5 || (ammo !== null && ammo < 30); }
 

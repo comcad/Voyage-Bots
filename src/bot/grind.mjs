@@ -123,7 +123,11 @@ export const Fighting = (Base) => class extends Base {
   *rest() {
     const bot = this.bot, s = bot.stats;
     bot.setActivity('out of potions: resting');
-    if (bot.party && !this.saidDry) { this.saidDry = true; this.speak(chance(0.5) ? 'out of pots' : 'no pots left, resting', { party: true }); }
+    // (in a party: asking the others for some, now and then; a party member's potions are taken, dropped or traded)
+    if (bot.party?.members?.length > 1 && Date.now() - (this.askedPots || 0) > 4 * 60000) {
+      this.askedPots = Date.now();
+      this.speak(pick(['anyone have pots? im out', 'out of pots, anyone got some?', 'no pots left, can someone spare some?', 'im out of pots, resting']), { party: true });
+    }
     const sp = this.map.portals.find((p) => p.pt === 0);
     if (sp) yield* this.walk(sp.x, sp.y, 25, 40);
     const chair = bot.combat.find(3, (id) => Math.floor(id / 10000) === 301);

@@ -166,6 +166,10 @@ export class TradeDesk {
     const no = () => later(rand(1500, 4000), () => { if (bot.state === 'online') { bot.ch?.tradeDecline(serial, 3); bot.log(`turned down ${name}'s trade`); } });
     if (this.room || bot.brain?.shopOpen || bot.brain?.pshopRoom) { bot.ch?.tradeDecline(serial, 3); return; }
     if (this.dealWith(name)) return take();
+    // (a person in its party - handing it potions in a party quest, say -: the window opened, and anything they put in
+    // taken for nothing)
+    const mate = !bot.service?.isBotName?.(name) && (bot.party?.members || []).some((m) => String(m.name).toLowerCase() === String(name).toLowerCase());
+    if (mate) { this.deal = { name, give: { meso: 0, items: [] }, get: { meso: 0, items: [] }, until: Date.now() + 120000, open: true }; return take(); }
     if (bot.service?.isBotName?.(name) || !bot.service?.llm?.cfg?.enabled) return no();
     answer(bot, '(sends you a trade request)', { name, bot: bot.name, tradeInvite: true, near: true }).then((out) => {
       if (!out || bot.state !== 'online') return no();

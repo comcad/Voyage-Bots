@@ -313,8 +313,10 @@ export class Combat {
       if (gifts.some((l) => near(d, l))) continue;
       // (junk it dropped itself a while ago: left where it lies)
       if (d.playerDrop && d.dropper === bot.charId && (bot.junked?.get(d.id) || 0) > now) continue;
-      // (what a player put down - on a reactor, for someone - is theirs: only what was left for this bot is taken)
-      if (d.playerDrop && d.dropper !== bot.charId && !forMe.some((l) => near(d, l))) continue;
+      // (what a player put down - on a reactor, for someone - is theirs: only what was left for this bot is taken, and
+      // potions a party member drops while it is short of them)
+      const pots = d.playerDrop && partyIds.has(d.dropper) && (HP_POTIONS.has(d.id) || MP_POTIONS.has(d.id)) && this.potionCount() < 30;
+      if (d.playerDrop && d.dropper !== bot.charId && !pots && !forMe.some((l) => near(d, l))) continue;
       const mine = d.owner === bot.charId || d.type >= 2 || (d.type === 1 && (partyIds.has(d.owner) || d.owner === bot.party?.id)) || now - d.seen > 15000;
       if (mine) out.push(d);
     }

@@ -2,7 +2,7 @@
 FROM node:22-slim
 
 WORKDIR /app
-# one package: the Claude API's SDK, for the bots' language model (the rest is Node's own modules)
+# one package: the hosted language model's SDK (the rest is Node's own modules)
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
 COPY . .

@@ -57,9 +57,10 @@ export class JobSeeker extends Townsperson {
 
   /**
    * Talks an NPC's script through: next on its pages, yes to its questions, a menu's choice by `choose` (given the
-   * choices; null ends the talk). False when it couldn't get to the NPC.
+   * choices; null ends the talk). False when it couldn't get to the NPC. (Walking there may take minutes: a tester at
+   * the top of a tall tree is talked to from the nearest place it can get to, as a player does.)
    */
-  *converse(npcId, { choose, most = 90 } = {}) {
+  *converse(npcId, { choose, most = 300 } = {}) {
     this.heardTexts = [];
     let page = yield* this.talkTo(npcId, most);
     if (!page) return false;

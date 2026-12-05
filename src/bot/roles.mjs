@@ -365,6 +365,25 @@ export class Helper extends Orders(BossFighting(Shopping(Fighting(TownBrain)))) 
     return named;
   }
 
+  event(name, a) {
+    if (name === 'chat') this.heardChannel(a[0]);
+    super.event(name, a);
+  }
+  /**
+   * Someone at its party quest's NPC naming another channel for that quest ("kpq busy here, going ch2", "kpq on ch3"):
+   * noted, to go over (lookForPq). The last channel the line names that isn't this one is where.
+   */
+  heardChannel(m) {
+    const bot = this.bot, want = this.seeking(), info = want && pqByKey(want.key)?.info;
+    if (!info || !m || m.id === bot.charId || this.map?.id !== info.recruit) return;
+    const text = String(m.text || '');
+    if (!new RegExp(`\\b${info.short}\\b`, 'i').test(text)) return;
+    const named = [...text.matchAll(/\b(?:ch|channel|cc)\s*(?:to\s*)?(?:ch\s*)?(\d{1,2})\b/gi)].map((c) => Number(c[1]) - 1);
+    const ch = named.reverse().find((c) => c !== bot.channel && c >= 0 && c < (bot.service?.channelCount || 1));
+    if (ch === undefined) return;
+    this.ccHint = { ch, until: Date.now() + 90000, from: bot.others.get(m.id)?.name || 'someone' };
+  }
+
   /** The party quest it is looking for a party for (d.lookingFor), still wanted and not in a party, or null. */
   seeking() {
     const l = this.bot.def.lookingFor;
@@ -402,6 +421,31 @@ export class Helper extends Orders(BossFighting(Shopping(Fighting(TownBrain)))) 
     }
     // (invited while on its way or walking up: no call)
     if (bot.party || !this.seeking()) return;
+    // (told where a party is being got up, "going ch2 for kpq": over there, as most of the others waiting go)
+    const hint = this.ccHint;
+    if (hint) {
+      this.ccHint = null;
+      if (Date.now() < hint.until && chance(0.75)) {
+        if (yield* this.toChannel(hint.ch, `${hint.from} is getting ${an(info.short)} up on channel ${hint.ch + 1}`, chance(0.4) ? pick(['omw', 'ok', 'coming', 'k cc']) : null)) this.lastJCall = 0;
+        return;
+      }
+    }
+    // (the quest taken on this channel and a crowd waiting at its NPC: one of them off now and then to a channel where
+    // it is free and fewer wait)
+    if (Date.now() - (this.crowdLook || 0) > 60000 && npc) {
+      this.crowdLook = Date.now();
+      const svc = bot.service, near = (o) => Math.abs(o.x - npc.x) < 350 && Math.abs(o.y - npc.y) < 200;
+      const here = 1 + [...bot.others.values()].filter(near).length;
+      const taken = !!svc?.runs?.active('pq', want.key, bot.channel, bot);
+      if (svc?.crowdOn && (taken ? here >= 6 : here >= 12) && chance(0.4) && Date.now() - (this.ccAt || 0) > 3 * 60000) {
+        const to = svc.channels().filter((c) => c !== bot.channel && !svc.runs.active('pq', want.key, c, bot)).map((c) => ({ c, n: svc.crowdOn(info.recruit, c) })).sort((a, b) => a.n - b.n)[0];
+        const why = `${taken ? `the ${info.name} is taken` : 'too many waiting'} on channel ${bot.channel + 1} (${here} at its NPC)`;
+        if (to && to.n < svc.crowdOn(info.recruit, bot.channel) - 3) {
+          if (yield* this.toChannel(to.c, why, chance(0.5) ? pick([`${info.short} full here, cc`, `too many ppl for ${info.short.toLowerCase()} here`, `trying ch${to.c + 1} for ${info.short.toLowerCase()}`]) : null)) this.lastJCall = 0;
+          return;
+        }
+      }
+    }
     bot.setActivity(`looking for ${an(info.short)} party`);
     if (Date.now() - (this.lastJCall || 0) > rand(30, 70) * 1000) { this.lastJCall = Date.now(); bot.say(`J>${info.short}@@@@@@@@`); }
     for (let t = 0; t < 6 && !this.leader();) t += yield {};
@@ -478,9 +522,13 @@ export class Helper extends Orders(BossFighting(Shopping(Fighting(TownBrain)))) 
       // in a party: a party quest's stage when we are in one, a boss hunt's boss when it is here, else with the leader
       const pq = pqFor(this.map.id);
       if (pq) { yield* pq.run(this, lead); continue; }
+      // (its leader gone over to another channel - a quieter one, or where the boss is up -: over there too)
+      const away = () => { const l = this.leader(); return !!l && l.channel >= 0 && l.channel !== bot.channel; };
+      if (away() && (yield* this.toChannel(lead.channel, `with ${lead.name}, on channel ${lead.channel + 1}`))) continue;
       const j = this.bot.def.joinRun, hunt = j?.kind === 'boss' ? bossByKey(j.key) : null;
       if (hunt && this.bossHere(hunt)) { yield* this.fightBoss(hunt); continue; }
-      yield* this.follow(lead.name, { leader: true, close: 120, until: () => this.leader()?.name !== lead.name || !!pqFor(this.map.id) || (!!hunt && !!this.bossHere(hunt)) || this.leaderOffline() });
+      const wasAway = away();
+      yield* this.follow(lead.name, { leader: true, close: 120, until: () => this.leader()?.name !== lead.name || !!pqFor(this.map.id) || (!!hunt && !!this.bossHere(hunt)) || this.leaderOffline() || (!wasAway && away()) });
     }
   }
 
@@ -536,6 +584,8 @@ export class Merchant extends Orders(HiredMerchanting(ShopKeeping(Shopping(Fight
     const bot = this.bot;
     yield* this.wait(rand(2, 5));
     if (this.lifeCheck()) return;
+    // (the Free Market is busiest on channel 1: there, as players are, when it can change)
+    if (bot.channel !== 0) yield* this.toChannel(0, 'the Free Market is busiest on channel 1');
     // a shopkeeper: its shop in a room, for as long as it stays open
     if (this.permit()) {
       if (!isFm(this.map.id) || this.map.id === ENTRANCE) { bot.setActivity('going to the Free Market'); if (!(yield* this.travel(this.pickRoom()))) { yield* this.wait(10); return; } }

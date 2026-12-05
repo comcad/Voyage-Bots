@@ -20,6 +20,8 @@ const FM_ENTRANCE = 910000000;
 export const rand = (a, b) => a + Math.random() * (b - a);
 export const chance = (p) => Math.random() < p;
 export const pick = (list) => list[Math.floor(Math.random() * list.length)];
+/** How many can train on a map without getting in each other's way: about one to every five monster spawns, 3 to 10. */
+export const roomOn = (map) => Math.max(3, Math.min(10, Math.round((map?.mobSpawns?.length || 0) / 5)));
 
 export class Brain {
   constructor(bot) {
@@ -89,6 +91,8 @@ export class Brain {
         yield* this.wait(2);
       }
       if (this.map.id === target) return true;
+      // (the Free Market is busiest on channel 1: in there on that one, as players are, when it can change)
+      if (inFm(target) && this.bot.channel !== 0) yield* this.toChannel(0, 'the Free Market is busiest on channel 1');
       // (maps it keeps dying on: round them for a while, where there is another way)
       const shy = this.shyOf();
       for (let hops = 0; hops < 40 && this.map.id !== target; hops++) {
@@ -403,6 +407,75 @@ export class Brain {
 
   /** On a map with monsters, away from town and the market. */
   onField() { return !!this.map && !this.map.town && !inFm(this.map.id) && this.map.mobSpawns.length > 0 && this.map.returnMap !== this.map.id; }
+
+  // ---------------------------------------------------------------- channels
+  /**
+   * Whether it may change channel now, as a player could: in the game on a map (not dead, not aboard a ship, not on a
+   * party quest's maps), not in a trade, its shop or a chat, in a world with more than one channel.
+   */
+  canChangeChannel() {
+    const bot = this.bot;
+    return bot.state === 'online' && !!bot.ch && !!this.map && !!this.body && !this.body.dead && !AFLOAT.has(this.map.id) && !pqFor(this.map.id)
+      && !bot.trade?.room && !this.shopOpen && !this.conversing && (bot.service?.channelCount || 1) > 1;
+  }
+  /**
+   * To channel `ch` (0-based), as a player does through the channel window, saying `say` first when given: true once
+   * there. One the server turns down is not tried again for a few minutes.
+   */
+  *toChannel(ch, why, say = null, how = {}) {
+    const bot = this.bot;
+    if (ch === bot.channel) return true;
+    if (ch < 0 || ch >= (bot.service?.channelCount || 1) || Date.now() < (this.ccBlocked || 0) || !this.canChangeChannel()) return false;
+    bot.walker?.stop();
+    if (say) { this.speak(say, how); yield* this.wait(rand(1.5, 3)); }
+    bot.setActivity(`changing to channel ${ch + 1}`);
+    bot.log(`changing to channel ${ch + 1}: ${why}`);
+    yield* this.wait(rand(0.6, 1.5));
+    if (!this.canChangeChannel()) return false;
+    bot.service?.movingTo?.(this.map.id, ch);
+    let done = null;
+    bot.changeChannel(ch).then((ok) => { done = !!ok; }, () => { done = false; });
+    for (let t = 0; done === null && t < 20;) t += yield {};
+    if (!done) { this.ccBlocked = Date.now() + 5 * 60000; return false; }
+    this.ccAt = Date.now();
+    yield* this.wait(rand(1, 2));   // (the map coming up)
+    return bot.channel === ch;
+  }
+  /**
+   * The channel where a training map has room, when it is crowded on this one (more on it than it has room for):
+   * { c, n } with the fewest there, when that one has room or is well quieter; else null (staying is as good).
+   */
+  roomierChannel(mapId) {
+    const bot = this.bot, svc = bot.service, map = getMap(mapId);
+    if (!svc?.crowdOn || !map || (svc.channelCount || 1) < 2) return null;
+    const room = roomOn(map), on = this.map?.id === mapId;
+    const here = on ? Math.max(svc.crowdOn(mapId, bot.channel), bot.others.size + 1) : svc.crowdOn(mapId, bot.channel) + 1;
+    if (here <= room) return null;
+    const best = svc.channels().filter((c) => c !== bot.channel).map((c) => ({ c, n: svc.crowdOn(mapId, c) + 1 })).sort((a, b) => a.n - b.n)[0];
+    return best && (best.n <= room || best.n <= here - 3) ? { ...best, here, room } : null;
+  }
+  /** Whether a training map is full on every channel (no room on any). */
+  fullEverywhere(mapId) {
+    const svc = this.bot.service, map = getMap(mapId);
+    if (!svc?.crowdOn || !map) return false;
+    const room = roomOn(map), me = this.map?.id === mapId ? 0 : 1;
+    return svc.channels().every((c) => svc.crowdOn(mapId, c) + (c === this.bot.channel ? me : 1) > room);
+  }
+  /**
+   * Training on a map crowded on its channel: to a channel where it has room, as players change channel to find a
+   * quieter one (one of them now and then, not all at once). 'moved'; 'full' when the map is full on every channel
+   * (better trained somewhere else); else false. Not while with someone (a party, following someone, a run).
+   */
+  *spillOver() {
+    const bot = this.bot, map = this.map;
+    if (!map || !this.onField() || Date.now() - (this.ccAt || 0) < 4 * 60000) return false;
+    if (this.following || this.onJob || bot.def.joinRun || this.run || (bot.party?.members?.length || 0) > 1) return false;
+    if (!chance(0.35)) return false;
+    const to = this.roomierChannel(map.id);
+    if (!to) return bot.others.size + 1 > roomOn(map) + 2 && this.fullEverywhere(map.id) && chance(0.4) ? 'full' : false;
+    const say = chance(0.3) ? pick(['too crowded', 'so many ppl here', 'cc', 'crowded lol', 'too many ppl, cc']) : null;
+    return (yield* this.toChannel(to.c, `${map.name} is crowded on channel ${bot.channel + 1} (${to.here} for room for ${to.room}; ${to.n - 1} on channel ${to.c + 1})`, say)) ? 'moved' : false;
+  }
   /**
    * Whether to take up another role, as a player's day goes (day.mjs). Where it is first: in the Free Market it is a
    * merchant, out on a hunting map a grinder. Then what it needs: a merchant with next to nothing to sell and few

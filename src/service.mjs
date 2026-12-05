@@ -80,6 +80,36 @@ export class BotService {
   /** How many bots are in the game, in every thread (against the settings' most). */
   onlineCount() { return this.hub ? Math.max(this.hub.online, this.online().length) : this.online().length; }
 
+  /**
+   * How many are on a map on a channel (0-based): the bots there, every thread's, and the people (not bots) the bots
+   * there see; and the bots of this thread that went there in the last few seconds, which the count may not have yet.
+   */
+  crowdOn(map, ch) {
+    let n;
+    if (this.hub?.crowd) n = this.hub.crowd.get(`${map}:${ch}`) || 0;
+    else {
+      let bots = 0, people = 0;
+      for (const b of this.bots.values()) {
+        if (b.state !== 'online' || b.map?.id !== map || b.channel !== ch) continue;
+        bots++;
+        let p = 0; for (const o of b.others.values()) if (!o.bot) p++;
+        people = Math.max(people, p);
+      }
+      n = bots + people;
+    }
+    const now = Date.now();
+    for (const [k, list] of this.movedTo || []) {
+      const fresh = list.filter((t) => now - t < 6000);
+      if (fresh.length) this.movedTo.set(k, fresh); else this.movedTo.delete(k);
+      if (k === `${map}:${ch}`) n += fresh.length;
+    }
+    return n;
+  }
+  /** A bot of this thread on its way to a map on a channel (counted there at once: see crowdOn). */
+  movingTo(map, ch) { (this.movedTo ??= new Map()); const k = `${map}:${ch}`; this.movedTo.set(k, [...(this.movedTo.get(k) || []), Date.now()]); }
+  /** The world's channels (0-based), as the login server listed them. */
+  channels() { return Array.from({ length: Math.max(1, this.channelCount || 1) }, (_, i) => i); }
+
   // ---------------------------------------------------------------- for the page (thread/hub.mjs answers the same)
   need(id) { const b = this.bots.get(Number(id)); if (!b) throw new Error('no such bot'); return b; }
   hasBot(id) { return this.bots.has(Number(id)); }

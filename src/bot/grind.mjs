@@ -333,8 +333,14 @@ export const Fighting = (Base) => class extends Base {
   /** A stretch of training on this map: fight, loot, a rest now and then. */
   *session(sec) {
     const bot = this.bot;
-    let t = 0, restAt = rand(sec * 0.3, sec * 0.8), rested = !chance(0.35);
+    let t = 0, restAt = rand(sec * 0.3, sec * 0.8), rested = !chance(0.35), lookAt = rand(5, 30);
     while (t < sec) {
+      // (the map crowded on this channel: to one where it has room; full on all of them, somewhere else)
+      if (t >= lookAt) {
+        lookAt = t + rand(40, 70);
+        const s = yield* this.spillOver();
+        if (s === 'full') { bot.log(`${this.map.name} is crowded on every channel: training somewhere else`); return; }
+      }
       if (!rested && t > restAt) {
         rested = true;
         bot.setActivity('resting');
@@ -385,9 +391,14 @@ export class GrindBrain extends HiredMerchanting(Questing(Shopping(Fighting(Town
       const maps = trainingSpots(level, this.map.id, this.keepAway(), bot.def.fmFrom);
       // (nowhere to train from here: about where it is a while, until its day moves it on)
       if (!maps.length) { bot.setActivity('no map fits its level'); yield* this.idle(rand(60, 180)); continue; }
-      const here = maps.find((m) => m.id === this.map.id);
-      const spot = here && chance(0.7) ? here : pick(maps.slice(0, 6));
+      // (not one full on every channel, when there are others)
+      const open = maps.filter((m) => !this.fullEverywhere(m.id));
+      const here = open.find((m) => m.id === this.map.id);
+      const spot = here && chance(0.7) ? here : pick((open.length ? open : maps).slice(0, 6));
       if (spot.id !== this.map.id) {
+        // (crowded on this channel: over to one where it has room first, as players do before they set off)
+        const to = this.roomierChannel(spot.id);
+        if (to) yield* this.toChannel(to.c, `${spot.name} is crowded on channel ${bot.channel + 1} (${to.here - 1} there; ${to.n - 1} on channel ${to.c + 1})`);
         bot.setActivity(`going to ${spot.name}`);
         if (!(yield* this.travel(spot.id))) { yield* this.wait(10); continue; }
       }

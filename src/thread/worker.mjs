@@ -48,9 +48,11 @@ parentPort.on('message', async (m) => {
   }
 });
 
-// where its bots are, twice a second, for the main thread to tell which bot a person's line is for
+// where its bots are, twice a second, for the main thread to tell which bot a person's line is for (and how many
+// people, not bots, each one sees about it: how crowded its map is)
 setInterval(() => {
-  post({ t: 'where', bots: svc.online().filter((b) => b.body && b.map).map((b) => [b.id, b.map.id, b.channel, Math.round(b.body.x), Math.round(b.body.y), b.charId || 0]) });
+  const people = (b) => { let n = 0; for (const o of b.others.values()) if (!o.bot) n++; return n; };
+  post({ t: 'where', bots: svc.online().filter((b) => b.body && b.map).map((b) => [b.id, b.map.id, b.channel, Math.round(b.body.x), Math.round(b.body.y), b.charId || 0, people(b)]) });
 }, 500);
 
 svc.start();

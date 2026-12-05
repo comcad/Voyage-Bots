@@ -27,7 +27,7 @@ export class Hub {
     this.llm.apply();
     this.bots = new Map();   // id -> { def, sum }: its definition (as its thread last sent it), what the page shows
     for (const def of this.store.bots) this.bots.set(def.id, { def, sum: idle(def) });
-    this.where = new Map();  // id -> { map, ch, x, y, charId, at }: where each bot in the game stands
+    this.where = new Map();  // id -> { map, ch, x, y, charId, people, at }: where each bot in the game stands
     this.chatPicks = new Map(); this.convos = new Map(); this.saidAt = new Map();
     this.runClaims = new Map();  // "kind:key:channel" -> { botId, at }: whose run has a party quest's lobby or a boss
     this.workers = []; this.calls = new Map(); this.seq = 0; this.choices = []; this.stopped = 0;
@@ -58,8 +58,23 @@ export class Hub {
     // (a claim whose bot is out of the game, or hours old, is let go)
     const now = Date.now();
     for (const [k, c] of this.runClaims) if (now - c.at > 2 * 3600000 || this.bots.get(c.botId)?.sum.state === 'offline') this.runClaims.delete(k);
-    const m = { t: 'roster', names, charIds, online: this.onlineCount(), runs: [...this.runClaims].map(([k, c]) => [k, c.botId]) };
+    const m = { t: 'roster', names, charIds, online: this.onlineCount(), runs: [...this.runClaims].map(([k, c]) => [k, c.botId]), crowd: this.crowd(now) };
     for (const w of this.workers) w.postMessage(m);
+  }
+
+  /**
+   * How many are on each map on each channel: the bots there (every thread's), and the people (not bots) the bots
+   * there see. [["map:channel", n]]
+   */
+  crowd(now) {
+    const at = new Map();
+    for (const [id, w] of this.where) {
+      if (now - w.at > 5000 || this.bots.get(id)?.sum.state !== 'online') continue;
+      const k = `${w.map}:${w.ch}`, c = at.get(k) || { bots: 0, people: 0 };
+      c.bots++; c.people = Math.max(c.people, w.people || 0);
+      at.set(k, c);
+    }
+    return [...at].map(([k, c]) => [k, c.bots + c.people]);
   }
 
   /** A message from a thread. */
@@ -74,7 +89,7 @@ export class Hub {
         break;
       case 'defs': for (const d of m.defs) this.keep(d); this.store.save(); break;
       case 'forget': this.drop(m.id); break;
-      case 'where': { const now = Date.now(); for (const [id, map, ch, x, y, charId] of m.bots) this.where.set(id, { map, ch, x, y, charId, at: now }); break; }
+      case 'where': { const now = Date.now(); for (const [id, map, ch, x, y, charId, people] of m.bots) this.where.set(id, { map, ch, x, y, charId, people: people || 0, at: now }); break; }
       case 'ask': w.postMessage({ t: 'answer', id: m.id, value: m.q === 'listener' ? this.listenerFor(m.data) : m.q === 'claim' ? this.claimLine(m.data.key, m.data.botId) : m.q === 'runClaim' ? this.claimRun(m.data) : null }); break;
       case 'runRelease': { const k = `${m.kind}:${m.key}:${m.channel}`; if (this.runClaims.get(k)?.botId === m.botId) this.runClaims.delete(k); break; }
       case 'talking': this.talkingWith(m.name, m.botId); break;

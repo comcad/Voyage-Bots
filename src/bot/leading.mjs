@@ -164,17 +164,53 @@ export const Leading = (Base) => class extends Base {
     return true;
   }
 
+  // ---------------------------------------------------------------- another channel
+  /**
+   * A channel (0-based) where a party quest or a boss isn't taken, or null: for a party quest the one with the fewest
+   * at its recruiting spot, for a boss the one where it may be up soonest.
+   */
+  freeChannel(kind, key) {
+    const bot = this.bot, svc = bot.service;
+    if (!svc?.channels || (svc.channelCount || 1) < 2) return null;
+    const free = svc.channels().filter((c) => c !== bot.channel && !svc.runs.active(kind, key, c, bot));
+    if (!free.length) return null;
+    if (kind === 'pq') { const info = pqByKey(key)?.info; return free.sort((a, b) => svc.crowdOn(info.recruit, a) - svc.crowdOn(info.recruit, b))[0]; }
+    const boss = bossByKey(key), soonest = (c) => Math.min(...boss.maps.map((m) => svc.bosses.nextUpOn(boss, m, c)));
+    return free.sort((a, b) => soonest(a) - soonest(b))[0];
+  }
+  /**
+   * Over to channel `ch` for a run, its claims moved there with it (the one on this channel let go, the new one taken
+   * first come): true once there with it. `say` tells the ones about (a party's members, those waiting at the NPC).
+   */
+  *runOnChannel(kind, key, ch, why, say, how = {}) {
+    const bot = this.bot, svc = bot.service, was = bot.channel;
+    if (!(yield* this.toChannel(ch, why, say, how))) return false;
+    svc.runs.unclaim(bot, { across: false });
+    svc.hub?.releaseRun?.(kind, key, was, bot.id);
+    if (svc.runs.active(kind, key, bot.channel, bot) || !(yield* svc.runs.claimAcross(bot, kind, key))) return false;
+    svc.runs.claim(bot, kind, key);
+    if (this.run) this.run.channel = bot.channel;
+    return true;
+  }
+
   // ---------------------------------------------------------------- a party quest
   /** Gets a party quest up and takes the party through it. { ok, reached, why }. */
   *leadPq(key) {
     const bot = this.bot, svc = bot.service, pq = pqByKey(key), info = pq?.info, level = bot.stats.level || 1;
     if (!info?.recruit || !pq.lead) return { ok: false, why: `no party quest "${key}"` };
     if (level < info.levels[0] || level > info.levels[1]) return { ok: false, why: `level ${level} is not ${info.levels[0]}-${info.levels[1]}` };
-    if (svc.runs.active('pq', key, bot.channel, bot)) return { ok: false, why: 'another party is getting one up' };
-    if (!(yield* svc.runs.claimAcross(bot, 'pq', key))) return { ok: false, why: 'another party is getting one up' };
+    const taken = svc.runs.active('pq', key, bot.channel, bot) || !(yield* svc.runs.claimAcross(bot, 'pq', key));
+    // (taken on this channel: one where it isn't, if any)
+    const other = taken ? this.freeChannel('pq', key) : null;
+    if (taken && other === null) return { ok: false, why: 'another party is getting one up on every channel' };
     if (this.needsShopping?.()) yield* this.restock();
     bot.setActivity(`off to get ${an(info.short)} up`);
     if (this.map.id !== info.recruit && !(yield* this.travel(info.recruit))) return { ok: false, why: `no way to ${mapName(info.recruit)}` };
+    // (at the quest's NPC, the ones waiting there told where it is getting one up, as a player would, and over it goes)
+    if (taken) {
+      const say = pick([`${info.short} taken on ch${bot.channel + 1}, getting one up on ch${other + 1}`, `${info.short} busy here, going ch${other + 1} for ${info.short}`, `cc to ch${other + 1} for ${info.short}, making a party there`]);
+      if (!(yield* this.runOnChannel('pq', key, other, `the ${info.name} is taken on channel ${bot.channel + 1}`, say))) return { ok: false, why: 'another party is getting one up' };
+    }
     const run = this.run = svc.runs.open(bot, svc.runs.spec('pq', key));
     if (!(yield* this.gather(run))) return { ok: false, why: 'not enough for a party' };
     // the quest's NPC starts it for the party
@@ -199,8 +235,12 @@ export const Leading = (Base) => class extends Base {
     const bot = this.bot, svc = bot.service, boss = bossByKey(key), level = bot.stats.level || 1;
     if (!boss) return { ok: false, why: `no boss "${key}"` };
     if (level < boss.levels[0] || level > boss.levels[1]) return { ok: false, why: `level ${level} is not ${boss.levels[0]}-${boss.levels[1]}` };
-    if (svc.runs.active('boss', key, bot.channel, bot)) return { ok: false, why: 'another party is after it' };
-    if (!(yield* svc.runs.claimAcross(bot, 'boss', key))) return { ok: false, why: 'another party is after it' };
+    if (svc.runs.active('boss', key, bot.channel, bot) || !(yield* svc.runs.claimAcross(bot, 'boss', key))) {
+      // (another party after it on this channel: over to one where nobody is, if any)
+      const other = this.freeChannel('boss', key);
+      if (other === null) return { ok: false, why: 'another party is after it on every channel' };
+      if (!(yield* this.runOnChannel('boss', key, other, `another party is after ${boss.name} on channel ${bot.channel + 1}`, null))) return { ok: false, why: 'another party is after it' };
+    }
     if (this.needsShopping?.()) yield* this.restock();
     const spec = svc.runs.spec('boss', key);
     bot.setActivity(`off to get ${an(boss.name)} hunt up`);
@@ -210,40 +250,50 @@ export const Leading = (Base) => class extends Base {
     if (!(yield* this.gather(run, { min: alone ? 0 : boss.party[0] - 1, most: 300, settle: 120 }))) return { ok: false, why: 'not enough for a party' };
     run.state = 'running'; run.startedAt = Date.now();
     if (bot.party?.members?.length > 1) this.speak(pick(['ok lets go', 'lets go', 'going now, follow me', 'ok omw']), { party: true });
-    // its maps, the one it may be up on soonest first
-    const maps = [...boss.maps].sort((a, b) => svc.bosses.nextUpOn(boss, a, bot.channel) - svc.bosses.nextUpOn(boss, b, bot.channel));
-    for (const map of maps) {
-      bot.setActivity(`going after ${boss.name}`);
-      if (this.map.id !== map && !(yield* this.travel(map))) continue;
-      yield* this.wait(rand(2.5, 4));
-      // the others catching up (a minute and a half at most), fighting what's about meanwhile; not the boss, which
-      // the party takes on together
-      for (let t = 0; t < 90 && this.partyHere() < (bot.party?.members?.length || 1) - 1;) {
-        bot.setActivity(`waiting for the party at ${mapName(map)}`);
-        const m = this.pickMob((q) => q.id !== boss.id && Math.abs(q.x - this.body.x) < 300 && Math.abs(q.y - this.body.y) < 100);
-        const t0 = this.body.now;
-        if (m) yield* this.fight(m, 6); else yield* this.wait(2);
-        t += (this.body.now - t0) / 1000 + 0.1;
+    // its maps, the one it may be up on soonest first; not up on any of them, another channel where it may be, the
+    // party told and coming along (a party's members keep to its leader's channel)
+    for (let round = 0; round < 2; round++) {
+      if (round) {
+        const other = this.freeChannel('boss', key);
+        if (other === null) break;
+        const party = bot.party?.members?.length > 1;
+        const say = party ? pick([`not up on ch${bot.channel + 1}, lets try ch${other + 1}`, `lets cc to ch${other + 1}`, `cc ch${other + 1}, maybe its up there`]) : null;
+        if (!(yield* this.runOnChannel('boss', key, other, `${boss.name} wasn't up on channel ${bot.channel + 1}`, say, { party }))) break;
       }
-      // one that comes back on its map's own: waited for a few minutes when it is nearly due
-      const due = svc.bosses.nextUpOn(boss, map, bot.channel) - Date.now();
-      if (!this.bossHere(boss) && boss.respawn && due < 4 * MIN) {
-        bot.setActivity(`waiting for ${boss.name}`);
-        for (let t = 0; t < due / 1000 + 60 && !this.bossHere(boss) && this.map.id === map;) {
-          const m = this.pickMob();
+      const maps = [...boss.maps].sort((a, b) => svc.bosses.nextUpOn(boss, a, bot.channel) - svc.bosses.nextUpOn(boss, b, bot.channel));
+      for (const map of maps) {
+        bot.setActivity(`going after ${boss.name}`);
+        if (this.map.id !== map && !(yield* this.travel(map))) continue;
+        yield* this.wait(rand(2.5, 4));
+        // the others catching up (a minute and a half at most), fighting what's about meanwhile; not the boss, which
+        // the party takes on together
+        for (let t = 0; t < 90 && this.partyHere() < (bot.party?.members?.length || 1) - 1;) {
+          bot.setActivity(`waiting for the party at ${mapName(map)}`);
+          const m = this.pickMob((q) => q.id !== boss.id && Math.abs(q.x - this.body.x) < 300 && Math.abs(q.y - this.body.y) < 100);
           const t0 = this.body.now;
-          if (m) { yield* this.fight(m, 10); yield* this.loot(); } else yield* this.wait(3);
+          if (m) yield* this.fight(m, 6); else yield* this.wait(2);
           t += (this.body.now - t0) / 1000 + 0.1;
         }
+        // one that comes back on its map's own: waited for a few minutes when it is nearly due
+        const due = svc.bosses.nextUpOn(boss, map, bot.channel) - Date.now();
+        if (!this.bossHere(boss) && boss.respawn && due < 4 * MIN) {
+          bot.setActivity(`waiting for ${boss.name}`);
+          for (let t = 0; t < due / 1000 + 60 && !this.bossHere(boss) && this.map.id === map;) {
+            const m = this.pickMob();
+            const t0 = this.body.now;
+            if (m) { yield* this.fight(m, 10); yield* this.loot(); } else yield* this.wait(3);
+            t += (this.body.now - t0) / 1000 + 0.1;
+          }
+        }
+        if (!this.bossHere(boss)) {
+          bot.log(`${boss.name} is not up on ${mapName(map)}`);
+          this.speak(pick([`${boss.name.toLowerCase()} not here`, 'not up :(', 'someone got it already', 'not spawned yet']), { party: bot.party?.members?.length > 1 });
+          continue;
+        }
+        this.speak(pick(['there it is', `${boss.name.toLowerCase()}!`, 'found it', 'here']), { party: bot.party?.members?.length > 1 });
+        const fell = yield* this.fightBoss(boss);
+        return { ok: fell, reached: boss.name, why: fell ? `${boss.name} down` : `${boss.name} not killed` };
       }
-      if (!this.bossHere(boss)) {
-        bot.log(`${boss.name} is not up on ${mapName(map)}`);
-        this.speak(pick([`${boss.name.toLowerCase()} not here`, 'not up :(', 'someone got it already', 'not spawned yet']), { party: bot.party?.members?.length > 1 });
-        continue;
-      }
-      this.speak(pick(['there it is', `${boss.name.toLowerCase()}!`, 'found it', 'here']), { party: bot.party?.members?.length > 1 });
-      const fell = yield* this.fightBoss(boss);
-      return { ok: fell, reached: boss.name, why: fell ? `${boss.name} down` : `${boss.name} not killed` };
     }
     return { ok: false, reached: null, why: `${boss.name} wasn't up` };
   }

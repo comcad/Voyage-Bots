@@ -75,6 +75,8 @@ export class Bot {
     const pause = (ms) => new Promise((r) => setTimeout(r, ms * (0.6 + Math.random())));
     try {
       let { ls, world } = await openLogin(this.def, pause);
+      // (how many channels the world has: where a bot may move to when one is crowded)
+      if (this.service && world.channels?.length) this.service.channelCount = world.channels.length;
       const list = await characterList(ls, world.id, channel);
       let me = list.chars.find((c) => c.stats.name === this.def.name);
       if (!me) {
@@ -195,7 +197,8 @@ export class Bot {
     if (map.town && this.def.town !== map.id) { this.def.town = map.id; this.def.townSince = Date.now(); this.def.stayFor = 20 + Math.random() * 40; }
     // a person takes a moment to load the map; the server ignores portals until it hears this
     setTimeout(() => { if (this.map === map) { this.ch?.mapLoaded(); this.loadedMap = map; } }, 300 + Math.random() * 700);
-    this.brain?.mapChanged?.(map);
+    // (the same map on another channel: the plan in hand goes on)
+    if (!(this.changingChannel && was === map.id)) this.brain?.mapChanged?.(map);
     this.service?.onBotChange?.(this);
     // a boss's map: whether it is up, noted once the map's monsters have shown up
     if (bossesOn(map.id).length) setTimeout(() => { if (this.map === map && this.state === 'online') this.lookForBoss(); }, 4000);
@@ -566,22 +569,27 @@ export class Bot {
     this.ch.innerPortal(p.pn, from, { x: to.x, y: to.y });
   }
 
-  /** Changes channel (0-based) as the game does: the server hands over the new channel's address. */
+  /** Changes channel (0-based) as the game does: the server hands over the new channel's address. True once there. */
   async changeChannel(index) {
-    if (!this.ch || index === this.channel) return;
+    if (!this.ch || index === this.channel) return false;
     this.body.flush();
     const addr = await new Promise((res) => { this.pendingChannel = res; this.ch.changeChannel(index); setTimeout(() => res(null), 8000); });
     this.pendingChannel = null;
-    if (!addr) { this.log('the channel change was refused', 'warn'); return; }
+    if (!addr) { this.log('the channel change was refused', 'warn'); return false; }
     const old = this.ch; old.h = {}; old.close();
     try {
+      this.changingChannel = true;
       const { ch, entered } = await enterChannel(addr.port, this.charId, this.handler);
       this.ch = ch;
       this.entered(entered);
       this.log(`changed to channel ${entered.channel + 1}`);
+      return true;
     } catch (e) {
       this.ch = null;
       this.stop(`lost the connection changing channel: ${e.message}`);
+      return false;
+    } finally {
+      this.changingChannel = false;
     }
   }
 }

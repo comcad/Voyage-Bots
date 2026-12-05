@@ -2,12 +2,12 @@
  * A character drawn standing, from the assets' own character art: the body, head, face and hair, then each item worn,
  * each placed by its anchor points (navel, neck, brow, hand) and layered by the game's z order (Base/zmap.img).
  */
+// (what failed to load, as before the page has signed in, is not kept: it is asked for again the next time)
 const json = new Map(), images = new Map();
-const getJson = (p) => { if (!json.has(p)) json.set(p, fetch('/assets/' + p).then((r) => (r.ok ? r.json() : null)).catch(() => null)); return json.get(p); };
-const getImage = (p) => {
-  if (!images.has(p)) images.set(p, new Promise((res) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = '/assets/Character/' + p; }));
-  return images.get(p);
-};
+const keepIfGot = (map, key, promise) => { map.set(key, promise); promise.then((v) => { if (!v) map.delete(key); }); return promise; };
+const getJson = (p) => json.get(p) || keepIfGot(json, p, fetch('/assets/' + p).then((r) => (r.ok ? r.json() : null)).catch(() => null));
+const getImage = (p) => images.get(p) || keepIfGot(images, p, new Promise((res) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = '/assets/Character/' + p; }));
+const drawing = new WeakMap();   // canvas -> the number of its newest drawing
 const pad8 = (n) => String(n).padStart(8, '0');
 
 /** The folder an item's art is in, by its kind. */
@@ -52,6 +52,9 @@ async function zmap() {
 
 /** look: { skin, face, hair, items: [ids] }. Draws on `canvas`, the feet at its bottom middle. */
 export async function drawAvatar(canvas, look) {
+  // (an older drawing still loading when a newer one starts is dropped: it would paint over the newer look)
+  const mine = (drawing.get(canvas) || 0) + 1;
+  drawing.set(canvas, mine);
   const z = await zmap();
   const skin = Number(look.skin) || 0;
   const items = (look.items || []).map(Number).filter((id) => folderOf(id));
@@ -101,6 +104,7 @@ export async function drawAvatar(canvas, look) {
   }
   placed.sort((a, b) => (z.get(a.z) || 0) - (z.get(b.z) || 0));
   const pics = await Promise.all(placed.map((p) => getImage(p._canvas)));
+  if (drawing.get(canvas) !== mine) return;
   const ctx = canvas.getContext('2d');
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.imageSmoothingEnabled = false;

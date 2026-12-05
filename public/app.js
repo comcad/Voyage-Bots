@@ -45,9 +45,10 @@ function lookOptions() {
   const g = $('c-gender').value === '1' ? 1 : 0, o = options.looks[g];
   const keep = (sel) => sel.value;
   const set = (id, list, label = (x) => String(x)) => { const v = keep($(id)); fillSelect($(id), list, label); if (list.map(String).includes(v)) $(id).value = v; };
-  set('c-face', o.faces); set('c-hair', o.hairs); set('c-haircolor', o.hairColors, (c) => ['black', 'red', 'orange', 'blonde', 'green', 'blue', 'purple', 'brown'][c] || c);
+  const named = (id) => options.lookNames?.[id] || String(id);
+  set('c-face', o.faces, named); set('c-hair', o.hairs, named); set('c-haircolor', o.hairColors, (c) => ['black', 'red', 'orange', 'blonde', 'green', 'blue', 'purple', 'brown'][c] || c);
   set('c-skin', o.skins, (s) => ['light', 'tanned', 'dark', 'pale', 'blue', 'green', '', '', '', 'white'][s] || s);
-  set('c-top', o.tops); set('c-bottom', o.bottoms); set('c-shoes', o.shoes); set('c-weapon', o.weapons);
+  set('c-top', o.tops, named); set('c-bottom', o.bottoms, named); set('c-shoes', o.shoes, named); set('c-weapon', o.weapons, named);
 }
 function randomLook() { for (const id of ['c-face', 'c-hair', 'c-haircolor', 'c-skin', 'c-top', 'c-bottom', 'c-shoes', 'c-weapon']) { const s = $(id); s.selectedIndex = Math.floor(Math.random() * s.options.length); } preview(); }
 function lookNow() {

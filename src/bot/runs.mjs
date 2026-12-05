@@ -17,6 +17,8 @@ import { itemName } from '../world/items.mjs';
 import { writeWhole } from '../files.mjs';
 
 const MIN = 60000;
+/** How many bots (of this thread) stand at one party quest's NPC calling J> of their own accord, at most. */
+const SEEKERS = 3;
 /**
  * On an order from the page, on something it agreed to in chat (going somewhere, tagging along, training), or off for
  * its next job: left alone.
@@ -176,10 +178,13 @@ export class RunBoard {
    * Asks bots along until the run has `want` of them: each one asked weighs it (a helper waiting for a party always
    * goes; one out hunting or about town, often enough). Those who say yes are on their way. Returns how many said yes.
    */
-  /** A party quest of its level for a bot to go looking for (one whose levels it is in), or null. */
+  /**
+   * A party quest of its level for a bot to go looking for (one whose levels it is in, and not already crowded with
+   * others looking: a few at its NPC at a time), or null.
+   */
   pqToSeek(bot) {
     const lv = bot.stats.level || bot.def.level || 1;
-    const fits = allPqs().filter((q) => lv >= q.info.levels[0] && lv <= q.info.levels[1]);
+    const fits = allPqs().filter((q) => lv >= q.info.levels[0] && lv <= q.info.levels[1] && this.seekers(q.info.key, bot.channel).length < SEEKERS);
     return fits.length ? fits[Math.floor(Math.random() * fits.length)].info.key : null;
   }
   /**

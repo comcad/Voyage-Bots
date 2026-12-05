@@ -354,7 +354,7 @@ export class JobSeeker extends Townsperson {
       if (m) { const t0 = b.now; yield* this.fight(m, 15); if (b.now === t0) yield* this.wait(rand(0.5, 1)); }
       else yield* this.waitFor(1);
     }
-    if (bot.count(CHARM) > 0) { bot.log('beat the clone and has the Black Charm'); bot.say?.(pick(['beat my clone!', 'clone down', 'that clone was tough'])); }
+    if (bot.count(CHARM) > 0) bot.log('beat the clone and has the Black Charm');
     // (out when the room's time is up)
     bot.setActivity('waiting to be let out of the clone\'s room');
     for (let s = 0; s < 1260 && (this.map.id === t.inner || this.map.id === t.entry) && bot.state === 'online'; ) s += yield* this.waitFor(2);
@@ -463,7 +463,7 @@ export class JobSeeker extends Townsperson {
     return bot.count(itemId) >= n;
   }
 
-  /** The new job taken: noted, a word now and then, its points spent and its gear looked over for it. */
+  /** The new job taken: noted, its points spent and its gear looked over for it. */
   became(step) {
     const bot = this.bot, d = bot.def, name = jobName(step.job);
     d.job = step.job; d.cls = classOf(step.job);
@@ -471,7 +471,6 @@ export class JobSeeker extends Townsperson {
     bot.log(`became ${an(name)} at level ${bot.stats.level}`);
     bot.service?.store?.save?.();
     bot.service?.onBotChange?.(bot);
-    if (chance(0.6)) setTimeout(() => bot.state === 'online' && bot.say(pick([`im ${an(name.toLowerCase())} now!!`, `${name.toLowerCase()} finally :D`, 'job advanced!', `yay ${name.toLowerCase()}`, 'finally got my job'])), 3000 + Math.random() * 4000);
     bot.growth?.soon(1500);
     bot.wardrobe?.soon(3000);
   }

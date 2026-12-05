@@ -90,7 +90,7 @@ export class Islander extends Townsperson {
     if (onMapleIsland(this.map.id)) { bot.log("Shanks didn't take it on the ship", 'warn'); yield* this.wait(rand(20, 40)); }
   }
 
-  /** Off the island: a word, what it carried over handed in, and its own role from here on. */
+  /** Off the island: what it carried over handed in, and its own role from here on. */
   *landed() {
     const bot = this.bot, d = bot.def;
     d.leftIsland = true;
@@ -99,7 +99,6 @@ export class Islander extends Townsperson {
     bot.log(`made it to Victoria Island${took !== null ? ` after ${took} min on Maple Island` : ''} (level ${bot.stats.level || '?'})`);
     bot.service?.store?.save?.();
     yield* this.wait(rand(2, 5));
-    if (chance(0.5)) bot.say(pick(['finally victoria :D', 'woo victoria island', 'omg its so big here', 'made it!!', 'bye maple island']));
     // (a quest given on the island and handed in here: Biggs's word for Olaf)
     this.badQuests = new Set();
     const carried = botQuests().filter((q) => bot.quests?.[q.id]?.status === 1 && this.islandQuest(q) && !q.end.maps.some(onMapleIsland));

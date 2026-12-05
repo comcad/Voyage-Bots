@@ -368,10 +368,11 @@ export class Helper extends Orders(BossFighting(Shopping(Fighting(TownBrain)))) 
         // going along on a bots' run: to where the party meets, for the leader's invite
         const run = this.myRun();
         if (run) { yield* this.goToRun(run); continue; }
-        // wanting a party quest (asked along, or a helper by trade whose level one fits): at its NPC calling for a party
+        // wanting a party quest (asked along, or a helper now, by trade or for a stint, whose level one fits): at its
+        // NPC calling for a party
         const d = bot.def, svc = bot.service;
         if (!this.seeking() && d.lookingFor) this.stopSeeking(d.lookingFor.until <= Date.now() ? 'nobody asked it along' : null);
-        if (!this.seeking() && (d.baseRole || d.role) === 'helper' && svc?.runs && Date.now() - (d.lastLook || 0) > (this.lookGap ??= rand(8, 20)) * 60000 && Date.now() - (d.lastRun || 0) > 20 * 60000) {
+        if (!this.seeking() && svc?.runs && Date.now() - (d.lastLook || 0) > (this.lookGap ??= rand(8, 20)) * 60000 && Date.now() - (d.lastRun || 0) > 20 * 60000) {
           this.lookGap = null;
           const key = svc.runs.pqToSeek(bot);
           if (key) svc.runs.seek(bot, key, rand(25, 45));

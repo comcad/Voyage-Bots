@@ -31,6 +31,11 @@ const GATES = [
   { name: 'the platform usher', at: 200000100, npc: 2012006, pick: /leafre/i, to: 200000130 },
   { name: 'Jeff', at: 211040200, npc: 2030000, to: 211040300, level: 50 },
 ];
+/**
+ * Aboard: the ships' waiting rooms, decks and cabins (Ellinia and Orbis boats, Orbis and Leafre cabins), where one is
+ * carried on until the ride ends: no way out on foot.
+ */
+const AFLOAT = new Set([101000301, 200090010, 200090011, 200000112, 200090000, 200090001, 200000132, 240000111, 200090200, 200090210]);
 /** Each way over: a ship (a ticket bought where it is sold; aboard where it leaves, on foot or by a gate) or a gate. */
 const HOPS = [...LEGS.map((l) => ({ ship: l, from: [l.seller[0]], board: l.board[0], to: l.to })), ...GATES.map((g) => ({ gate: g, from: [g.at], to: g.to, level: g.level }))];
 
@@ -90,6 +95,8 @@ export class JobSeeker extends Townsperson {
 
   /** To a map (true once there): on foot, or by ship when it is over the sea. */
   *goTo(m) {
+    // (aboard, as after coming back into the game in a waiting room or on a deck: carried on until it lands)
+    for (let t = 0; AFLOAT.has(this.map.id) && this.map.id !== m && t < 1500 && this.bot.state === 'online';) { this.bot.setActivity('on the ship'); t += yield* this.waitFor(2); }
     if (this.map.id === m) return true;
     const avoid = this.keepAway?.() || this.settings.keepOut || [];
     const can = (a, b) => a === b || !!routeBetween(a, b, avoid);

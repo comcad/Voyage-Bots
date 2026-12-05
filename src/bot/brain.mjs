@@ -10,7 +10,7 @@ import { voyage, canWalk, gateTo, AFLOAT } from '../world/ships.mjs';
 import { mobKind } from '../world/mobs.mjs';
 import { line, answer, asks, proposes, typingDelay, nameIn, TALK_X } from './chat.mjs';
 import { stockValue } from './market.mjs';
-import { nextRole, stintFor, WHY, marketFull } from './day.mjs';
+import { nextRole, stintFor, WHY } from './day.mjs';
 import { routeBetween, inFm, portalIndex } from '../world/route.mjs';
 import { pqFor } from '../pq/index.mjs';
 import { an } from './runs.mjs';
@@ -510,18 +510,13 @@ export class Brain {
     if (role === 'merchant' && Date.now() - (d.roleSince || 0) > 5 * 60000) {
       if (value < 20000 && meso < 50000) return to('grinder', rand(45, 90), 'nothing left to sell and short of mesos: out to hunt and quest');
       if (value < 15000 && base !== 'merchant') return next('sold what it had');
-      // (the market crowded past its share: one there only for a while moves on after a quarter of an hour)
-      if (base !== 'merchant' && Date.now() - (d.roleSince || 0) > 15 * 60000 && marketFull(bot)) return next('the market is crowded: something else for a while');
     } else if (role === 'helper') {
       if (meso < 5000 && (bot.combat?.potionCount?.() ?? 99) < 20) return to('grinder', rand(30, 60), 'broke and out of potions: hunting for a while');
       // (a helper only for a bots' run: on to something else once that is over)
       if (base !== 'helper') return next('back from the party');
     } else {
-      // (back to the market with things to sell: not straight after leaving it - a merchant at heart half an hour on,
-      // anyone else an hour and a half -, and not while it has its share of the bots)
-      const away = Date.now() - (d.leftMarket || 0);
-      if (base === 'merchant' && value >= 100000 && away > 30 * 60000 && !marketFull(bot)) return to('merchant', 0, 'back to the market with things to sell');
-      if (value >= 150000 && away > 90 * 60000 && chance(0.5) && !marketFull(bot)) return to('merchant', rand(20, 40), 'a bag of things worth selling: off to the Free Market');
+      if (base === 'merchant' && value >= 100000) return to('merchant', 0, 'back to the market with things to sell');
+      if (value >= 150000 && chance(0.5)) return to('merchant', rand(20, 40), 'a bag of things worth selling: off to the Free Market');
     }
     // the stint over: something else for a while
     if (Date.now() > d.roleUntil && next()) return true;

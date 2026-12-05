@@ -29,6 +29,7 @@ export class Hub {
     for (const def of this.store.bots) this.bots.set(def.id, { def, sum: idle(def) });
     this.where = new Map();  // id -> { map, ch, x, y, charId, at }: where each bot in the game stands
     this.chatPicks = new Map(); this.convos = new Map(); this.saidAt = new Map();
+    this.runClaims = new Map();  // "kind:key:channel" -> { botId, at }: whose run has a party quest's lobby or a boss
     this.workers = []; this.calls = new Map(); this.seq = 0; this.choices = []; this.stopped = 0;
   }
 
@@ -54,7 +55,10 @@ export class Hub {
   roster() {
     const names = [], charIds = [];
     for (const { def } of this.bots.values()) { names.push(String(def.name).toLowerCase()); if (def.charId) charIds.push(def.charId); }
-    const m = { t: 'roster', names, charIds, online: this.onlineCount() };
+    // (a claim whose bot is out of the game, or hours old, is let go)
+    const now = Date.now();
+    for (const [k, c] of this.runClaims) if (now - c.at > 2 * 3600000 || this.bots.get(c.botId)?.sum.state === 'offline') this.runClaims.delete(k);
+    const m = { t: 'roster', names, charIds, online: this.onlineCount(), runs: [...this.runClaims].map(([k, c]) => [k, c.botId]) };
     for (const w of this.workers) w.postMessage(m);
   }
 
@@ -71,7 +75,8 @@ export class Hub {
       case 'defs': for (const d of m.defs) this.keep(d); this.store.save(); break;
       case 'forget': this.drop(m.id); break;
       case 'where': { const now = Date.now(); for (const [id, map, ch, x, y, charId] of m.bots) this.where.set(id, { map, ch, x, y, charId, at: now }); break; }
-      case 'ask': w.postMessage({ t: 'answer', id: m.id, value: m.q === 'listener' ? this.listenerFor(m.data) : m.q === 'claim' ? this.claimLine(m.data.key, m.data.botId) : null }); break;
+      case 'ask': w.postMessage({ t: 'answer', id: m.id, value: m.q === 'listener' ? this.listenerFor(m.data) : m.q === 'claim' ? this.claimLine(m.data.key, m.data.botId) : m.q === 'runClaim' ? this.claimRun(m.data) : null }); break;
+      case 'runRelease': { const k = `${m.kind}:${m.key}:${m.channel}`; if (this.runClaims.get(k)?.botId === m.botId) this.runClaims.delete(k); break; }
       case 'talking': this.talkingWith(m.name, m.botId); break;
       case 'reply': { const c = this.calls.get(m.id); if (c) { this.calls.delete(m.id); if (m.ok) c.resolve(m.value); else c.reject(new Error(m.error)); } break; }
       case 'stopped': this.stopped++; break;
@@ -207,6 +212,13 @@ export class Hub {
     const chatting = (id) => now - (this.saidAt.get(`${q.channel}:${q.map}:${id}`) || 0) < 30000;
     for (const o of q.people || []) if (near(o.x, o.y) && dist(o.x, o.y) < bd && chatting(o.id)) return null;
     return best.id;
+  }
+  /** A run's claim on a party quest's lobby or a boss on a channel, first come (see HubClient.claimRun). */
+  claimRun({ kind, key, channel, botId }) {
+    const k = `${kind}:${key}:${channel}`, c = this.runClaims.get(k);
+    if (c && c.botId !== botId && Date.now() - c.at < 2 * 3600000 && this.bots.get(c.botId)?.sum.state !== 'offline') return false;
+    this.runClaims.set(k, { botId, at: Date.now() });
+    return true;
   }
   claimLine(key, botId) {
     const now = Date.now(), kept = this.chatPicks.get(key);

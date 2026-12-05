@@ -10,6 +10,7 @@ export class HubClient {
     this.names = new Set();     // every bot's name, lowercase
     this.charIds = new Set();   // every bot's character id
     this.online = 0;            // bots in the game, in all the threads
+    this.runClaims = new Map(); // "kind:key:channel" -> the bot (id) whose run has it, any thread's (as of the last roster)
     this.seq = 0;
     this.waiting = new Map();   // question id -> its answer's resolve
   }
@@ -24,7 +25,14 @@ export class HubClient {
     });
   }
   answered(m) { const fn = this.waiting.get(m.id); if (fn) { this.waiting.delete(m.id); fn(m.value); } }
-  roster(m) { this.names = new Set(m.names); this.charIds = new Set(m.charIds); this.online = m.online; }
+  roster(m) { this.names = new Set(m.names); this.charIds = new Set(m.charIds); this.online = m.online; this.runClaims = new Map(m.runs || []); }
+
+  /**
+   * A party quest's lobby or a field boss on a channel is one for the whole server: a bot's run claims it here, first
+   * come (true: it has it, or had it already). Released when the run is over.
+   */
+  async claimRun(kind, key, channel, botId) { const v = await this.ask('runClaim', { kind, key, channel, botId }); return v === null ? false : v; }
+  releaseRun(kind, key, channel, botId) { this.port.postMessage({ t: 'runRelease', kind, key, channel, botId }); }
 
   /** Which bot (id) a line a person said near `heard` (a bot of this thread that heard it) is for, or null. */
   listenerFor(heard, speakerId, speaker, text) {

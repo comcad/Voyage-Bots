@@ -11,7 +11,7 @@ import { findItem, itemInfo, itemName } from '../world/items.mjs';
 import { valueOf } from '../world/prices.mjs';
 import { answer } from './chat.mjs';
 import { notePrice } from '../world/prices.mjs';
-import { noteBought, noteSold, wouldWant, spare, priceWords } from './market.mjs';
+import { noteBought, noteSold, wouldWant, spare, priceWords, good } from './market.mjs';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const later = (ms, fn) => setTimeout(fn, ms);
@@ -35,6 +35,10 @@ export function parseSide(words, ids = null) {
 }
 const words = (side) => [side.meso ? `${side.meso} mesos` : '', ...side.items.map((i) => `${i.qty} ${itemName(i.id)}`)].filter(Boolean).join(', ') || 'nothing';
 const pickOne = (list) => list[Math.floor(Math.random() * list.length)];
+/** A side in a player's words: "Gun ATT 10%", "20 Red Potion", "50k". */
+const brief = (side) => [...side.items.map((i) => `${i.qty > 1 ? `${i.qty} ` : ''}${good(i.id)?.ad || itemName(i.id)}`), side.meso ? priceWords(side.meso) : ''].filter(Boolean).join(' + ') || 'nothing';
+/** A deal in a player's words, what it gives first: "Gun ATT 10% for 50k". */
+export const dealWords = (deal) => `${brief(deal.give)} for ${brief(deal.get)}`;
 const GIFT = /^\s*(nothing|none|free|gift|a gift)\s*$/i;
 /** What a side is worth at what things go for. */
 const worthOf = (side) => side.meso + side.items.reduce((s, i) => s + i.qty * valueOf(i.id), 0);
@@ -126,6 +130,7 @@ export class TradeDesk {
     if (!r) return;
     if (e.kind === 'partner') { r.partner = e.name; r.waiting = false; this.joined(); }
     else if (e.kind === 'item' && e.side === 1) { r.theirs.items.push({ id: e.item.id, qty: e.item.qty || 1 }); this.check(); }
+    else if (e.kind === 'item' && e.side === 0) this.placed(e.item);
     else if (e.kind === 'meso' && e.side === 1) { r.theirs.meso = e.total; this.check(); }
     else if (e.kind === 'confirm') { r.theyConfirmed = true; this.check(); }
     else if (e.kind === 'chat') this.chatted(e.text);
@@ -143,6 +148,8 @@ export class TradeDesk {
         bot.wardrobe?.soon();
       }
       if (ok && this.deal?.name === r.partner) this.deal = null;
+      // (its bag's record was off: out and back in, which brings it the bag as the server has it)
+      if (this.resync) { this.resync = false; later(rand(4000, 8000), () => bot.state === 'online' && bot.service?.relog?.(bot.id)); }
       this.onEnd?.(ok);
       if (ok && Math.random() < 0.6) later(rand(1200, 3000), () => bot.state === 'online' && bot.say(['ty', 'thx!', 'ty :)', 'pleasure doing business'][Math.floor(Math.random() * 4)]));
       this.room = null;
@@ -172,7 +179,8 @@ export class TradeDesk {
     const bot = this.bot, r = this.room, deal = this.dealWith(r.partner);
     if (!deal || r.placing) return;
     r.placing = true;
-    if (Math.random() < 0.5) this.say(pickOne(['hi', 'hey', 'k sec', 'yo', 'hii']), 'hi');
+    // (what it is putting in and for what, so a deal it took the wrong way shows before anything changes hands)
+    this.say(Math.random() < 0.75 ? pickOne([dealWords(deal), `${dealWords(deal)} right?`, `hi, ${dealWords(deal)}`]) : pickOne(['hi', 'hey', 'k sec']), 'hi');
     // (nothing from them a while after its side is in: a nudge, once)
     later(rand(22000, 32000), () => {
       if (this.room !== r || r.confirmed) return;
@@ -200,6 +208,19 @@ export class TradeDesk {
       if (steps.length && Math.random() < 0.4) this.say(pickOne(['there', 'ur turn', 'ok put it in', 'k']), 'placed');
       this.check();
     });
+  }
+
+  /**
+   * What the server shows of its own side: something not in the deal (its record of its bag was off, and the slot held
+   * something else) and the trade is called off at once, and it logs back in afterwards to have its bag right.
+   */
+  placed(item) {
+    const r = this.room, deal = r && this.dealWith(r.partner);
+    if (!deal || deal.give.items.some((i) => i.id === item.id)) return;
+    this.bot.log(`put ${itemName(item.id)} in the trade window by mistake (the deal: ${words(deal.give)}): its bag's record was off`, 'warn');
+    this.say(pickOne(['oops wrong item sec', 'wait wrong thing lol', 'oops my bad, wrong item']), 'oops');
+    this.resync = true;
+    later(rand(700, 1400), () => { if (this.room === r) this.bot.ch?.tradeExit(); });
   }
 
   /** Whether what it wanted is in, and if so its confirm (after a look). */

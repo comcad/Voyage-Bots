@@ -13,6 +13,7 @@ import { Shopping } from './shop.mjs';
 import { isFm, fmPlace, FM_ROOMS, ENTRANCE } from './market.mjs';
 import { ShopKeeping } from './pshop.mjs';
 import { HiredMerchanting } from './hired.mjs';
+import { dealWords } from './trade.mjs';
 import { mapName } from '../world/maps.mjs';
 import { routeBetween } from '../world/route.mjs';
 import { townOf, townsFrom, trainingMaps, TOWNS } from '../world/training.mjs';
@@ -153,6 +154,8 @@ const Orders = (Base) => class extends Base {
       const back = { broke: ['oh wait i dont have that many mesos'], 'needs it': ['actually i need that, sorry', 'wait i still need those lol'], 'no use for it': ['nah i dont really need that', 'hmm nvm i dont need it'],
         'too cheap': ['hmm thats too cheap actually', 'nah worth more than that'], 'too dear': ['hmm too much for me', 'nah too expensive'], unclear: ['wait what do u want for it?', 'how much tho?'] };
       if (!r.ok) this.speak(pick(back[r.why] || ['oh wait i dont have that lol', 'hmm actually i dont have that', 'nvm i dont have it']));
+      // (the deal as it took it, in so many words: one it got wrong is put right before the window opens)
+      else if (bot.trade.deal) this.speak(pick([`so ${dealWords(bot.trade.deal)}`, `k ${dealWords(bot.trade.deal)}`, `${dealWords(bot.trade.deal)}, opening trade`]));
       return;
     }
     if (this.leader?.()) return;

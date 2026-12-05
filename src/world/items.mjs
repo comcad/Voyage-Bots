@@ -55,6 +55,13 @@ export function allItemNames() {
   add(readAsset('String/Cash.img.json'));
   add(readAsset('String/Etc.img.json')?.Etc);
   for (const cat of Object.values(readAsset('String/Eqp.img.json')?.Eqp || {})) add(cat);
+  // scrolls of one name told apart by their success rate, as players write them ("Scroll for Gun for ATT 60%"): the
+  // game's own names leave it to the description, so a 10% and a 60% would read the same in an ad or a deal
+  for (const [id, n] of names) {
+    if (id < 2040000 || id >= 2050000 || /%/.test(n)) continue;
+    const s = num(rawInfo(id).success);
+    if (s > 0 && s <= 100) names.set(id, `${n} ${s}%`);
+  }
   return names;
 }
 export function itemName(id) { return allItemNames().get(Number(id)) || `item ${id}`; }
@@ -65,13 +72,15 @@ export function itemName(id) { return allItemNames().get(Number(id)) || `item ${
  */
 const SHORT = { pot: 'potion', pots: 'potion', potions: 'potion', reds: 'red potion', red: 'red', oranges: 'orange potion', whites: 'white potion', blues: 'blue potion', elixirs: 'elixir', shells: 'shell', caps: 'cap', subis: 'subi', stars: 'subi', arrows: 'arrow' };
 export function findItem(words, ids = null) {
+  // (a success rate named, "60%": only a scroll of that rate; several of the same name: the first of `ids`)
+  const pct = /(\d+)\s*%/.exec(String(words))?.[1];
   const want = String(words).toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter((w) => w && !/^\d+$/.test(w) && !['the', 'a', 'of', 'some', 'my', 'ur', 'your', 'x'].includes(w))
     .flatMap((w) => (SHORT[w] ? SHORT[w].split(' ') : [w.replace(/s$/, '')]));
   if (!want.length) return null;
   let best = null;
   for (const id of ids ?? allItemNames().keys()) {
     const n = itemName(id).toLowerCase();
-    if (!want.every((w) => n.includes(w))) continue;
+    if (!want.every((w) => n.includes(w)) || (pct && !n.includes(`${pct}%`))) continue;
     if (!best || n.length < itemName(best).length) best = id;
   }
   return best;

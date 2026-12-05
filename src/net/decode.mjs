@@ -192,6 +192,13 @@ export function readSpawnPlayer(r) {
   p.look = readCharLook(r);
   r.int(); r.int(); p.chair = r.int();
   p.x = r.short(); p.y = r.short(); p.stance = r.ubyte(); p.fh = r.short();
+  // then its pets, its mount, and the box over it: a personal shop's (4: its object id and title)
+  try {
+    r.ubyte();
+    while (r.ubyte() === 1) { r.int(); r.string(); r.skip(8 + 2 + 2 + 1 + 2 + 1 + 1); }
+    r.skip(12);
+    if (r.available && r.ubyte() === 4) p.shop = { oid: r.int(), title: r.string() };
+  } catch { /* (what was read is kept) */ }
   return p;
 }
 

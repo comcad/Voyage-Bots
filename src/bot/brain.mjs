@@ -7,6 +7,7 @@
 import { navFor } from '../world/nav.mjs';
 import { routeBetween } from '../world/route.mjs';
 import { line, answer, asks, typingDelay, nameIn, TALK_X } from './chat.mjs';
+import { stockValue } from './market.mjs';
 
 export const rand = (a, b) => a + Math.random() * (b - a);
 export const chance = (p) => Math.random() < p;
@@ -192,6 +193,29 @@ export class Brain {
     if (out.do && out.do !== 'nothing' && !fromBot) setTimeout(() => { if (bot.state === 'online') this.act(out, from); }, typingDelay(out.line) + 800);
   }
 
+  /**
+   * Whether to take up another role for a while, as a player's day goes: a merchant with next to nothing to sell and
+   * few mesos goes out hunting; a hunter whose bag fills with things worth selling goes to the Free Market; a helper
+   * that's broke hunts a while; each back to its own role after. True when it switched (the plan in hand ends there).
+   */
+  lifeCheck() {
+    const bot = this.bot, d = bot.def, svc = bot.service;
+    if (!svc?.switchRole || d.manualRole) return false;
+    const base = d.baseRole || d.role, value = stockValue(bot), meso = bot.meso || 0, over = !!d.roleUntil && Date.now() > d.roleUntil;
+    const to = (role, minutes, why) => { svc.switchRole(bot, role, minutes, why); return true; };
+    if (d.role === 'merchant') {
+      if (base !== 'merchant' && (value < 15000 || over)) return to(base, 0, 'sold what it had');
+      if (value < 20000 && meso < 50000) return to('grinder', rand(45, 90), 'nothing left to sell and short of mesos: out to hunt and quest');
+    } else if (d.role === 'grinder') {
+      if (base === 'merchant' && (over || value >= 100000)) return to('merchant', 0, 'back to the market with things to sell');
+      if (base === 'helper' && (over || meso >= 30000)) return to('helper', 0, 'mesos enough again');
+      if (base !== 'merchant' && value >= 150000 && Math.random() < 0.5) return to('merchant', rand(20, 40), 'a bag of things worth selling: off to the Free Market');
+    } else if (d.role === 'helper') {
+      if (!this.leader?.() && meso < 5000 && (bot.combat?.potionCount?.() ?? 99) < 20) return to('grinder', rand(30, 60), 'broke and out of potions: hunting for a while');
+    }
+    return false;
+  }
+
   /** Whether it can stop what it is doing to talk with someone who walked up to it (a role's choice). */
   stopsToTalk() { return false; }
   /** Does what it agreed to in chat (roles that take orders do; see roles.mjs). */
@@ -289,6 +313,8 @@ export class Brain {
     if (name === 'npcShop') { this.shop = a[0]; return; }
     if (name === 'shopResult') { this.shopCode = a[0]; return; }
     if (name === 'questResult') { this.questAnswer = a[0]; return; }
+    if (name === 'pshop') { this.pshopEvent?.(a[0]); return; }
+    if (name === 'shopBox') { if (a[0].owner === bot.charId && !a[0].oid) this.shopOpen = false; return; }
     // (the last few kept to look back on; running counts of all of them and of the wrong answers, which a stage can need
     // more of than the list keeps)
     if (name === 'fieldEffect') { this.lastEffect = { mode: a[0], name: a[1], at: Date.now() }; this.effects = [...(this.effects || []).slice(-20), this.lastEffect]; this.effectCount = (this.effectCount || 0) + 1; if (/wrong/i.test(a[1])) this.wrongCount = (this.wrongCount || 0) + 1; return; }
@@ -299,6 +325,7 @@ export class Brain {
       if (who) {
         (bot.heardLines ??= []).push({ name: who.name, text: m.text, at: Date.now() });
         if (bot.heardLines.length > 20) bot.heardLines.shift();
+        bot.service?.heardAd?.(bot, m.id, m.text);
         this.heard(who.name, m.text, 'map', m.id);
       }
     } else if (name === 'whisper') {

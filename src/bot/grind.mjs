@@ -355,6 +355,7 @@ export class GrindBrain extends Questing(Shopping(Fighting(TownBrain))) {
       if (yield* this.travel(this.map.returnMap || bot.def.homeMap)) yield* this.idle(rand(20, 90));
     } else if (d?.kind === 'grind') this.remember(null);
     for (;;) {
+      if (this.lifeCheck()) return;
       // the store first when low on potions or ammunition, and a quest now and then when one fits
       if (this.needsShopping()) yield* this.restock();
       if (chance(0.45)) { const q = this.pickQuest(); if (q) { yield* this.doQuest(q); continue; } }

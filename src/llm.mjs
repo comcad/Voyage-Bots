@@ -32,6 +32,7 @@ const ROLE_WORDS = {
   townsperson: 'You spend your time around town: easygoing, happy to chat, and up for tagging along or going to train somewhere if someone asks and it suits your level.',
   helper: 'You are looking for a party to do party quests (Kerning, Ludibrium, Orbis) and gladly join whoever asks you to party.',
   grinder: 'You are busy training to level up; you chat while you train.',
+  merchant: 'You hang out in the Free Market buying and selling: you call out what you sell and want (S>item / B>item), haggle a little, and trade through the trade window when the price is right.',
 };
 
 /**
@@ -136,7 +137,7 @@ export class Llm {
       '',
       'Answer with JSON only: {"line": "your chat reply", "do": "nothing", "place": "", "give": "", "get": ""}',
       `"do" is what your line agrees to, and you will really do it right after: "follow" = go along with ${ctx.name} wherever they go; "go" = head to a place; "train" = go hunt monsters at a place ("place" empty: hunt together with ${ctx.name} wherever they go); "party" = join ${ctx.name}'s party (they invite you); "stay" = stop following and stay here; "trade" = a trade with ${ctx.name} through the trade window: "give" what you hand over ("20 red potion", "500 mesos"), "get" what you want for it ("1000 mesos", "nothing" for a gift); "nothing" = anything else. Only pick one your line says yes to.`,
-      `You carry: ${bot.trade?.carrying?.() || 'not much'}. Only offer what you carry; ask a fair price (a Red Potion is 50 mesos at the store, an Orange 160, a White 320); never give away much for nothing.`,
+      `You carry: ${bot.trade?.carrying?.() || 'not much'}. Only offer what you carry, at about what it goes for (a bit more when selling, less when buying); never give away much for nothing, and never promise mesos you don't have.`,
       '"place": the map named for "go" or "train", as they called it ("ellinia", "ant tunnel"), else "".',
       `You are level ${level}: turn down hunting spots far too strong or too weak for you.${level < 10 ? ' Under level 10 you cannot be in a party yet (the game won\'t let you), so say so if asked.' : ''}${never.length ? ` You never go to ${never.join(', ')}, nor anywhere you can only get to through it.` : ''}`,
     ].filter((l, i) => l || i > 0).join('\n');
@@ -151,7 +152,9 @@ export class Llm {
   /** A remark of the bot's own (an idle line), or null. */
   async remark(bot) {
     if (!this.cfg.enabled || !this.cfg.ambient || !this.allowed(bot)) return null;
-    return this.ask(bot, 'Say one short, natural thing a player might type in chat right now (about what you are doing, the map, or the game). Your line:');
+    const line = await this.ask(bot, `Say one short, natural thing a player might type in chat right now (about what you are doing, the map, or the game). Don't offer to sell or buy anything and don't write S>/B> ads (you carry: ${bot.trade?.carrying?.() || 'not much'}). Your line:`);
+    // (an ad or an offer of something it may not have: not said)
+    return line && !/\b[SB]\s*>|\bselling\b|\bbuying\b|\bwts\b|\bwtb\b/i.test(line) ? line : null;
   }
 
   async ask(bot, prompt) {

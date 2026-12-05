@@ -9,6 +9,8 @@ import { pqFor } from '../pq/index.mjs';
 import { findPlace } from '../world/places.mjs';
 import { Questing } from './questing.mjs';
 import { Shopping } from './shop.mjs';
+import { isFm, fmPlace, FM_ROOMS, ENTRANCE } from './market.mjs';
+import { ShopKeeping } from './pshop.mjs';
 import { mapName } from '../world/maps.mjs';
 import '../pq/kpq.mjs';
 import '../pq/lpq.mjs';
@@ -229,6 +231,7 @@ export class Helper extends Orders(Shopping(Fighting(TownBrain))) {
       const lead = this.leader();
       if (!lead) {
         // waiting to be asked: about town, as a townsperson does
+        if (this.lifeCheck()) return;
         // (stocked up while waiting: a party quest takes potions)
         if (this.needsShopping()) { yield* this.restock(); continue; }
         bot.setActivity('waiting for a party');
@@ -246,10 +249,76 @@ export class Helper extends Orders(Shopping(Fighting(TownBrain))) {
   }
 }
 
+/**
+ * A merchant: lives in the Free Market. Most stand about its Entrance calling out now and then what they sell and what
+ * they want ("S>Elixirs 2k ea@@@@@@"); the board matches one with another and they trade there, through the window;
+ * now and then one goes into a room to look through the shops. One with a store permit keeps a shop in a room instead
+ * (shops can't go up in the Entrance). It stops to talk when someone walks up.
+ */
+export class Merchant extends Orders(ShopKeeping(Shopping(Fighting(TownBrain)))) {
+  stopsToTalk() { return !this.meeting && !this.shopOpen && super.stopsToTalk(); }
+  /** A room for a shop, or to look through: where other merchants are, mostly the first few. */
+  pickRoom() {
+    const count = new Map();
+    for (const b of this.bot.service?.bots?.values?.() || []) if (b !== this.bot && b.state === 'online' && b.def.role === 'merchant' && isFm(b.map?.id ?? 0)) count.set(b.map.id, (count.get(b.map.id) || 0) + 1);
+    const rooms = FM_ROOMS.slice(0, 6).map((r) => ({ r, w: 1 + (count.get(r) || 0) * 2 }));
+    let x = Math.random() * rooms.reduce((s, o) => s + o.w, 0);
+    for (const o of rooms) if ((x -= o.w) <= 0) return o.r;
+    return rooms[0].r;
+  }
+  *main() {
+    const bot = this.bot;
+    yield* this.wait(rand(2, 5));
+    if (this.lifeCheck()) return;
+    // a shopkeeper: its shop in a room, for as long as it stays open
+    if (this.permit()) {
+      if (!isFm(this.map.id) || this.map.id === ENTRANCE) { bot.setActivity('going to the Free Market'); if (!(yield* this.travel(this.pickRoom()))) { yield* this.wait(10); return; } }
+      if (yield* this.keepShop()) return;
+    }
+    // the rest: the Entrance, calling out ads
+    if (this.map.id !== ENTRANCE) { bot.setActivity('going to the Free Market'); if (!(yield* this.travel(ENTRANCE))) { yield* this.wait(10); return; } }
+    const spot = this.randomSpot();
+    if (spot) yield* this.walk(spot.x, spot.y);
+    for (;;) {
+      if (this.lifeCheck()) return;
+      bot.setActivity('trading at the Free Market Entrance');
+      const line = bot.service?.market?.advertise(bot);
+      if (line) bot.say(line);
+      yield* this.idle(rand(30, 80) / this.busy);
+      if (chance(0.06)) yield* this.lookAround();
+      else if (chance(0.08)) { const s = this.randomSpot(); if (s) yield* this.walk(s.x, s.y); }
+    }
+  }
+  /** Into a room to look through its shops (and buy what it is after), then back to the Entrance. */
+  *lookAround() {
+    const bot = this.bot;
+    bot.setActivity('looking through the shops');
+    if (!(yield* this.travel(this.pickRoom()))) return;
+    for (let i = 0, n = 1 + Math.floor(Math.random() * 3); i < n; i++) if (!(yield* this.browseShops())) break;
+    yield* this.travel(ENTRANCE);
+    const s = this.randomSpot();
+    if (s) yield* this.walk(s.x, s.y);
+  }
+  /** Off to a seller's room for a deal the board made; the seller opens the window there. */
+  meetSeller(name, map) { this.switchTo(this.goMeet(name, map)); }
+  *goMeet(name, map) {
+    const bot = this.bot;
+    this.meeting = true;
+    try {
+      if (this.map.id !== map) { bot.setActivity(`going to ${fmPlace(map)} to buy`); if (!(yield* this.travel(map))) return; }
+      const o = [...bot.others.values()].find((p) => p.name === name);
+      if (o) { const s = this.spotNear(o.x + (Math.random() < 0.5 ? -70 : 70), o.y, 30); if (s) yield* this.walk(s.x, s.y, 12, 30); yield* this.face(o.x); }
+      bot.setActivity(`trading with ${name}`);
+      for (let t = 0; t < 120 && (bot.trade.room || bot.trade.dealWith(name)); ) t += yield {};
+    } finally { this.meeting = false; }
+  }
+}
+
 export function brainFor(bot) {
   switch (bot.def.role) {
     case 'helper': return new Helper(bot);
     case 'grinder': return new Grinder(bot);
+    case 'merchant': return new Merchant(bot);
     default: return new Townsperson(bot);
   }
 }

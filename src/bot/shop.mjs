@@ -5,6 +5,7 @@
  */
 import { itemInfo } from '../world/items.mjs';
 import { botQuests } from '../world/quests.mjs';
+import { notePrice } from '../world/prices.mjs';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -72,6 +73,7 @@ export const Shopping = (Base) => class extends Base {
     if (!this.shop) { bot.log('the store did not open', 'warn'); return false; }
     bot.setActivity('shopping');
     const rows = this.shop.rows, meso0 = bot.meso;
+    for (const r of rows) if (r.price > 0 && !r.unitPrice) notePrice(r.id, r.price, 'store');
     let sold = 0, bought = 0;
     yield* this.wait(rand(1, 2.5));   // (looking it over)
 

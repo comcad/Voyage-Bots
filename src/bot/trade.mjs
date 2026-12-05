@@ -6,7 +6,9 @@
  * as the server holds the bot busy until it is.
  */
 import { findItem, itemInfo, itemName } from '../world/items.mjs';
+import { valueOf } from '../world/prices.mjs';
 import { answer } from './chat.mjs';
+import { notePrice } from '../world/prices.mjs';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const later = (ms, fn) => setTimeout(fn, ms);
@@ -37,7 +39,7 @@ export class TradeDesk {
   carrying() {
     const bot = this.bot, counts = new Map();
     for (const tab of [2, 4]) for (const [slot, it] of Object.entries(bot.inventory?.[tab] || {})) if (it && Number(slot) > 0) counts.set(it.id, (counts.get(it.id) || 0) + (it.qty || 1));
-    const top = [...counts].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([id, n]) => `${n} ${itemName(id)}`);
+    const top = [...counts].sort((a, b) => b[1] * valueOf(b[0]) - a[1] * valueOf(a[0])).slice(0, 8).map(([id, n]) => `${n} ${itemName(id)} (goes for ~${valueOf(id)} each)`);
     return `${bot.meso || 0} mesos${top.length ? ', ' + top.join(', ') : ''}`;
   }
 
@@ -50,16 +52,31 @@ export class TradeDesk {
     for (const tab of [1, 2, 3, 4]) for (const [slot, it] of Object.entries(bot.inventory?.[tab] || {})) if (it && Number(slot) > 0) carried.add(it.id);
     const g = parseSide(give, [...carried]), w = parseSide(get);
     if (!g) return { ok: false, why: 'missing' };
-    for (const i of g.items) if (bot.count(i.id) < i.qty || itemInfo(i.id).tradeBlock || itemInfo(i.id).quest) return { ok: false, why: 'missing' };
-    if (g.meso > (bot.meso || 0)) return { ok: false, why: 'broke' };
-    this.deal = { name, give: g, get: w || { meso: 0, items: [] }, until: Date.now() + 180000 };
-    bot.log(`trade agreed with ${name}: gives ${words(g)} for ${words(this.deal.get)}`);
-    // they may open the window; if they don't soon, the bot does
-    later(rand(4000, 7000), () => {
-      if (this.room || this.deal?.name !== name || bot.state !== 'online') return;
+    return this.agreeParsed(name, g, w || { meso: 0, items: [] });
+  }
+
+  /**
+   * A deal as sides ({ meso, items: [{ id, qty }] }). `open`: the bot opens the window once they are on its map (they
+   * may open it first); `minutes`: how long the deal stands.
+   */
+  agreeParsed(name, give, get, { open = true, minutes = 3 } = {}) {
+    const bot = this.bot;
+    for (const i of give.items) if (bot.count(i.id) < i.qty || itemInfo(i.id).tradeBlock || itemInfo(i.id).quest) return { ok: false, why: 'missing' };
+    if (give.meso > (bot.meso || 0)) return { ok: false, why: 'broke' };
+    const deal = this.deal = { name, give, get, until: Date.now() + minutes * 60000 };
+    bot.log(`trade agreed with ${name}: gives ${words(give)} for ${words(get)}`);
+    if (!open) return { ok: true };
+    // they may open the window; if they don't soon (or once they get here), the bot does
+    const tryOpen = () => {
+      if (this.deal !== deal || Date.now() > deal.until || bot.state !== 'online') return;
+      if (this.room) return later(5000, tryOpen);
       const o = [...bot.others.values()].find((p) => p.name === name);
-      if (o) { this.room = { partner: name, me: 0, waiting: true, mine: false, theirs: { meso: 0, items: [] }, at: Date.now() }; bot.ch?.tradeStart(o.id); bot.log(`opened a trade with ${name}`); }
-    });
+      if (!o) return later(5000, tryOpen);
+      this.room = { partner: name, me: 0, waiting: true, mine: false, theirs: { meso: 0, items: [] }, at: Date.now() };
+      bot.ch?.tradeStart(o.id);
+      bot.log(`opened a trade with ${name}`);
+    };
+    later(rand(4000, 7000), tryOpen);
     return { ok: true };
   }
   dealWith(name) { return this.deal && this.deal.name === name && Date.now() < this.deal.until ? this.deal : null; }
@@ -80,7 +97,12 @@ export class TradeDesk {
     else if (e.kind === 'end') {
       const ok = e.result === 7;
       bot.log(ok ? `traded with ${r.partner}: gave ${words(this.deal?.give || { meso: 0, items: [] })}, got ${words(r.theirs)}` : `the trade with ${r.partner} ended (${e.result})`);
+      // (what it went for: one kind of item against mesos)
+      const gave = this.deal?.name === r.partner ? this.deal.give : null;
+      if (ok && gave && gave.items.length === 1 && !gave.meso && r.theirs.meso && !r.theirs.items.length) notePrice(gave.items[0].id, r.theirs.meso / gave.items[0].qty, 'trade');
+      if (ok && gave && gave.meso && !gave.items.length && r.theirs.items.length === 1) notePrice(r.theirs.items[0].id, gave.meso / r.theirs.items[0].qty, 'trade');
       if (ok && this.deal?.name === r.partner) this.deal = null;
+      this.onEnd?.(ok);
       if (ok && Math.random() < 0.6) later(rand(1200, 3000), () => bot.state === 'online' && bot.say(['ty', 'thx!', 'ty :)', 'pleasure doing business'][Math.floor(Math.random() * 4)]));
       this.room = null;
     }
@@ -91,7 +113,7 @@ export class TradeDesk {
     const bot = this.bot;
     const take = () => later(rand(1200, 2500), () => { if (bot.state === 'online' && !this.room) { this.room = { partner: name, me: 1, waiting: false, mine: false, theirs: { meso: 0, items: [] }, at: Date.now() }; bot.ch?.tradeAccept(serial); } });
     const no = () => later(rand(1500, 4000), () => { if (bot.state === 'online') { bot.ch?.tradeDecline(serial, 3); bot.log(`turned down ${name}'s trade`); } });
-    if (this.room) { bot.ch?.tradeDecline(serial, 3); return; }
+    if (this.room || bot.brain?.shopOpen || bot.brain?.pshopRoom) { bot.ch?.tradeDecline(serial, 3); return; }
     if (this.dealWith(name)) return take();
     if (bot.service?.isBotName?.(name) || !bot.service?.llm?.cfg?.enabled) return no();
     answer(bot, '(sends you a trade request)', { name, bot: bot.name, tradeInvite: true, near: true }).then((out) => {

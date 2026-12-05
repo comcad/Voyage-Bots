@@ -12,7 +12,7 @@ let index = null;   // map id -> [{ pn, tm, tn, x, y, pt }]
 /** The portal index: built from every map file the first time (a few seconds), then read from the cache. */
 export function portalIndex() {
   if (index) return index;
-  const file = path.join(config.data, 'cache', 'portals.json');
+  const file = path.join(config.data, 'cache', 'portals-2.json');
   try { index = new Map(JSON.parse(fs.readFileSync(file, 'utf8'))); return index; } catch { /* build it */ }
   index = new Map();
   const root = path.join(config.assets, 'Map', 'Map');
@@ -24,9 +24,15 @@ export function portalIndex() {
       const out = [];
       for (const [k, p] of Object.entries(data.portal || {})) {
         if (k.startsWith('_') || !p) continue;
-        const tm = Number(p.tm);
+        let tm = Number(p.tm);
+        // the Free Market's doors are scripts: a town's (market01 and on) into its Entrance; the Entrance's way out
+        // (market00) back to where you came in from, Henesys Market as far as a route is planned (it is planned again
+        // from wherever you come out)
+        const script = String(p.script || '');
+        if (tm === 999999999 && /^market(0[1-9]|[1-9]\d)$/.test(script)) tm = 910000000;
+        else if (tm === 999999999 && script === 'market00' && id === 910000000) tm = 100000100;
         if (tm === 999999999 || tm === id || !p.pn || Number(p.pt) === 0 || Number(p.pt) === 6) continue;
-        out.push({ pn: p.pn, tm, tn: p.tn || '', x: Number(p.x), y: Number(p.y), pt: Number(p.pt) });
+        out.push({ pn: p.pn, tm, tn: p.tn || '', x: Number(p.x), y: Number(p.y), pt: Number(p.pt), ...(script ? { script } : {}) });
       }
       index.set(id, out);
     }

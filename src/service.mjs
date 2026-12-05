@@ -12,6 +12,8 @@ import { brainFor } from './bot/roles.mjs';
 import { getMap } from './world/maps.mjs';
 import { Llm } from './llm.mjs';
 import { nameIn, TALK_X, TALK_Y } from './bot/chat.mjs';
+import { MarketBoard, GOODS, parseAd, isFm } from './bot/market.mjs';
+import { notePrice } from './world/prices.mjs';
 
 /** How often a bot steps (ms): where a real player is, as smoothly as a game's frames; elsewhere, slower. */
 const WATCHED_MS = 30, ALONE_MS = 80;
@@ -27,6 +29,7 @@ export class BotService {
     this.timer = null;
     this.llm = new Llm(this);
     this.llm.apply();
+    this.market = new MarketBoard(this);   // the Free Market's offers and wants
     this.chatPicks = new Map();   // a line said in a map's chat -> the bot it is for (worked out once, for every bot that hears it)
     this.convos = new Map();      // a person's name (lowercase) -> { id: the bot they are talking with, until }
   }
@@ -93,6 +96,33 @@ export class BotService {
     if (!best) return null;
     for (const o of heard.others.values()) if (!o.bot && o.id !== speakerId && near(o.x, o.y) && dist(o.x, o.y) < bd && this.chatting(heard, o.id, now)) return null;
     return best.id;
+  }
+
+  /**
+   * A bot taking up another role for a while (to earn, or to sell), and back to its own (`baseRole`) after: its brain
+   * changes at once, and what it was doing is left behind.
+   */
+  switchRole(bot, role, minutes, why) {
+    const d = bot.def;
+    d.baseRole ??= d.role;
+    if (d.role === role) return;
+    d.role = role;
+    d.roleUntil = role === d.baseRole ? 0 : Date.now() + minutes * 60000;
+    d.doing = null;
+    bot.log(role === d.baseRole ? `back to being a ${role}: ${why}` : `a ${role} for a while: ${why}`);
+    this.store.save();
+    if (bot.state === 'online') { bot.walker?.stop(); bot.brain = brainFor(bot); }
+    this.onBotChange(bot);
+  }
+
+  /** An ad heard in the Free Market (anyone's: "S>Elixirs 2k ea"): its price noted for the market's memory, once a line. */
+  heardAd(heard, speakerId, text) {
+    if (!isFm(heard.map?.id ?? 0)) return;
+    const key = `ad:${heard.channel}:${speakerId}:${text}`;
+    if (this.chatPicks.has(key)) return;
+    this.chatPicks.set(key, { id: null, at: Date.now() });
+    const ad = parseAd(text);
+    if (ad?.price) notePrice(ad.id, ad.price, 'ad');
   }
 
   /** The first bot to claim a line (by key) answers it; the others hearing it get false. */
@@ -163,12 +193,15 @@ export class BotService {
       name, gender, cls, level, job, accountName, accountId: acc.id,
       starter: starterLook(gender, spec.look || {}),
       personality: PERSONALITIES[spec.personality] ? spec.personality : 'friendly',
-      role: ['townsperson', 'grinder', 'helper'].includes(spec.role) ? spec.role : 'townsperson',
+      role: ['townsperson', 'grinder', 'helper', 'merchant'].includes(spec.role) ? spec.role : 'townsperson',
       homeMap, channel: Math.max(0, Number(spec.channel) || 0),
       helpWith: spec.helpWith || 'anyone',
     };
     // (helpers, and some of the others, wear the pieces that give jump: a party quest's climbs ask for it)
     def.setup = makeSetup({ cls, level, job, map: homeMap, potions: def.role === 'helper' ? 150 : 0, mobility: def.role === 'helper' || Math.random() < 0.3, gender });
+    // (a merchant starts like anyone of its level: what it sells it gets by playing and trading; it has a few
+    // things it is after)
+    if (def.role === 'merchant') def.wants = [...GOODS].sort(() => Math.random() - 0.5).slice(0, 3 + Math.floor(Math.random() * 3)).map((g) => g.id);
     // its look as chosen goes on as its own gear's first layer: the creation clothes stay in the bag
     const added = this.store.add(def);
     const bot = new Bot(added, this);
@@ -221,14 +254,7 @@ export class BotService {
       bot.def.doing = null;
       try { await serverApi.setup(bot.def.charId, { map: Number(opts.map) }); bot.def.map = Number(opts.map); } catch (e) { bot.log(`could not set the start map: ${e.message}`, 'warn'); }
     } else if (opts.map && !bot.def.charId) bot.def.setup.map = Number(opts.map);
-    // potions or ammunition running out (the bots don't shop yet): topped up while it is logged out, as its setup gave
-    // them, the ammunition the one its weapon shoots (the setup replaces the bag, so both go in together)
-    const lowPots = (bot.def.potions ?? 999) < (bot.def.role === 'helper' ? 80 : 25), lowAmmo = bot.def.ammo != null && bot.def.ammo < 300;
-    // (a bot with mesos shops for them itself)
-    if (bot.def.charId && bot.def.setup && (lowPots || lowAmmo) && (bot.def.meso ?? 0) < 2000) {
-      const items = (bot.def.setup.items || []).filter((i) => (Math.floor(i.id / 1000000) === 2 || Math.floor(i.id / 1000000) === 3) && !isAmmo(i.id)).concat(ammoItems(weaponOf(bot.def.setup.equipped)));
-      try { await serverApi.setup(bot.def.charId, { items }); bot.def.potions = 99; bot.def.ammo = null; bot.log('potions and ammunition topped up'); } catch (e) { bot.log(`could not top up potions: ${e.message}`, 'warn'); }
-    }
+    // (nothing is topped up for free: a bot buys its potions and ammunition with mesos it earned)
     bot.brain = brainFor(bot);
     await bot.start(channel);
     this.store.save();
@@ -247,7 +273,7 @@ export class BotService {
   command(id, order) {
     const bot = this.bots.get(id);
     if (!bot) throw new Error('no such bot');
-    if (order.role) { bot.def.role = order.role; this.store.save(); if (bot.state === 'online') bot.brain = brainFor(bot); }
+    if (order.role) { bot.def.role = order.role; bot.def.baseRole = order.role; bot.def.roleUntil = 0; this.store.save(); if (bot.state === 'online') bot.brain = brainFor(bot); }
     if (bot.state !== 'online') { if (!order.role) throw new Error(`${bot.name} is not in the game`); return; }
     const brain = bot.brain;
     switch (order.do) {

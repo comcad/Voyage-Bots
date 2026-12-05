@@ -209,7 +209,9 @@ export class Bot {
   }
   on_disconnected() { if (this.state !== 'offline') { this.ch = null; this.stop('the server closed the connection'); } }
   on_changeChannel(addr) { this.pendingChannel?.(addr); }
-  on_spawnPlayer(p) { this.others.set(p.id, { id: p.id, name: p.name, level: p.level, job: p.job, x: p.x, y: p.y, fh: p.fh, bot: this.service?.isBot?.(p.id) ?? false, seen: Date.now() }); }
+  on_spawnPlayer(p) { this.others.set(p.id, { id: p.id, name: p.name, level: p.level, job: p.job, x: p.x, y: p.y, fh: p.fh, bot: this.service?.isBot?.(p.id) ?? false, seen: Date.now(), shop: p.shop || null }); }
+  /** A personal shop put up or taken down over someone on the map. */
+  on_shopBox(b) { const o = this.others.get(b.owner); if (o) o.shop = b.oid ? { oid: b.oid, title: b.title } : null; }
   on_removePlayer(id) { this.others.delete(id); }
   on_movePlayer(id, moves) {
     const o = this.others.get(id);

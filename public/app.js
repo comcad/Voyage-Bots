@@ -236,8 +236,8 @@ async function start() {
   options = await api('/options');
   fillSelect($('c-cls'), Object.keys(options.classes), (c) => c[0].toUpperCase() + c.slice(1));
   $('c-cls').value = 'warrior';
-  fillSelect($('c-role'), options.roles, (r) => ({ townsperson: 'Townsperson', grinder: 'Grinder', helper: 'Party quest helper' }[r] || r));
-  fillSelect($('d-role'), options.roles, (r) => ({ townsperson: 'Townsperson', grinder: 'Grinder', helper: 'Party quest helper' }[r] || r));
+  fillSelect($('c-role'), options.roles, (r) => ({ townsperson: 'Townsperson', grinder: 'Grinder', helper: 'Party quest helper', merchant: 'Free Market merchant' }[r] || r));
+  fillSelect($('d-role'), options.roles, (r) => ({ townsperson: 'Townsperson', grinder: 'Grinder', helper: 'Party quest helper', merchant: 'Free Market merchant' }[r] || r));
   fillSelect($('c-personality'), options.personalities); fillSelect($('d-personality'), options.personalities);
   fillSelect($('c-home'), options.towns, (t) => t.name, (t) => t.id);
   lookOptions(); randomLook(); await jobOptions();

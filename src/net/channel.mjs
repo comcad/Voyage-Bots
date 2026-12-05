@@ -126,24 +126,53 @@ export class ChannelSession {
     });
     // 0 bought, 8 sold or recharged, 2 not enough mesos, 3 bag full, 5 sell failed, 6 refused
     on(S.CONFIRM_SHOP_TRANSACTION, (r) => this.emit('shopResult', r.ubyte()));
-    // the trade window: invited, the room, the partner joining, each side's items and mesos, a confirm, chat, the end
+    // the trade window and personal shops (by the room's type: 3 a trade, 4 a shop): invited, the room, someone joining,
+    // each side's items and mesos (a shop's rows), a confirm or a sale, chat, someone leaving, the end
+    const shopRows = (r) => { const rows = []; for (let n = r.ubyte(), i = 0; i < n; i++) rows.push({ row: i, bundles: r.short(), per: r.short(), price: r.int(), item: readItem(r, false) }); return rows; };
     on(S.PLAYER_INTERACTION, (r) => {
       const op = r.ubyte();
-      if (op === 2) { if (r.ubyte() === 3) { const name = r.string(); this.emit('trade', { kind: 'invite', name, serial: r.available >= 4 ? r.int() : 0 }); } }
-      else if (op === 5) {
-        if (r.ubyte() !== 3) return;
+      if (op === 5) {
+        const type = r.ubyte();
+        if (type === 0) { this.emit('pshop', { kind: 'error', code: r.ubyte() }); return; }
+        this.roomType = type;
+        if (type === 4) {
+          r.ubyte(); const me = r.ubyte(); r.ubyte();
+          readCharLook(r); const owner = r.string(), visitors = [];
+          for (let seat = r.ubyte(); seat !== 0xff && r.available > 0; seat = r.ubyte()) { readCharLook(r); visitors.push({ seat, name: r.string() }); }
+          const title = r.string(); r.ubyte();
+          this.emit('pshop', { kind: 'room', owner, visitor: me !== 0, visitors, title, rows: shopRows(r) });
+          return;
+        }
+        if (type !== 3) return;
         r.ubyte();
         const me = r.ubyte();
         let partner = null;
         if (me === 1) { r.ubyte(); readCharLook(r); partner = r.string(); }
         this.emit('trade', { kind: 'room', me, partner });
-      } else if (op === 4) { r.ubyte(); readCharLook(r); this.emit('trade', { kind: 'partner', name: r.string() }); }
+        return;
+      }
+      if (op === 2) { if (r.ubyte() === 3) { const name = r.string(); this.emit('trade', { kind: 'invite', name, serial: r.available >= 4 ? r.int() : 0 }); } return; }
+      if (this.roomType === 4) {
+        if (op === 4) { const seat = r.ubyte(); readCharLook(r); this.emit('pshop', { kind: 'visitor', seat, name: r.string() }); }
+        else if (op === 0x19) this.emit('pshop', { kind: 'rows', rows: shopRows(r) });
+        else if (op === 0x1a) { const row = r.ubyte(), bundles = r.short(); this.emit('pshop', { kind: 'sold', row, bundles, buyer: r.available >= 2 ? r.string() : '' }); }
+        else if (op === 0x0a) { const seat = r.ubyte(), code = r.available ? r.ubyte() : 0; this.emit('pshop', { kind: 'left', seat, code }); if (code === 3 || code === 5) this.roomType = 0; }
+        else if (op === 6 && r.ubyte() === 8) { r.ubyte(); this.emit('pshop', { kind: 'chat', text: r.string() }); }
+        return;
+      }
+      if (op === 4) { r.ubyte(); readCharLook(r); this.emit('trade', { kind: 'partner', name: r.string() }); }
       else if (op === 3) { const code = r.ubyte(); this.emit('trade', { kind: 'refused', code, name: r.available >= 2 ? r.string() : '' }); }
       else if (op === 0x0F) { const side = r.ubyte(), slot = r.ubyte(); this.emit('trade', { kind: 'item', side, slot, item: readItem(r, false) }); }
       else if (op === 0x10) { const side = r.ubyte(); this.emit('trade', { kind: 'meso', side, total: r.int() }); }
       else if (op === 0x11) this.emit('trade', { kind: 'confirm' });
-      else if (op === 0x0A) { r.ubyte(); this.emit('trade', { kind: 'end', result: r.available ? r.ubyte() : 2 }); }
+      else if (op === 0x0A) { r.ubyte(); this.roomType = 0; this.emit('trade', { kind: 'end', result: r.available ? r.ubyte() : 2 }); }
       else if (op === 6 && r.ubyte() === 8) { r.ubyte(); this.emit('trade', { kind: 'chat', text: r.string() }); }
+    });
+    // a personal shop's box over its owner: put up (4, with its object id and title) or taken down (0)
+    on(S.UPDATE_CHAR_BOX, (r) => {
+      const owner = r.int(), type = r.ubyte();
+      if (type === 4) { const oid = r.int(), title = r.string(); this.emit('shopBox', { owner, oid, title }); }
+      else this.emit('shopBox', { owner, oid: 0 });
     });
     on(S.DAMAGE_PLAYER, (r) => { const id = r.int(), from = r.byte(), damage = r.int(); this.emit('playerDamaged', { id, from, damage }); });
     // social
@@ -262,7 +291,15 @@ export class ChannelSession {
   tradeMeso(amount) { this.send(new Writer(C.PLAYER_INTERACTION).byte(0x10).int(amount)); }
   tradeConfirm() { this.send(new Writer(C.PLAYER_INTERACTION).byte(0x11).byte(0)); }
   tradeChat(text) { this.send(new Writer(C.PLAYER_INTERACTION).byte(6).string(text)); }
-  tradeExit() { this.send(new Writer(C.PLAYER_INTERACTION).byte(0x0A)); }
+  tradeExit() { this.send(new Writer(C.PLAYER_INTERACTION).byte(0x0A)); this.roomType = 0; }
+  // a personal shop: create it (title, the permit's cash slot and id), put up items (tab, slot, bundles, how many a
+  // bundle, price a bundle) before opening, open it; visit one (its box's object id), buy (row, bundles), leave
+  pshopCreate(title, permitSlot, permitId) { this.send(new Writer(C.PLAYER_INTERACTION).byte(0).byte(4).string(title).byte(0).short(permitSlot).int(permitId)); }
+  pshopPut(tab, slot, bundles, per, price) { this.send(new Writer(C.PLAYER_INTERACTION).byte(0x16).byte(tab).short(slot).short(bundles).short(per).int(price)); }
+  pshopOpen() { this.send(new Writer(C.PLAYER_INTERACTION).byte(0x0B).byte(1)); }
+  pshopVisit(oid) { this.send(new Writer(C.PLAYER_INTERACTION).byte(4).int(oid).byte(0).byte(0)); }
+  pshopBuy(row, bundles) { if (bundles >= 1) this.send(new Writer(C.PLAYER_INTERACTION).byte(0x17).byte(row).short(bundles).int(0)); }
+  pshopExit() { this.send(new Writer(C.PLAYER_INTERACTION).byte(0x0A)); this.roomType = 0; }
   /** A reactor hit by an attack that reaches it: the side of it the character is on, the attack's stance, its skill. */
   hitReactor(oid, side, stance, skill = 0) { this.send(new Writer(C.DAMAGE_REACTOR).int(oid).int(side).short(stance).int(0).int(skill)); }
   /** Answering an NPC: its page's type, 1 on / yes / OK (0 back or no, -1 end), a menu's choice. */

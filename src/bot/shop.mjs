@@ -12,6 +12,8 @@ import { priceOf } from '../world/prices.mjs';
 import { pqFor } from '../pq/index.mjs';
 
 const rand = (a, b) => a + Math.random() * (b - a);
+/** Kinds of item never dropped as junk: scrolls, skill and mastery books. */
+const NEVER_JUNK = new Set([204, 228, 229]);
 
 /** Each town's store: the map it is on and its keeper. */
 export const STORES = {
@@ -79,7 +81,8 @@ export const Shopping = (Base) => class extends Base {
       }
       for (const [id, list] of stacks) {
         const info = itemInfo(id), each = info.price || 0;
-        if (info.cash || info.quest || priceOf(id).seen > 0) continue;
+        // (scrolls and skill books are worth something to someone, whatever a store gives for them)
+        if (info.cash || info.quest || priceOf(id).seen > 0 || NEVER_JUNK.has(Math.floor(id / 10000))) continue;
         let over = list.reduce((n, s) => n + s.qty, 0) - (keep.get(id) || 0);
         for (const s of list.sort((a, b) => a.qty - b.qty)) {
           const qty = Math.min(s.qty, over);

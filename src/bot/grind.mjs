@@ -22,8 +22,9 @@ export const Fighting = (Base) => class extends Base {
     if (from === undefined) return null;
     const reach = nav.reachable(from), shoots = this.shoots();
     let best = null, bd = Infinity;
+    const now = Date.now();
     for (const m of this.bot.mobs.values()) {
-      if (!filter(m) || this.bot.combat.deadly(m)) continue;
+      if (!filter(m) || this.bot.combat.deadly(m) || this.passOver?.get(m.oid) > now) continue;
       let d = Math.hypot(m.x - b.x, (m.y - b.y) * 2);
       if (!this.walkable(m, nav, reach)) { if (!shoots || !this.firingSpot(m)) continue; d += 150; }
       if (d < bd) { bd = d; best = m; }
@@ -134,7 +135,23 @@ export const Fighting = (Base) => class extends Base {
   }
 
   /** Goes at one monster until it is gone (or the time runs out): close in, face it, attack while it is in reach. */
+  /**
+   * Fights a monster until it falls or `most` seconds pass. One it could do nothing about at once (no way to it, no
+   * spot to shoot it from) is passed over a while (pickMob), with a beat before the next look: a loop that picks again
+   * then never spins.
+   */
   *fight(m, most = 40) {
+    const t0 = this.body.now, r = yield* this.fightOn(m, most);
+    if (this.body.now === t0) {
+      const now = Date.now();
+      this.passOver ??= new Map();
+      for (const [oid, until] of this.passOver) if (until < now) this.passOver.delete(oid);
+      this.passOver.set(m.oid, now + 20000);
+      yield* this.wait(rand(0.5, 1));
+    }
+    return r;
+  }
+  *fightOn(m, most = 40) {
     const bot = this.bot, c = bot.combat;
     let t = 0;
     if (this.lowAndDry()) { yield* this.rest(); return false; }

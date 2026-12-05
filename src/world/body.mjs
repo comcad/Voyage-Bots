@@ -45,6 +45,22 @@ export class Body {
   /** Arriving at a portal: 10px over it, falling onto the floor below, as the client does. */
   placeAtPortal(p) { this.placeAt(p.x, p.y - 10, true); }
 
+  /**
+   * Through a portal of this map to `p`, told to those watching as the client tells them, so they see a jump and not a
+   * slide across the map: what was gathered goes out first, then the portal (4) where you stand, a tick there (0), and
+   * the jump (3) to 10px over the other portal, which you fall from as after any move. These go out with the next
+   * movement; the movement kept going from the new spot.
+   */
+  teleportTo(p) {
+    this.flush();
+    const from = this.pos, fhId = this.fh?.id || 0, stance = this.currentStance();
+    this.moveBuf.push({ cmd: 4, ...from, fh: fhId, stance, duration: 0 }, { cmd: 0, ...from, vx: 0, vy: 0, fh: fhId, stance, duration: 30 });
+    this.x = p.x; this.y = p.y - 10; this.vx = 0; this.vy = 0; this.fh = null; this.ladder = null; this.seat = null;
+    this.moveBuf.push({ cmd: 3, x: Math.round(this.x), y: Math.round(this.y), fh: 0, stance, duration: 0 });
+    this.moveTotal += 30; this.movePos = { x: this.x, y: this.y }; this.moveEvent = null;
+    this.wasAirborne = true; this.downOfh = 0; this.ignoreFh = null; this.ignoreT = 0;
+  }
+
   get onGround() { return !!this.fh && !this.ladder; }
   get swimming() { return this.map.swimming(this.x, this.y); }
   jumpAllowed() { return !(this.map.fieldLimit & 0x1); }

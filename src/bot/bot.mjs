@@ -358,18 +358,20 @@ export class Bot {
     if (!this.ch || !p) return;
     this.body.flush();
     if (p.script && p.tm === 999999999) this.ch.scriptPortal(p.pn, this.body.pos);
-    else if (p.tm === this.map.id) this.ch.innerPortal(p.pn, this.body.pos, this.map.portalByName(p.tn) || this.body.pos);
+    else if (p.tm === this.map.id) this.useInnerPortal(p.pn);
     else this.ch.enterPortal(p.pn);
   }
 
-  /** A portal into this same map (Up in it): the game moves you to the one it names and tells the server. */
+  /**
+   * A portal into this same map (Up in it): the game moves you to the one it names (those watching see the jump) and
+   * tells the server.
+   */
   useInnerPortal(name) {
     const p = this.map?.portalByName(name), to = p && this.map.portalByName(p.tn);
     if (!p || !to || !this.ch) return;
-    this.body.flush();
     const from = this.body.pos;
+    this.body.teleportTo(to);
     this.ch.innerPortal(p.pn, from, { x: to.x, y: to.y });
-    this.body.placeAtPortal(to);
   }
 
   /** Changes channel (0-based) as the game does: the server hands over the new channel's address. */

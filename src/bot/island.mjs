@@ -11,6 +11,8 @@ import { rand, chance, pick } from './brain.mjs';
 import { botQuests, onMapleIsland } from '../world/quests.mjs';
 import { trainingSpots } from '../world/training.mjs';
 import { routeBetween } from '../world/route.mjs';
+import { jobStep } from '../world/jobs.mjs';
+import { JobSeeker } from './advance.mjs';
 
 const SOUTHPERRY = 2000000, SHANKS = 22000, LETTER = 4031801;
 const HOUR = 3600000;
@@ -23,8 +25,12 @@ export function onIsland(bot) {
   const m = bot.map?.id ?? bot.def.map ?? bot.def.setup?.map ?? bot.def.startMap;
   return m !== undefined && m !== null && onMapleIsland(m);
 }
-/** The brain for a bot: the islander's while it is on Maple Island, else its role's. */
-export function brainOf(bot) { return onIsland(bot) ? new Islander(bot) : brainFor(bot); }
+/** The brain for a bot: the islander's while it is on Maple Island, the job seeker's when a job is due, else its role's. */
+export function brainOf(bot) {
+  if (onIsland(bot)) return new Islander(bot);
+  if (bot.state === 'online' && jobStep(bot)) return new JobSeeker(bot);
+  return brainFor(bot);
+}
 
 export class Islander extends Townsperson {
   // (no store for it on the island, and no other role while it is here)
@@ -98,6 +104,6 @@ export class Islander extends Townsperson {
     this.badQuests = new Set();
     const carried = botQuests().filter((q) => bot.quests?.[q.id]?.status === 1 && this.islandQuest(q) && !q.end.maps.some(onMapleIsland));
     for (const q of carried) if (!this.questLeft(q).length) yield* this.doQuest(q);
-    bot.brain = brainFor(bot);
+    bot.brain = brainOf(bot);
   }
 }

@@ -116,6 +116,7 @@ async function api(service, req, res, url) {
       send(res, 200, {
         classes: Object.fromEntries(Object.entries(CLASSES).map(([k, c]) => [k, { first: c.job, branches: c.branches.map((b) => ({ job: b.job, name: jobName(b.job), third: b.job ? b.job + 1 : 0, thirdName: b.job ? jobName(b.job + 1) : '' })) }])),
         jobs: Object.fromEntries([0, 100, 110, 111, 120, 121, 130, 131, 200, 210, 211, 220, 221, 230, 231, 300, 310, 311, 320, 321, 400, 410, 411, 420, 421, 500, 510, 511, 520, 521].map((j) => [j, jobName(j)])),
+        wants: ['random', 'warrior', 'magician', 'bowman', 'thief', 'pirate', 'none'],
         personalities: Object.keys(PERSONALITIES), roles: ['townsperson', 'grinder', 'helper', 'merchant', 'leader'],
         runs: service.runs.choices(),
         looks: { 0: starterOptions(0), 1: starterOptions(1) },
@@ -221,7 +222,7 @@ async function api(service, req, res, url) {
 
 /** What the page may see of a bot's definition (no account details). */
 function publicDef(d) {
-  return { name: d.name, gender: d.gender, cls: d.cls, job: d.job, level: d.level, personality: d.personality, role: d.role, startMap: d.startMap, town: d.town, channel: d.channel, helpWith: d.helpWith, starter: d.starter, look: d.setup?.face ? { face: d.setup.face, hair: d.setup.hair, skin: d.setup.skin } : null, equipped: d.setup?.equipped || [], manual: !!d.manual, made: !!d.charId };
+  return { name: d.name, gender: d.gender, cls: d.cls, job: d.job, level: d.level, personality: d.personality, role: d.role, startMap: d.startMap, town: d.town, channel: d.channel, helpWith: d.helpWith, starter: d.starter, wants: d.wantJob ? jobName(d.wantJob.branch) : null, look: d.setup?.face ? { face: d.setup.face, hair: d.setup.hair, skin: d.setup.skin } : null, equipped: d.setup?.equipped || [], manual: !!d.manual, made: !!d.charId };
 }
 
 /** Live changes for the page: bots' state, every bot's log lines, the service's. */

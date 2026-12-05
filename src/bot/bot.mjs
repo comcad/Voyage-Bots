@@ -15,6 +15,8 @@ import { pqFor } from '../pq/index.mjs';
 import { TradeDesk } from './trade.mjs';
 import { Memory } from './memory.mjs';
 import { Wardrobe } from './gear.mjs';
+import { Growth } from './growth.mjs';
+import { classOf } from './looks.mjs';
 import { bossById, bossesOn } from '../world/bosses.mjs';
 import { inFm } from '../world/route.mjs';
 
@@ -34,6 +36,7 @@ export class Bot {
     this.trade = new TradeDesk(this);   // the trade window and deals agreed in chat
     this.memory = new Memory(this);     // what it said and did, where it stands, who it knows, the gear it is after
     this.wardrobe = new Wardrobe(this); // putting on better gear as it gets it
+    this.growth = new Growth(this);     // its AP and SP spent as they come
     this.merchants = new Map();  // the hired merchants on the map: object id -> { owner, name, title, x, y }
     this.nx = null;              // NX: { credit, points, prepaid }, when last asked
     this.mobs = new MobField(this);   // the monsters on the map (some controlled by this bot)
@@ -128,6 +131,7 @@ export class Bot {
     this.def.meso = this.meso;
     this.service?.store?.save?.();
     this.wardrobe.stop();
+    this.growth.stop();
     if (this.inventory) this.memory.snapshot();
     this.memory.save();
     this.state = 'offline';
@@ -151,6 +155,7 @@ export class Bot {
       // in the game: where it stands remembered, and a look at its gear once it has settled
       setTimeout(() => { if (this.inventory) this.memory.snapshot(); }, 0);
       this.wardrobe.soon(8000 + Math.random() * 8000);
+      this.growth.soon(10000 + Math.random() * 8000);
     }
     this.channel = e.channel;
     this.fieldChanged(e);
@@ -238,6 +243,7 @@ export class Bot {
       // in the game: where it stands remembered, and a look at its gear once it has settled
       setTimeout(() => this.memory.snapshot(), 0);
       this.wardrobe.soon(8000 + Math.random() * 8000);
+      this.growth.soon(10000 + Math.random() * 8000);
     }
     this.fieldChanged(f);
   }
@@ -290,11 +296,18 @@ export class Bot {
     if (s.hp > 0 && this.body?.dead) { this.body.dead = false; this.setActivity('back on its feet'); }
     if (s.level !== undefined && s.level > (this.def.level || 0)) this.log(`reached level ${s.level}`);
     if (s.level !== undefined) this.def.level = s.level;
-    if (s.job !== undefined) this.def.job = s.job;
+    if (s.job !== undefined) { this.def.job = s.job; if (s.job) this.def.cls = classOf(s.job); }
     if (s.meso !== undefined) this.meso = s.meso;
     // a new level, job or stats: maybe better gear it can wear now; and where it stands, remembered
     if (['level', 'job', 'str', 'dex', 'int', 'luk'].some((k) => s[k] !== undefined)) this.wardrobe.soon(3000 + Math.random() * 5000);
+    // (points to spend: a level, a job)
+    if (s.ap > 0 || s.sp > 0 || s.job !== undefined) this.growth.soon();
     this.rememberSoon();
+  }
+  /** A skill's new level from the server (a point put in, or given). */
+  on_skills(list) {
+    if (Array.isArray(this.skills)) this.skills = { ...this.skills };
+    for (const k of list) { this.skills[k.id] = k.level; if (k.master) (this.masters ??= {})[k.id] = k.master; }
   }
   /** Where it stands, remembered a moment from now (once, however many changes come meanwhile). */
   rememberSoon() {

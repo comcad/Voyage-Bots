@@ -72,7 +72,7 @@ async function jobOptions() {
 function spec() {
   return {
     name: $('c-name').value.trim(), gender: $('c-gender').value, cls: $('c-cls').value, level: Number($('c-level').value) || 1,
-    job: $('c-job').value === '' ? undefined : Number($('c-job').value), role: $('c-role').value, personality: $('c-personality').value,
+    job: $('c-job').value === '' ? undefined : Number($('c-job').value), role: $('c-role').value, personality: $('c-personality').value, wantJob: $('c-want').value,
     startMap: Number($('c-start').value), helpWith: $('c-helpwith').value.trim() || 'anyone', look: lookNow(),
   };
 }
@@ -176,7 +176,7 @@ function showDetail() {
   const b = bots.get(current);
   if (!b) { $('detail').hidden = true; current = null; return; }
   $('d-name').textContent = b.name;
-  $('d-facts').textContent = `${b.state} · level ${b.level} ${jobName(b.job)} · ${b.role} · ${b.def.personality}` + (b.state === 'online' ? ` · ${b.mapName} ch ${b.channel} (${b.x}, ${b.y}) · ${b.activity}` : '');
+  $('d-facts').textContent = `${b.state} · level ${b.level} ${jobName(b.job)}${b.def.wants && b.def.wants !== jobName(b.job) ? ` (wants to be ${b.def.wants})` : ''} · ${b.role} · ${b.def.personality}` + (b.state === 'online' ? ` · ${b.mapName} ch ${b.channel} (${b.x}, ${b.y}) · ${b.activity}` : '');
   if (document.activeElement?.closest('#detail') == null) {
     $('d-role').value = b.def.role; $('d-personality').value = b.def.personality; $('d-helpwith').value = b.def.helpWith || 'anyone';
   }
@@ -264,6 +264,7 @@ async function start() {
   fillSelect($('c-role'), options.roles, (r) => ({ townsperson: 'Townsperson', grinder: 'Grinder', helper: 'Party quest helper', merchant: 'Free Market merchant', leader: 'Party leader (quests, bosses)' }[r] || r));
   fillSelect($('d-role'), options.roles, (r) => ({ townsperson: 'Townsperson', grinder: 'Grinder', helper: 'Party quest helper', merchant: 'Free Market merchant', leader: 'Party leader (quests, bosses)' }[r] || r));
   fillSelect($('c-personality'), options.personalities); fillSelect($('d-personality'), options.personalities);
+  fillSelect($('c-want'), options.wants || ['random'], (w) => ({ random: 'a job of its own choosing', none: 'stays a beginner' }[w] || w[0].toUpperCase() + w.slice(1)));
   fillSelect($('d-lead'), options.runs || [], (r) => `${r.name} (${r.levels[0]}-${r.levels[1]})${r.auto ? '' : ' - not by itself yet'}`, (r) => `${r.kind}:${r.key}`);
   fillSelect($('c-start'), options.towns, (t) => t.name, (t) => t.id);
   lookOptions(); randomLook(); await jobOptions();

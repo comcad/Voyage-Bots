@@ -63,6 +63,9 @@ const SKILLS = [
   { id: 5001003, kind: 'ranged', weapons: [149] },                                                 // Double Shot (gun)
 ];
 
+/** The attack skills it knows how to use, best first (the SP plan puts points in these first). */
+export const attackSkills = () => SKILLS.map((s) => s.id);
+
 const weapons = new Map();
 function weaponInfo(id) {
   if (!weapons.has(id)) weapons.set(id, readAsset(`Character/Weapon/${pad8(id)}.img.json`)?.info || {});

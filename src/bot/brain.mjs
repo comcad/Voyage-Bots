@@ -13,6 +13,7 @@ import { nextRole, stintFor, WHY } from './day.mjs';
 import { routeBetween, inFm, portalIndex } from '../world/route.mjs';
 import { pqFor } from '../pq/index.mjs';
 import { an } from './runs.mjs';
+import { jobStep } from '../world/jobs.mjs';
 
 const FM_ENTRANCE = 910000000;
 export const rand = (a, b) => a + Math.random() * (b - a);
@@ -281,6 +282,9 @@ export class Brain {
    */
   lifeCheck() {
     const bot = this.bot, d = bot.def, svc = bot.service;
+    // (its next job, once its level allows it: off to its instructor first, whatever its role, unless it is with
+    // others on something; back to its role after)
+    if (svc?.rebrain && this.map && !pqFor(this.map.id) && d.role !== 'leader' && !d.joinRun && !this.following && !this.leader?.() && jobStep(bot)) { svc.rebrain(bot); return true; }
     if (!svc?.switchRole || d.manualRole || !this.map) return false;
     // (not on a party quest's maps: its own role couldn't find the way out)
     if (pqFor(this.map.id)) return false;

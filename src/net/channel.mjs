@@ -83,6 +83,13 @@ export class ChannelSession {
       }
       this.emit('stats', stats, enable);
     });
+    // a skill's new level (a point put in, a job's skills given): [{ id, level, master }]
+    on(S.UPDATE_SKILLS, (r) => {
+      r.ubyte();
+      const list = [];
+      for (let n = r.short(); n > 0; n--) { const id = r.int(), level = r.int(), master = r.int(); r.skip(8); list.push({ id, level, master }); }
+      this.emit('skills', list);
+    });
     on(S.INVENTORY_OPERATION, (r) => {
       r.bool();
       const ops = [];
@@ -304,6 +311,10 @@ export class ChannelSession {
   /** Sit on the map's seat `id`, or -1 to stand up. */
   cancelChair(id) { this.send(new Writer(C.CANCEL_CHAIR).short(id)); }
   useChair(itemId) { this.send(new Writer(C.USE_CHAIR).int(itemId)); }
+  /** DISTRIBUTE_AP: one point into a stat (its flag: 0x40 STR, 0x80 DEX, 0x100 INT, 0x200 LUK). */
+  distributeAp(flag) { this.send(new Writer(C.DISTRIBUTE_AP).int(Date.now() | 0).int(flag)); }
+  /** DISTRIBUTE_SP: one point into a skill. */
+  distributeSp(skillId) { this.send(new Writer(C.DISTRIBUTE_SP).int(Date.now() | 0).int(skillId)); }
   useItem(slot, itemId) { this.send(new Writer(C.USE_ITEM).int(Date.now() | 0).short(slot).int(itemId)); }
   /** Moves an item within its tab; to 0 drops it (qty of it). */
   moveItem(tab, from, to, qty = 1) { this.send(new Writer(C.ITEM_MOVE).int(Date.now() | 0).byte(tab).short(from).short(to).short(qty)); }

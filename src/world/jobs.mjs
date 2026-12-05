@@ -1,0 +1,190 @@
+/**
+ * Jobs, as a player goes for them: the job a bot wants to be, the advancement it can take next (level and job), who
+ * gives it and where (the server's own job scripts), how its AP goes (its job's main stat, and some of its second) and
+ * the order it puts SP into its skills (the attacks it fights with first, then what helps without casting, then the
+ * rest), from the skill data itself.
+ */
+import { CLASSES, classOf, jobName } from '../bot/looks.mjs';
+import { readAsset } from './maps.mjs';
+import { onMapleIsland } from './quests.mjs';
+
+const pick = (a) => a[Math.floor(Math.random() * a.length)];
+export const JOB_CLASSES = ['warrior', 'magician', 'bowman', 'thief', 'pirate'];
+
+/** The first job: its instructor, where they are, and the level they ask. */
+export const FIRST = {
+  warrior: { job: 100, level: 10, npc: 1022000, map: 102000003, town: 'Perion' },
+  magician: { job: 200, level: 8, npc: 1032001, map: 101000003, town: 'Ellinia' },
+  bowman: { job: 300, level: 10, npc: 1012100, map: 100000201, town: 'Henesys' },
+  thief: { job: 400, level: 10, npc: 1052001, map: 103000003, town: 'Kerning City' },
+  pirate: { job: 500, level: 10, npc: 1090000, map: 120000101, town: 'Nautilus' },
+};
+
+/** The steps it can do (each built and tried): an advancement past these waits until it is. */
+export const STEPS = new Set(['first']);
+
+/**
+ * The job it wants: { cls, branch } (branch the second job's, e.g. 230 for a Cleric). One that has a job wants its
+ * own; a beginner that came into the world on Maple Island wants one of its own choosing; another beginner only if
+ * it was made wanting one (null: it stays a beginner).
+ */
+export function wantedJob(bot) {
+  const d = bot.def, job = bot.stats?.job ?? d.job ?? 0;
+  if (d.wantJob === null) return null;
+  if (job) {
+    const cls = classOf(job), c = CLASSES[cls];
+    const own = job % 100 ? job - (job % 10) : null;
+    if (!d.wantJob || d.wantJob.cls !== cls || (own && d.wantJob.branch !== own)) {
+      d.wantJob = { cls, branch: own ?? (d.wantJob?.cls === cls && c.branches.some((b) => b.job === d.wantJob.branch) ? d.wantJob.branch : pick(c.branches).job) };
+    }
+    return d.wantJob;
+  }
+  if (d.wantJob) return d.wantJob;
+  if (onMapleIsland(d.startMap ?? -1)) { d.wantJob = chooseJob(); bot.service?.store?.save?.(); return d.wantJob; }
+  return null;
+}
+/** A job to want, and its branch: as players pick them, more or less evenly. */
+export function chooseJob(cls = pick(JOB_CLASSES)) {
+  const c = CLASSES[cls] || CLASSES[pick(JOB_CLASSES)];
+  return { cls: CLASSES[cls] ? cls : classOf(c.job), branch: pick(c.branches).job };
+}
+/** "Cleric", "Magician": what it wants to be, for its log and lines. */
+export const wantName = (w) => (w ? jobName(w.branch) : 'Beginner');
+
+/**
+ * The advancement it can take now, or null: { kind, job (the one it becomes), ...where }. Not while one tried
+ * lately failed (a while before the next try).
+ */
+export function jobStep(bot) {
+  const d = bot.def, s = bot.stats || {}, level = s.level || d.level || 0, job = s.job ?? d.job ?? 0;
+  if (!level || (d.jobTriedAt && Date.now() - d.jobTriedAt < (d.jobWait || 30) * 60000)) return null;
+  const want = wantedJob(bot);
+  if (!want) return null;
+  let step = null;
+  if (job === 0) { const f = FIRST[want.cls]; if (f && level >= f.level) step = { kind: 'first', cls: want.cls, ...f }; }
+  else if (job % 100 === 0 && level >= 30) step = { kind: 'second', cls: classOf(job), job: want.branch };
+  else if (job % 10 === 0 && level >= 70) step = { kind: 'third', cls: classOf(job), job: job + 1 };
+  else if (job % 10 === 1 && level >= 120) step = { kind: 'fourth', cls: classOf(job), job: job + 1 };
+  return step && STEPS.has(step.kind) ? step : null;
+}
+
+// ---------------------------------------------------------------- AP
+const AP_FLAG = { str: 0x40, dex: 0x80, int: 0x100, luk: 0x200 };
+/**
+ * Where its next AP point goes: the stat's flag (as the client sends it), or null when it has none to spend. Its
+ * job's second stat gets a share (a quarter, near half for a beginner, as a bot is set up at its level), the main
+ * stat the rest.
+ */
+export function apTarget(bot) {
+  const s = bot.stats || {}, job = s.job || 0;
+  if (!(s.ap > 0)) return null;
+  // (a beginner up to level 10 has its AP put in for it by the server)
+  if (job === 0 && (s.level || 1) <= 10) return null;
+  const cls = classOf(job), c = CLASSES[cls] || CLASSES.beginner;
+  const branchJob = job % 100 ? job - (job % 10) : bot.def?.wantJob?.branch;
+  const b = c.branches.find((x) => x.job === branchJob);
+  const main = b?.main || c.main, second = b?.second || c.second;
+  const spent = ['str', 'dex', 'int', 'luk'].reduce((t, k) => t + Math.max(0, (s[k] || 4) - 4), 0);
+  const share = job === 0 ? 0.45 : 0.25;
+  const k = (s[second] || 4) - 4 < spent * share ? second : main;
+  return (s[k] || 0) >= 999 ? null : { stat: k, flag: AP_FLAG[k] };
+}
+
+// ---------------------------------------------------------------- SP
+const books = new Map();
+/** A skill book's skills: id -> { max, req: {id: level}, attack, passive, buff }. */
+export function skillBook(book) {
+  if (books.has(book)) return books.get(book);
+  const node = readAsset(`Skill/${String(book).padStart(3, '0')}.img.json`)?.skill || {};
+  const out = new Map();
+  for (const [k, v] of Object.entries(node)) {
+    const id = Number(k);
+    if (!id || !v?.level) continue;
+    const l1 = v.level['1'] || {};
+    const attack = !!(Number(l1.damage) || Number(l1.mad));
+    const buff = !!Number(l1.time);
+    out.set(id, { id, max: Object.keys(v.level).length, req: Object.fromEntries(Object.entries(v.req || {}).map(([a, b]) => [Number(a), Number(b)])),
+      attack, buff, passive: !attack && !buff && !Number(l1.mpCon), invisible: !!Number(v.invisible), master: Number(v.masterLevel) || 0 });
+  }
+  books.set(book, out);
+  return out;
+}
+/** The books of a job's line, its own first: 230 -> [230, 200]; 232 -> [232, 231, 230, 200]. */
+export function jobBooks(job) {
+  if (!job) return [];
+  const out = [job];
+  if (job % 10 > 0) for (let j = job - 1; j >= job - (job % 10); j--) out.push(j);
+  if (job % 100) out.push(job - (job % 100));
+  return out;
+}
+
+/** First-job orders, by the branch it is going for (what it fights with first). */
+const FIRST_PLANS = {
+  100: [[1001004, 20], [1000000, 5], [1000001, 10], [1001005, 20], [1000000, 16], [1000002, 8], [1001003, 20]],
+  200: [[2001004, 1], [2001005, 20], [2000000, 5], [2000001, 10], [2000000, 16], [2001004, 20], [2001002, 20], [2001003, 20]],
+  300: [[3001004, 1], [3001005, 20], [3000001, 20], [3000000, 3], [3000002, 8], [3000000, 16], [3001004, 20], [3001003, 20]],
+  410: [[4001344, 20], [4000000, 3], [4000001, 8], [4000000, 20], [4001334, 20], [4001002, 20], [4001003, 20]],
+  420: [[4001334, 20], [4000000, 3], [4000001, 8], [4000000, 20], [4001344, 20], [4001002, 20], [4001003, 20]],
+  510: [[5001001, 20], [5001002, 20], [5000000, 20], [5001005, 10], [5001003, 20]],
+  520: [[5001003, 20], [5000000, 20], [5001001, 20], [5001002, 20], [5001005, 10]],
+};
+/**
+ * A book's order for one that fights with `attacks` (the skill ids its fighting knows, best first): those of them in
+ * the book, then what helps without casting, then its other attacks, then the buffs, each with what it asks for
+ * first. [[id, level], ...].
+ */
+export function bookPlan(book, attacks = [], masters = {}) {
+  const sk = skillBook(book), plan = [];
+  const usable = (s) => !s.invisible && (book % 10 !== 2 || (masters[s.id] || 0) > 0);
+  const top = (s) => (book % 10 === 2 ? Math.min(s.max, masters[s.id] || 0) : s.max);
+  const add = (id, lv, seen = new Set()) => {
+    const s = sk.get(id);
+    if (!s || seen.has(id)) return;
+    seen.add(id);
+    for (const [r, rl] of Object.entries(s.req)) add(Number(r), rl, seen);
+    plan.push([id, lv]);
+  };
+  const list = [...sk.values()].filter(usable);
+  const order = [
+    ...attacks.map((id) => sk.get(id)).filter((s) => s && usable(s)),
+    ...list.filter((s) => s.passive), ...list.filter((s) => s.attack), ...list.filter((s) => s.buff), ...list,
+  ];
+  const done = new Set();
+  for (const s of order) { if (done.has(s.id)) continue; done.add(s.id); add(s.id, top(s)); }
+  return plan;
+}
+/** Its whole SP order for its job now: its own book's, then the earlier books' (the first job's from FIRST_PLANS). */
+export function spPlan(job, want, attacks = [], masters = {}) {
+  const out = [];
+  for (const book of jobBooks(job)) {
+    if (book % 100 === 0) {
+      const key = FIRST_PLANS[book] ? book : (want?.branch && FIRST_PLANS[want.branch]) ? want.branch : FIRST_PLANS[book + 10] ? book + 10 : null;
+      if (key) { out.push(...FIRST_PLANS[key]); continue; }
+    }
+    out.push(...bookPlan(book, attacks, masters));
+  }
+  return out;
+}
+/** The next skill to put a point in, by the plan and what it has: its id, or null. */
+export function spTarget(bot, attacks = []) {
+  const s = bot.stats || {}, job = s.job || 0;
+  if (!(s.sp > 0) || !job) return null;
+  const have = bot.skills || {};
+  for (const [id, lv] of spPlan(job, bot.def?.wantJob, attacks, bot.masters || {})) {
+    if ((have[id] || 0) >= lv) continue;
+    const book = Math.floor(id / 10000), info = skillBook(book).get(id);
+    if (!info) continue;
+    // (what it asks for has to be there first)
+    if (Object.entries(info.req).some(([r, rl]) => (have[r] || 0) < rl)) continue;
+    return id;
+  }
+  return null;
+}
+
+let skillNames = null;
+/** A skill's name (String/Skill.img), or its id. */
+export function skillName(id) {
+  skillNames ??= readAsset('String/Skill.img.json') || {};
+  const node = skillNames['Skill.img'] || skillNames;
+  return node[String(id)]?.name || node[String(id).padStart(7, '0')]?.name || String(id);
+}

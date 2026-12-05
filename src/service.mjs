@@ -8,6 +8,7 @@ import { Store } from './store.mjs';
 import { serverApi } from './serverapi.mjs';
 import { Bot } from './bot/bot.mjs';
 import { makeName, nameAllowed, starterLook, makeSetup, jobFor, PERSONALITIES, isAmmo, weaponOf, ammoItems } from './bot/looks.mjs';
+import { chooseJob, JOB_CLASSES } from './world/jobs.mjs';
 import { brainOf as brainFor } from './bot/island.mjs';
 import { stintFor } from './bot/day.mjs';
 import { getMap } from './world/maps.mjs';
@@ -226,6 +227,12 @@ export class BotService {
       startMap, channel: Math.max(0, Number(spec.channel) || 0),
       helpWith: spec.helpWith || 'anyone',
     };
+    // the job it wants: its own class's (a branch of it), or for a beginner the one asked for, one of its own choosing
+    // (the default), or none (it stays a beginner)
+    const w = spec.wantJob;
+    if (cls !== 'beginner') def.wantJob = chooseJob(cls);
+    else if (w === 'none') def.wantJob = null;
+    else def.wantJob = chooseJob(JOB_CLASSES.includes(w) ? w : undefined);
     // (helpers, and some of the others, wear the pieces that give jump: a party quest's climbs ask for it)
     def.setup = makeSetup({ cls, level, job, map: startMap, potions: def.role === 'helper' || def.role === 'leader' ? 150 : 0, mobility: def.role === 'helper' || def.role === 'leader' || Math.random() < 0.3, gender });
     // (a merchant starts like anyone of its level: what it sells it gets by playing and trading, what it buys is what
@@ -290,6 +297,8 @@ export class BotService {
     return bot;
   }
   logout(id) { const bot = this.bots.get(id); bot?.stop('logged out'); this.store.save(); }
+  /** A new brain for it as things stand (Maple Island, a job due, its role), its plan in hand dropped. */
+  rebrain(bot) { if (bot.state === 'online') { bot.walker?.stop(); bot.brain = brainFor(bot); } }
   /** Out and back in after a person's pause (a bot the server left stuck). */
   relog(id) {
     const bot = this.bots.get(id);

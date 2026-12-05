@@ -27,9 +27,10 @@ let byId = null;
 export const equipInfo = (id) => (byId ??= new Map(equipIndex().map((e) => [e.id, e]))).get(id) || null;
 
 /** The class's own: its mask (as reqJob has it), main and second stat, and the weapon kinds its job uses. */
-function jobFacts(job) {
+function jobFacts(job, want = null) {
   const cls = classOf(job || 0), c = CLASSES[cls] || CLASSES.beginner;
-  const branch = job % 100 ? c.branches.find((b) => b.job === job - (job % 10)) : null;
+  // (a first job's weapons: the branch it is going for, as a thief that will be an Assassin keeps to claws)
+  const branch = job % 100 ? c.branches.find((b) => b.job === job - (job % 10)) : job ? c.branches.find((b) => b.job === want) || null : null;
   const weapons = branch ? branch.weapons : [...new Set(c.branches.flatMap((b) => b.weapons))];
   return { cls, mask: c.mask, main: branch?.main || c.main, second: branch?.second || c.second, weapons, magic: cls === 'magician' };
 }
@@ -37,7 +38,7 @@ function jobFacts(job) {
 /** Whether the bot can wear this equip now (or by `level`, its stats then given as `stats`). */
 export function canWear(bot, e, level = bot.stats.level || 1, stats = bot.stats) {
   if (!e || e.cash || e.lv > level || posOf(e.id) === null) return false;
-  const f = jobFacts(bot.stats.job || 0);
+  const f = jobFacts(bot.stats.job || 0, bot.def?.wantJob?.branch);
   // reqJob: 0 anyone, else the classes' bits (a beginner only what anyone can wear)
   if (e.job < 0 ? f.mask !== 0 : e.job !== 0 && !(e.job & f.mask)) return false;
   if (isWeapon(e.id) && !f.weapons.includes(e.kind)) return false;

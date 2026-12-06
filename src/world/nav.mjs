@@ -440,10 +440,18 @@ export function navFor(map, who = null) {
   const key = `${map.id}:${speed}:${jump}`;
   let g = graphs.get(key);
   if (g) return g;
+  // (being found in its own thread: the plain ways meanwhile, as below)
+  if (building.has(key)) { const plain = plainFor(map); if (plain) return plain; }
   const file = navFile(map.id, speed, jump);
   const t1 = Date.now();
   try { g = new NavGraph(map, { speed, jump }, JSON.parse(fs.readFileSync(file, 'utf8'))); } catch { g = null; }
   if (g && Date.now() - t1 > 60 && !process.env.VB_NAV_WORKER) console.warn(`[nav] ${map.id} (${speed}/${jump}) read from the disk in ${Date.now() - t1} ms`);
+  // (none yet for this speed and jump: found in a thread of its own, the map's plain ways - 100% speed and jump - used
+  // meanwhile, as any jump those make a quicker or higher jumper makes too; found here only where there are none)
+  if (!g && !process.env.VB_NAV_WORKER && (speed !== 1 || jump !== 1)) {
+    const plain = plainFor(map);
+    if (plain) { buildLater(map.id, speed, jump); return plain; }
+  }
   if (!g) {
     const t0 = Date.now();
     g = new NavGraph(map, { speed, jump });
@@ -453,6 +461,27 @@ export function navFor(map, who = null) {
   }
   graphs.set(key, g);
   return g;
+}
+/** The map's plain ways (100% speed and jump), when they are in memory or on the disk already; else null. */
+function plainFor(map) {
+  const g = graphs.get(`${map.id}:1:1`);
+  if (g) return g;
+  return fs.existsSync(navFile(map.id, 1, 1)) ? navFor(map, null) : null;
+}
+/** Ways being found in this thread's own finder: "map:speed:jump". */
+const building = new Set();
+let finder = null;
+function buildLater(id, speed, jump) {
+  const key = `${id}:${speed}:${jump}`;
+  if (building.has(key)) return;
+  if (!finder) {
+    finder = new Worker(new URL('./navbuild.mjs', import.meta.url), { env: { ...process.env, VB_NAV_WORKER: '1' } });
+    finder.on('message', (m) => building.delete(`${m.id}:${m.speed}:${m.jump}`));
+    finder.on('error', (e) => { console.warn(`[nav] the finder stopped: ${e.message}`); building.clear(); finder = null; });
+    finder.unref();
+  }
+  building.add(key);
+  finder.postMessage({ id, speed, jump });
 }
 function keep(file, edges) {
   try {

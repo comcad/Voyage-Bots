@@ -74,6 +74,7 @@ export class Brain {
   /** Walks to (x, y); true once there, false when there is no way. */
   *walk(x, y, near = 8, most = 90) {
     const w = this.bot.walker;
+    this.walkingTo = { x: Math.round(x), y: Math.round(y), at: Date.now() };
     if (!w.goTo(x, y, near)) return false;
     let t = 0, dt = 1 / 30, paused = this.pausedAt || 0;
     for (;;) {
@@ -91,6 +92,7 @@ export class Brain {
    */
   *travel(target, avoid = this.settings.keepOut || []) {
     target = Number(target);
+    this.travellingTo = target;
     const keep = this.keepPlan;
     this.keepPlan = true;
     try {

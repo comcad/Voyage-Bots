@@ -547,6 +547,8 @@ export class Bot {
       map: this.map?.id ?? this.def.map ?? 0, mapName: this.map?.name ?? (this.def.map ? mapName(this.def.map) : ''), channel: this.state === 'online' ? this.channel + 1 : 0,
       party: this.party ? { id: this.party.id, members: this.party.members?.map((m) => m.name) } : null,
       x: this.body ? Math.round(this.body.x) : null, y: this.body ? Math.round(this.body.y) : null,
+      // (where it is walking to on this map and the map it is off to, for looking into one that seems stuck)
+      walkingTo: this.brain?.walkingTo || null, travellingTo: this.brain?.travellingTo || null,
     };
   }
 

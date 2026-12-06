@@ -61,7 +61,9 @@ export class Hub {
     for (const [k, c] of this.runClaims) if (now - c.at > 2 * 3600000 || this.bots.get(c.botId)?.sum.state === 'offline') this.runClaims.delete(k);
     // (what each bot still needs on a party quest's stage: [charId, map, item, need, have])
     const needs = [...this.where.values()].filter((w) => w.need && now - w.at < 5000).map((w) => [w.charId, w.map, ...w.need]);
-    const m = { t: 'roster', names, charIds, online: this.onlineCount(), runs: [...this.runClaims].map(([k, c]) => [k, c.botId]), crowd: this.crowd(now), needs };
+    const pq = new Map();
+    for (const counts of this.pqBy || []) for (const [k, [s, e]] of Object.entries(counts || {})) { const t = pq.get(k) || [0, 0]; pq.set(k, [t[0] + s, t[1] + e]); }
+    const m = { t: 'roster', names, charIds, online: this.onlineCount(), runs: [...this.runClaims].map(([k, c]) => [k, c.botId]), crowd: this.crowd(now), needs, pq: [...pq].map(([k, [s, e]]) => [k, s, e]) };
     for (const w of this.workers) w.postMessage(m);
   }
 
@@ -92,7 +94,13 @@ export class Hub {
         break;
       case 'defs': for (const d of m.defs) this.keep(d); this.store.save(); break;
       case 'forget': this.drop(m.id); break;
-      case 'where': { const now = Date.now(); for (const [id, map, ch, x, y, charId, people, need] of m.bots) this.where.set(id, { map, ch, x, y, charId, people: people || 0, need: need || null, at: now }); break; }
+      case 'where': {
+        const now = Date.now();
+        for (const [id, map, ch, x, y, charId, people, need] of m.bots) this.where.set(id, { map, ch, x, y, charId, people: people || 0, need: need || null, at: now });
+        // (each thread's count of those looking for a party for each party quest, and of the bots of its levels)
+        (this.pqBy ??= [])[i] = m.pq || {};
+        break;
+      }
       case 'ask': w.postMessage({ t: 'answer', id: m.id, value: m.q === 'listener' ? this.listenerFor(m.data) : m.q === 'claim' ? this.claimLine(m.data.key, m.data.botId) : m.q === 'runClaim' ? this.claimRun(m.data) : null }); break;
       case 'runRelease': { const k = `${m.kind}:${m.key}:${m.channel}`; if (this.runClaims.get(k)?.botId === m.botId) this.runClaims.delete(k); break; }
       case 'talking': this.talkingWith(m.name, m.botId); break;

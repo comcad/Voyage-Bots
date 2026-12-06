@@ -225,6 +225,40 @@ export class RunBoard {
     svc.store.save();
     return true;
   }
+  /** Each party quest's people (this thread's bots): { key: [looking for a party, in the game of its levels] }. */
+  pqCounts() {
+    const out = {}, on = [...this.service.bots.values()].filter((b) => b.state === 'online');
+    for (const q of allPqs()) {
+      const [lo, hi] = q.info.levels;
+      out[q.info.key] = [on.filter((b) => this.seeking(b, q.info.key)).length, on.filter((b) => { const lv = b.stats.level || b.def.level || 1; return lv >= lo && lv <= hi; }).length];
+    }
+    return out;
+  }
+  /** A party quest's people over every thread: { seekers, eligible }. */
+  pqTotals(key) {
+    const hub = this.service.hub?.pq?.get(key);
+    if (hub) return hub;
+    const [seekers, eligible] = this.pqCounts()[key] || [0, 0];
+    return { seekers, eligible };
+  }
+  /**
+   * A party quest of its level whose NPC could use more people looking for a party - fewer there than about one in
+   * six of the bots in the game of its levels (three at least, two parties' worth at most) -, for a bot that hasn't
+   * looked for a party or run a party quest lately: so an NPC is never empty and never the same faces. The one
+   * shortest of people; or null.
+   */
+  pqWanted(bot) {
+    const d = bot.def, now = Date.now(), lv = bot.stats.level || d.level || 1;
+    if (busyWith(bot) || bot.party || (d.lookingFor && now < d.lookingFor.until) || now - (d.lastLook || 0) < 60 * MIN || now - (d.lastRun || 0) < 45 * MIN) return null;
+    let best = null, short = 0;
+    for (const q of allPqs()) {
+      const { levels, party, key } = q.info;
+      if (lv < levels[0] || lv > levels[1]) continue;
+      const t = this.pqTotals(key), want = Math.max(3, Math.min(party[1] * 2, Math.round(t.eligible / 6)));
+      if (want - t.seekers > short) { short = want - t.seekers; best = key; }
+    }
+    return best;
+  }
   /** Is the bot looking for a party for this party quest (at its NPC or on its way), and in none yet? */
   seeking(bot, key) { const l = bot.def.lookingFor; return !!(l && l.key === key && Date.now() < l.until && !bot.party); }
   /** The bots on this channel looking for a party for this party quest. */

@@ -448,7 +448,8 @@ export class Helper extends Orders(BossFighting(Shopping(Fighting(TownBrain)))) 
     const heard = [...(this.jHeard?.values() || [])], people = heard.filter((h) => h.person);
     // (a crowd of bots only when the bots get runs up among themselves, and room for another run; a person, always)
     const crowd = heard.length >= Math.max(2, info.party[0] - 2) && svc.settings?.runs !== false && svc.runs.runs.size < (Number(svc.settings?.maxRuns) || 3);
-    if ((!people.length && !crowd) || svc.runs.active('pq', want.key, bot.channel, bot)) return false;
+    // (only a party quest the bots can take a party through themselves: info.auto)
+    if (!info.auto || (!people.length && !crowd) || svc.runs.active('pq', want.key, bot.channel, bot)) return false;
     if (!people.length && !chance(0.35)) return false;   // (not every one of them at the same moment)
     if (!(yield* svc.runs.claimAcross(bot, 'pq', want.key))) return false;
     svc.runs.claim(bot, 'pq', want.key);

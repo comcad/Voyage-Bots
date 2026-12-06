@@ -12,7 +12,7 @@ import { line, answer, asks, proposes, typingDelay, nameIn, TALK_X } from './cha
 import { stockValue } from './market.mjs';
 import { nextRole, stintFor, WHY } from './day.mjs';
 import { routeBetween, inFm, portalIndex } from '../world/route.mjs';
-import { pqFor } from '../pq/index.mjs';
+import { pqFor, pqByKey } from '../pq/index.mjs';
 import { an } from './runs.mjs';
 import { jobStep } from '../world/jobs.mjs';
 
@@ -512,11 +512,19 @@ export class Brain {
       if (value < 15000 && base !== 'merchant') return next('sold what it had');
     } else if (role === 'helper') {
       if (meso < 5000 && (bot.combat?.potionCount?.() ?? 99) < 20) return to('grinder', rand(30, 60), 'broke and out of potions: hunting for a while');
-      // (a helper only for a bots' run: on to something else once that is over)
-      if (base !== 'helper') return next('back from the party');
+      // (a helper only for a bots' run, or while it looks for a party at a party quest's NPC: on to something else once
+      // that is over)
+      if (base !== 'helper' && !(d.lookingFor && Date.now() < d.lookingFor.until)) return next('back from the party');
     } else {
       if (base === 'merchant' && value >= 100000) return to('merchant', 0, 'back to the market with things to sell');
       if (value >= 150000 && chance(0.5)) return to('merchant', rand(20, 40), 'a bag of things worth selling: off to the Free Market');
+    }
+    // a party quest of its level short of people looking for a party at its NPC: off to look for one there now and
+    // then, whatever it is doing (runs.pqWanted: not every bot at once, not one that looked or ran one lately)
+    if (role !== 'helper' && svc.runs && Date.now() > (this.pqLook || 0)) {
+      this.pqLook = Date.now() + rand(3, 6) * 60000;
+      const key = chance(0.4) && svc.runs.pqWanted(bot);
+      if (key && svc.runs.seek(bot, key, rand(25, 45), `${an(pqByKey(key).info.short)} could use more people: off to look for a party`)) return true;
     }
     // the stint over: something else for a while
     if (Date.now() > d.roleUntil && next()) return true;

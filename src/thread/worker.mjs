@@ -54,7 +54,7 @@ parentPort.on('message', async (m) => {
 setInterval(() => {
   const people = (b) => { let n = 0; for (const o of b.others.values()) if (!o.bot) n++; return n; };
   const need = (b) => { const n = b.brain?.partyNeed; return n ? [n.item, n.need, b.count(n.item)] : 0; };
-  post({ t: 'where', bots: svc.online().filter((b) => b.body && b.map).map((b) => [b.id, b.map.id, b.channel, Math.round(b.body.x), Math.round(b.body.y), b.charId || 0, people(b), need(b)]) });
+  post({ t: 'where', bots: svc.online().filter((b) => b.body && b.map).map((b) => [b.id, b.map.id, b.channel, Math.round(b.body.x), Math.round(b.body.y), b.charId || 0, people(b), need(b)]), pq: svc.runs?.pqCounts?.() || {} });
 }, 500);
 
 svc.start();

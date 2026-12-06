@@ -38,6 +38,9 @@ export const Shopping = (Base) => class extends Base {
   /** The potion of its level: Red to 14, Orange to 34, White after. */
   potionKind() { const lv = this.bot.stats.level || 1; return lv < 15 ? RED : lv < 35 ? ORANGE : WHITE; }
   wantPotions() { return this.bot.def.role === 'helper' || this.bot.def.role === 'leader' ? 150 : 80; }
+  /** Mana potions it likes to carry: a magician's for every spell, a few for another's attack skills, none without one. */
+  wantMana() { return Math.floor((this.bot.stats.job || 0) / 100) % 10 === 2 ? 50 : this.bot.combat?.skillMp?.() ? 30 : 0; }
+  isMage() { return Math.floor((this.bot.stats.job || 0) / 100) % 10 === 2; }
   ammoKind() { const w = this.bot.combat.weapon; return w ? AMMO_FOR[Math.floor(w.id / 10000) % 100] || null : null; }
 
   /**
@@ -48,7 +51,8 @@ export const Shopping = (Base) => class extends Base {
     const bot = this.bot, c = bot.combat;
     if ((bot.meso || 0) < 300 || !bot.inventory || Date.now() < (bot.noShopUntil || 0)) return false;
     const ammo = c.ammoCount();
-    return c.potionCount() < this.wantPotions() * 0.25 || (ammo !== null && ammo < 200) || bot.freeSlots(4) < 3;
+    // (a magician out of mana potions too: with none, it has nothing to fight with)
+    return c.potionCount() < this.wantPotions() * 0.25 || (ammo !== null && ammo < 200) || bot.freeSlots(4) < 3 || (this.isMage() && c.manaCount() < 5);
   }
   /**
    * Before a party quest, where there is no store: short of potions (under half of what it likes to carry) or of
@@ -183,11 +187,6 @@ export const Shopping = (Base) => class extends Base {
       : hpRows.reduce((a, b) => (Math.abs(b.price - POTION_PRICE[pref]) < Math.abs(a.price - POTION_PRICE[pref]) ? b : a)).id;
     const haveHp = [...HP_KINDS].reduce((n, id) => n + bot.count(id), 0);
     bought += yield* buy(this, hp, Math.min(this.wantPotions() - haveHp, Math.floor((bot.meso * 0.5) / (rows.find((r) => r.id === hp)?.price || 50))));
-    const job = bot.stats.job || 0;
-    if (Math.floor(job / 100) % 10 === 2) {
-      const haveMp = [...MP_KINDS].reduce((n, id) => n + bot.count(id), 0);
-      bought += yield* buy(this, BLUE, Math.min(50 - haveMp, Math.floor((bot.meso * 0.4) / 200)));
-    }
     const ammo = this.ammoKind();
     if (ammo) {
       if (isStarOrBullet(ammo)) {
@@ -198,6 +197,12 @@ export const Shopping = (Base) => class extends Base {
           if (row && bot.meso > row.price + 200 && bot.freeSlots(2) > 0 && (yield* this.shopDo(() => bot.ch?.shopBuy(row.row, ammo, 1, row.price))) === 0) bought++;
         }
       } else bought += yield* buy(this, ammo, Math.max(0, 2000 - (bot.combat.ammoCount() || 0)));
+    }
+    // mana potions for its attack skills: a magician's spells, and a few for another's skills (a share of its mesos, after its ammunition)
+    const mana = this.wantMana();
+    if (mana > 0) {
+      const haveMp = [...MP_KINDS].reduce((n, id) => n + bot.count(id), 0);
+      bought += yield* buy(this, BLUE, Math.min(mana - haveMp, Math.floor((bot.meso * (this.isMage() ? 0.4 : 0.25)) / 200)));
     }
     // return scrolls, with mesos to spare after its potion money: the one back to this town the store sells (two when
     // well off; in Sleepywood the one to come back by), or the Nearest Town one where it sells none to a town

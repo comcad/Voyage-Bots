@@ -43,7 +43,7 @@ function standardPdd(cls, lv) {
   return standard[cls]?.[Math.min(200, lv)] || 0;
 }
 
-const skillData = new Map();
+const skillData = new Map(), endures = new Map();
 /** An attack skill's numbers at a level, from Skill/<book>.img: damage %, magic attack, lines, monsters, MP. */
 function skillLevel(id, lv) {
   const key = `${id}:${lv}`;
@@ -117,7 +117,9 @@ export class Combat {
       }
       return style;
     }
-    if (Math.random() < 0.85) {
+    // (most of the time; a magician every time it can: its wand is no weapon to walk up and swing)
+    const mage = Math.floor((this.bot.stats.job || 0) / 100) % 10 === 2;
+    if (mage || Math.random() < 0.85) {
       for (const sk of SKILLS) {
         const lv = skills[sk.id];
         if (!lv || !sk.weapons.includes(Math.floor(w.id / 10000))) continue;
@@ -372,18 +374,48 @@ export class Combat {
         const pot = (low && (this.find(2, (id) => id === 2000005) || this.find(2, (id) => id === 2000004))) || this.find(2, (id) => HP_POTIONS.has(id) && id !== 2000004 && id !== 2000005) || this.find(2, (id) => HP_POTIONS.has(id));
         if (pot) { bot.ch?.useItem(pot.slot, pot.id); this.potionAt = now; this.usedOne(pot); return; }
       }
-      if (s.maxMp && s.mp < s.maxMp * 0.25) {
+      // (mana under a quarter, or too little for two of its attack skills)
+      const need = this.skillMp();
+      if (s.maxMp && (s.mp < s.maxMp * 0.25 || (need && s.mp < need * 2))) {
         const pot = this.find(2, (id) => MP_POTIONS.has(id));
         if (pot) { bot.ch?.useItem(pot.slot, pot.id); this.potionAt = now; this.usedOne(pot); return; }
       }
     }
-    const still = b.fh && !b.vx && this.regenX === Math.round(b.x) && /^(stand|sit)/.test(b.action);
+    // natural recovery, as the client does it: HP every 10s while it keeps still (standing or sitting, not mid-swing;
+    // on a rope too with Endure, every its time), MP every 10s whatever it does (a magician's 3 and a tenth of its INT,
+    // another's 3 and Endure's); the map's recovery over both
+    const still = b.fh && !b.vx && now >= this.busyUntil && this.regenX === Math.round(b.x) && /^(stand|sit)/.test(b.action);
     this.regenX = Math.round(b.x);
-    if (!still) { this.regenAt = now; return; }
-    if (now - this.regenAt >= 10000 && (s.hp < s.maxHp || s.mp < s.maxMp)) {
+    const endure = this.endure(), climbing = !!b.ladder && !!endure;
+    if (!(still || climbing)) this.regenAt = now;
+    if (!this.mpRegenAt) this.mpRegenAt = now;
+    const k = Number(bot.map?.info?.recovery) || 1, mage = Math.floor(((s.job || 0) % 1000) / 100) === 2;
+    let hp = 0, mp = 0;
+    if (now - this.regenAt >= (climbing ? endure.time || 10 : 10) * 1000) {
       this.regenAt = now;
-      bot.ch?.healOverTime(s.hp < s.maxHp ? 10 : 0, s.mp < s.maxMp ? 3 : 0);
+      hp = s.hp < s.maxHp ? Math.min(Math.trunc((10 + (endure?.hp || 0)) * k), s.maxHp - s.hp) : 0;
     }
+    if (now - this.mpRegenAt >= 10000) {
+      this.mpRegenAt = now;
+      const tick = mage ? 3 + Math.floor((s.int || 0) / 10) : 3 + (endure?.mp || 0);
+      mp = s.mp < s.maxMp ? Math.min(Math.trunc(tick * k), 100, s.maxMp - s.mp) : 0;
+    }
+    if (hp || mp) bot.ch?.healOverTime(hp, mp);
+  }
+  /** Endure (an assassin's or a bandit's) at the level it has: { hp, mp, time }, or null. */
+  endure() {
+    const skills = this.bot.skills || {};
+    for (const id of [4100002, 4200001]) {
+      const lv = skills[id];
+      if (!lv) continue;
+      const key = `${id}:${lv}`;
+      if (!endures.has(key)) {
+        const n = readAsset(`Skill/${Math.floor(id / 10000)}.img.json`)?.skill?.[String(id)]?.level?.[String(lv)];
+        endures.set(key, n ? { hp: Number(n.hp) || 0, mp: Number(n.mp) || 0, time: Number(n.time) || 10 } : null);
+      }
+      if (endures.get(key)) return endures.get(key);
+    }
+    return null;
   }
   /** A potion now when HP is under `frac` of the most (one a second at most); true when it drank one. */
   topUp(frac) {
@@ -406,6 +438,21 @@ export class Combat {
 
   /** How many potions are left. */
   potionCount() { let n = 0; for (const it of Object.values(this.inv?.[2] || {})) if (it && HP_POTIONS.has(it.id)) n += it.qty || 0; return n; }
+  /** How many mana potions it carries (the ones for MP alone). */
+  manaCount() { let n = 0; for (const it of Object.values(this.inv?.[2] || {})) if (it && MP_POTIONS.has(it.id) && !HP_POTIONS.has(it.id)) n += it.qty || 0; return n; }
+  /** The MP its cheapest attack skill takes with the weapon it holds, or null when it has none it can use. */
+  skillMp() {
+    const w = this.weapon, skills = this.bot.skills || {};
+    if (!w) return null;
+    let least = null;
+    for (const sk of SKILLS) {
+      const lv = skills[sk.id];
+      if (!lv || !sk.weapons.includes(Math.floor(w.id / 10000))) continue;
+      const d = skillLevel(sk.id, lv);
+      if (d && (least === null || d.mp < least)) least = d.mp;
+    }
+    return least;
+  }
 
   /** A drop we may take, near enough to walk to: ours, our party's, anyone's, or anyone's after a while. */
   drops(range = 400, dy = 120) {

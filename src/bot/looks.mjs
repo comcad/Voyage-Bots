@@ -132,7 +132,12 @@ export function jobFor(cls, level, branchJob = null) {
   const b = c.branches.find((x) => x.job === branchJob || x.job === branchJob - 1) || pick(c.branches);
   return level >= 70 ? b.job + 1 : b.job;
 }
-const branchOf = (cls, job) => (CLASSES[cls].branches.find((b) => b.job === job || b.job + 1 === job) || CLASSES[cls].branches[0]);
+const branchOf = (cls, job) => (CLASSES[cls].branches.find((b) => b.job === job || b.job + 1 === job || b.job + 2 === job) || CLASSES[cls].branches[0]);
+/** The job a new character of this class starts at, whatever its level: its first (a beginner under the first's level). */
+export function startJob(cls, level) {
+  const c = CLASSES[cls] || CLASSES.beginner;
+  return cls === 'beginner' || level < (c.first || 10) ? 0 : c.job;
+}
 
 /** Whether an equip is made for this gender (0 male, 1 female): the id's thousands digit says so (0 or 1), weapons aside. */
 export const forGender = (id, gender) => { if (Math.floor(id / 10000) >= 130) return true; const g = Math.floor(id / 1000) % 10; return g > 1 || g === gender; };
@@ -214,13 +219,15 @@ export const ammoItems = (weaponId) => ammoBag(weaponId && AMMO_FOR[Math.floor(w
 
 /**
  * Everything the server's bot setup sets for a new bot: its level, job, stats (spent the way that class spends them),
- * HP and MP, gear, potions (and stars, arrows or bullets), mesos, and the map it starts on.
+ * HP and MP, gear, potions (and stars, arrows or bullets), mesos, the map it starts on, and its first job's skills
+ * with the rest of the SP it has earned to spend. `aim`: the job it works toward (its stats and gear are for that
+ * branch, as a player's are on the way there).
  */
-export function makeSetup({ cls = 'beginner', level = 1, job = null, map = 100000000, potions = 0, mobility = false, gender = 0, starter = null }) {
+export function makeSetup({ cls = 'beginner', level = 1, job = null, aim = null, map = 100000000, potions = 0, mobility = false, gender = 0, starter = null }) {
   level = Math.max(1, Math.min(200, Math.round(level)));
   job ??= jobFor(cls, level);
-  const c = CLASSES[cls] || CLASSES.beginner;
-  const b = job % 100 ? branchOf(cls, job) : null;
+  const c = CLASSES[cls] || CLASSES.beginner, target = aim ?? job;
+  const b = target % 100 ? branchOf(cls, target) : null;
   const main = b?.main || c.main, second = b?.second || c.second;
   const stats = { str: 4, dex: 4, int: 4, luk: 4 };
   const ap = 25 + 5 * (level - 1);   // what a character has spent by this level
@@ -229,7 +236,7 @@ export function makeSetup({ cls = 'beginner', level = 1, job = null, map = 10000
   stats[main] += ap - (stats[second] - 4);
   const maxHp = Math.min(30000, Math.round(c.hp[1] + c.hp[0] * (level - 1) * (0.9 + Math.random() * 0.2)));
   const maxMp = Math.min(30000, Math.round(c.mp[1] + c.mp[0] * (level - 1) * (0.9 + Math.random() * 0.2)));
-  const gear = gearFor(cls, job, level, stats, gender);
+  const gear = gearFor(cls, target, level, stats, gender);
   // (what it wears replaces everything: the look it was made with stays wherever the level gave nothing better)
   if (starter) {
     const has = (kinds) => gear.equipped.some((id) => kinds.includes(Math.floor(id / 10000)));
@@ -246,7 +253,11 @@ export function makeSetup({ cls = 'beginner', level = 1, job = null, map = 10000
   if (potions && level >= 50) items.push({ id: 2000004, count: 30 + rnd(20) });
   items.push(...ammoBag(gear.ammo));
   if (chance(0.6)) items.push({ id: 3010000, count: 1 });   // the Relaxer chair
-  return { level, job, ...stats, maxHp, maxMp, ap: 0, sp: 0, meso: 1000 * level + rnd(5000 * level), map, equipped: mobility ? withMobility(gear.equipped, level, gender) : gear.equipped, items, skills: skillsFor(cls, job, level) };
+  // (the SP a character of its first job has earned by this level: one with the job, three a level after; what its
+  // first job's attacks don't take is left to spend, as it does once in the game)
+  const skills = skillsFor(cls, job, level), spent = Object.values(skills).reduce((n, v) => n + v, 0);
+  const earned = job && job % 100 === 0 ? Math.max(0, (level - (c.first || 10)) * 3 + 1) : 0;
+  return { level, job, ...stats, maxHp, maxMp, ap: 0, sp: Math.max(0, earned - spent), meso: 1000 * level + rnd(5000 * level), map, equipped: mobility ? withMobility(gear.equipped, level, gender) : gear.equipped, items, skills };
 }
 
 /** The attack skills a character of this class has by its level (first job's, at the levels a player would have them). */

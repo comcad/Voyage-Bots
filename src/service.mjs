@@ -8,7 +8,7 @@ import { threadId } from 'node:worker_threads';
 import { Store } from './store.mjs';
 import { serverApi } from './serverapi.mjs';
 import { Bot } from './bot/bot.mjs';
-import { makeName, nameAllowed, starterLook, makeSetup, jobFor, jobName, PERSONALITIES, isAmmo, weaponOf, ammoItems } from './bot/looks.mjs';
+import { makeName, nameAllowed, starterLook, makeSetup, jobFor, startJob, jobName, PERSONALITIES, isAmmo, weaponOf, ammoItems } from './bot/looks.mjs';
 import { chooseJob, JOB_CLASSES } from './world/jobs.mjs';
 import { brainOf as brainFor } from './bot/island.mjs';
 import { stintFor } from './bot/day.mjs';
@@ -370,7 +370,10 @@ export class BotService {
     if (await this.nameOnServer(name)) throw new Error(`there is already a character called ${name}`);
     this.serverNames?.names.add(name.toLowerCase());
     const cls = spec.cls || 'beginner', level = Math.max(1, Math.min(200, Number(spec.level) || 1));
-    const job = spec.job !== undefined && spec.job !== '' && spec.job !== null ? Number(spec.job) : jobFor(cls, level);
+    // (the job it works toward: the one picked on the page, or a branch of its class for its level; it starts at its
+    // first job whatever its level, and takes the others by the job quests, as a player does)
+    const aim = spec.job !== undefined && spec.job !== '' && spec.job !== null ? Number(spec.job) : jobFor(cls, level);
+    const job = startJob(cls, level);
     const startMap = Number(spec.startMap ?? spec.homeMap) || 100000000;
     if (!getMap(startMap)) throw new Error(`there is no map ${startMap}`);
     const accountName = 'vb' + crypto.randomBytes(5).toString('hex');
@@ -386,18 +389,18 @@ export class BotService {
     // the job it wants: its own class's (a branch of it), or for a beginner the one asked for, one of its own choosing
     // (the default), or none (it stays a beginner)
     const w = spec.wantJob;
-    if (cls !== 'beginner') def.wantJob = chooseJob(cls);
+    if (cls !== 'beginner') def.wantJob = aim % 100 ? { cls, branch: aim - (aim % 10) } : chooseJob(cls);
     else if (w === 'none') def.wantJob = null;
     else def.wantJob = chooseJob(JOB_CLASSES.includes(w) ? w : undefined);
     // (helpers, and some of the others, wear the pieces that give jump: a party quest's climbs ask for it)
-    def.setup = makeSetup({ cls, level, job, map: startMap, potions: def.role === 'helper' || def.role === 'leader' ? 150 : 0, mobility: def.role === 'helper' || def.role === 'leader' || Math.random() < 0.3, gender, starter: def.starter });
+    def.setup = makeSetup({ cls, level, job, aim, map: startMap, potions: def.role === 'helper' || def.role === 'leader' ? 150 : 0, mobility: def.role === 'helper' || def.role === 'leader' || Math.random() < 0.3, gender, starter: def.starter });
     // (a merchant starts like anyone of its level: what it sells it gets by playing and trading, what it buys is what
     // it needs or wants, as for anyone)
     // (its face, hair, skin and clothes are the ones character creation offers, as a new player's: nothing beyond them)
     const added = this.store.add(def, id);
     const bot = new Bot(added, this);
     this.bots.set(added.id, bot);
-    this.log(`made the bot ${name} (${cls}, level ${level}, ${def.role})`);
+    this.log(`made the bot ${name} (${cls}, level ${level}, ${def.role}${def.wantJob && aim % 100 ? `, on its way to ${jobName(aim)}` : ''})`);
     this.onBotChange(bot);
     return bot;
   }

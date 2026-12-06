@@ -51,8 +51,10 @@ export const Shopping = (Base) => class extends Base {
     const bot = this.bot, c = bot.combat;
     if ((bot.meso || 0) < 300 || !bot.inventory || Date.now() < (bot.noShopUntil || 0)) return false;
     const ammo = c.ammoCount();
-    // (a magician out of mana potions too: with none, it has nothing to fight with)
-    return c.potionCount() < this.wantPotions() * 0.25 || (ammo !== null && ammo < 200) || bot.freeSlots(4) < 3 || (this.isMage() && c.manaCount() < 5);
+    // (a magician out of mana potions too: with none, it has nothing to fight with; another with attack skills when it
+    // has none left and the mesos for a few, as a player tired of plain swings goes for more)
+    return c.potionCount() < this.wantPotions() * 0.25 || (ammo !== null && ammo < 200) || bot.freeSlots(4) < 3 || (this.isMage() && c.manaCount() < 5)
+      || (this.wantMana() > 0 && c.manaCount() === 0 && purse(bot) >= 2000 && Date.now() - (bot.manaTripAt || 0) > 20 * 60000);
   }
   /**
    * Before a party quest, where there is no store: short of potions (under half of what it likes to carry) or of
@@ -218,6 +220,8 @@ export const Shopping = (Base) => class extends Base {
     bot.ch?.shopLeave();
     this.shop = null;
     bot.log(`shopped: ${sold} sold, ${bought} bought, mesos ${meso0} -> ${bot.meso}`);
+    // (still no mana potion after a trip, as at a store that sells none: not off for one again for a while)
+    if (this.wantMana() > 0 && bot.combat.manaCount() === 0) bot.manaTripAt = Date.now();
     // (what no store would take, out of a bag that is filling up)
     if (bot.freeSlots(4) < 6 || bot.freeSlots(2) < 4) yield* this.dropJunk();
     // (nothing it could sell or afford: not back for a while, rather than in and out of the store)

@@ -109,7 +109,7 @@ export class Brain {
     if (!m || !b || b.dead || !b.fh || b.ladder || !bot.mobs?.size || m.town || inFm(m.id) || AFLOAT.has(m.id) || pqFor(m.id)) return false;
     const s = bot.stats, c = bot.combat;
     if (!c?.style()) return false;
-    if (s.maxHp && s.hp < s.maxHp * 0.3 && c.potionCount() === 0) return false;
+    if (s.maxHp && s.hp < s.maxHp * 0.5 && c.potionCount() === 0) return false;
     for (const mob of bot.mobs.values()) if (mob.kind.boss) return false;
     return true;
   }
@@ -161,8 +161,10 @@ export class Brain {
         continue;
       }
       // out of reach (or behind a wall for a shot): a step closer on its floor
-      const want = ranged ? rand(110, 200) : rand(28, 48), side = Math.sign(b.x - m.x) || 1;
-      if (!w.goTo(m.x + side * want, m.y, 10)) break;
+      // (one swinging stands with the monster's near side toward the end of its reach, out of the way of its body)
+      const side = Math.sign(b.x - m.x) || 1, mb = m.box(), swing = Math.max(70, s.data?.range || 0), gap = rand(swing - 30, swing - 12);
+      const tx = ranged ? m.x + side * rand(110, 200) : side < 0 ? mb.left - gap : mb.right + gap;
+      if (!w.goTo(tx, m.y, 10)) break;
       let u = 0, dt = 1 / 30;
       while (w.state === 'walking' && u < 0.8) { dt = yield w.tick(dt); u += dt; t += dt; }
       if (w.state === 'walking') w.stop();

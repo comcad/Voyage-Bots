@@ -128,7 +128,7 @@ export const Fighting = (Base) => class extends Base {
     return best;
   }
   /** Low on HP with no HP potions left: time to stop fighting and rest. */
-  lowAndDry() { const s = this.bot.stats; return !!s.maxHp && s.hp < s.maxHp * 0.4 && this.bot.combat.potionCount() === 0; }
+  lowAndDry() { const s = this.bot.stats; return !!s.maxHp && s.hp < s.maxHp * 0.6 && this.bot.combat.potionCount() === 0; }
 
   /**
    * Out of potions and hurt: where players come into the map (monsters don't walk there), on its chair if it has one,
@@ -195,9 +195,13 @@ export const Fighting = (Base) => class extends Base {
         t += yield {};
         continue;
       }
-      const ranged = s.kind === 'ranged' || s.kind === 'magic', want = ranged ? rand(120, 260) : rand(28, 50);
+      const ranged = s.kind === 'ranged' || s.kind === 'magic', want = ranged ? rand(120, 260) : 0;
+      // (a swing reaches 70px in front, a skill's own range when longer: one swinging stands with the monster's near side
+      // toward the end of that, out of the way of its body, as a player hits from as far as the swing goes)
+      const mb = m.box(), dx = m.x - this.body.x, swing = Math.max(70, s.data?.range || 0);
+      const edge = dx > 0 ? mb.left - this.body.x : this.body.x - mb.right;
       // (in reach only standing on a floor: nobody swings from a rope)
-      const dx = m.x - this.body.x, inReach = !!this.body.fh && !this.body.ladder && Math.abs(dx) <= (ranged ? 380 : 62) && Math.abs(m.y - this.body.y) < 60;
+      const inReach = !!this.body.fh && !this.body.ladder && (ranged ? Math.abs(dx) <= 380 : edge <= swing - 4) && Math.abs(m.y - this.body.y) < 60;
       // (within a shot of it but with the ground or a wall between: to a spot with a clear shot, or up to it)
       if (inReach && ranged && c.blockedTo(m)) {
         // (three goes at it, then another one: a spot that looked clear may not be from where it stops)
@@ -223,7 +227,8 @@ export const Fighting = (Base) => class extends Base {
         const side = Math.sign(this.body.x - m.x) || (chance(0.5) ? 1 : -1);
         const w = bot.walker;
         // (it looks again every second or so, but never half way up a rope or in the air: a climb is finished first)
-        if (w.goTo(m.x + side * want, m.y, 10)) { let u = 0, dt = 1 / 30; while (w.state === 'walking' && (u < 1.2 || !this.body.fh || this.body.ladder) && u < 20) { dt = yield w.tick(dt); u += dt; t += dt; } if (w.state === 'walking' && this.body.fh) w.stop(); }
+        const gap = rand(swing - 30, swing - 12), tx = ranged ? m.x + side * want : side < 0 ? mb.left - gap : mb.right + gap;
+        if (w.goTo(tx, m.y, 10)) { let u = 0, dt = 1 / 30; while (w.state === 'walking' && (u < 1.2 || !this.body.fh || this.body.ladder) && u < 20) { dt = yield w.tick(dt); u += dt; t += dt; } if (w.state === 'walking' && this.body.fh) w.stop(); }
         else { t += yield {}; }
         continue;
       }

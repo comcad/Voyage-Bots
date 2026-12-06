@@ -64,7 +64,21 @@ export function wayDead(map, pn, ms = 12 * 3600000) {
   DEAD_WAYS.set(k, Date.now() + ms);
   if (!had) waysChanged();
 }
-onMapsChanged((ids) => { let n = 0; for (const k of [...DEAD_WAYS.keys()]) if (ids.includes(Number(k.split(':')[0]))) { DEAD_WAYS.delete(k); n++; } if (n) waysChanged(); });
+/**
+ * Portals a bot found the ways round their map don't lead to from some of the places one comes onto it (a map that
+ * goes one way: in at the bottom, the door at the top out of reach): "map:portal" -> { from: the portals one comes in
+ * by that don't lead to it, until }. A route that comes onto the map by one of those isn't planned on through that
+ * portal: the bots go the way that does lead there, and stop walking into the dead end. Kept as DEAD_WAYS are.
+ */
+const CUT_WAYS = new Map();
+export function wayCut(map, pn, arrivals, ms = 12 * 3600000) { if (arrivals.length) CUT_WAYS.set(`${map}:${pn}`, { from: new Set(arrivals), until: Date.now() + ms }); }
+const cutWay = (map, pn, arrival, now) => { const c = CUT_WAYS.get(`${map}:${pn}`); return !!c && c.until > now && c.from.has(arrival); };
+onMapsChanged((ids) => {
+  let n = 0;
+  for (const k of [...DEAD_WAYS.keys()]) if (ids.includes(Number(k.split(':')[0]))) { DEAD_WAYS.delete(k); n++; }
+  for (const k of [...CUT_WAYS.keys()]) if (ids.includes(Number(k.split(':')[0]))) CUT_WAYS.delete(k);
+  if (n) waysChanged();
+});
 
 const ENTRANCE = 910000000, HENESYS = 100000000;
 export const inFm = (map) => map >= 910000000 && map <= 910000022;
@@ -129,7 +143,10 @@ function findRoute(from, to, avoid, most, fmExit, roundBad, shut, own) {
   for (let depth = 0; depth < most && frontier.length; depth++) {
     const next = [];
     for (const m of frontier) {
+      // (the portal it comes onto this map by: some of the map's portals may be out of reach from there)
+      const came = CUT_WAYS.size && m !== from ? prev.get(m)?.portal.tn : null;
       for (const p of waysFrom(m, from, fmExit, own && m === from)) {
+        if (came && cutWay(m, p.pn, came, now)) continue;
         if (prev.has(p.tm) || (skip.has(p.tm) && p.tm !== to) || !idx.has(p.tm) || (roundBad && badWay(m, p, now)) || shut?.has(`${m}:${p.pn}`)) continue;
         prev.set(p.tm, { map: m, portal: p });
         if (p.tm === to) {

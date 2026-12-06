@@ -12,7 +12,7 @@ import { mobKind } from '../world/mobs.mjs';
 import { line, answer, asks, proposes, typingDelay, nameIn, TALK_X } from './chat.mjs';
 import { stockValue } from './market.mjs';
 import { nextRole, stintFor, WHY, marketFull } from './day.mjs';
-import { routeBetween, inFm, portalIndex, wayFailed, wayWorked, wayDead } from '../world/route.mjs';
+import { routeBetween, inFm, portalIndex, wayFailed, wayWorked, wayDead, wayCut } from '../world/route.mjs';
 import { pqFor, pqByKey } from '../pq/index.mjs';
 import { an } from './runs.mjs';
 import { jobStep } from '../world/jobs.mjs';
@@ -264,11 +264,6 @@ export class Brain {
               this.shutSaid = said; this.shutSaidAt = Date.now();
               this.bot.log(`no way from where it stands on ${this.map.name} to ${mapName(target)}: the portal${shut.size === 1 ? '' : 's'} ${[...shut].map((k) => k.split(':')[1]).join(', ')} out of reach`, 'warn');
             }
-            return false;
-          }
-          // (a way round them that is far longer than the way through is not set off on: left for now)
-          if (open?.length && route.length > open.length * 2 + 4) {
-            if (Date.now() - (this.roundSaidAt || 0) > 10 * 60000) { this.roundSaidAt = Date.now(); this.bot.log(`the way round from ${this.map.name} to map ${target} is too long (${route.length} maps for ${open.length}): not for now`, 'warn'); }
             return false;
           }
         }
@@ -574,9 +569,43 @@ export class Brain {
   canReach(p) {
     const nav = this.bot.walker?.nav, from = this.standsOn();
     if (!nav || from === undefined) return true;
-    const rope = this.ropeTo(p), x = rope ? rope.x : p.x, y = rope ? rope.y2 : p.y;
-    const f = this.map.fh.below(x, y - 5, 2000) || this.map.fh.below(x, y - 200, 2000);
-    return !!f && nav.reachable(from).has(nav.platformAt(f));
+    const reach = nav.reachable(from);
+    return this.portalFloors(p).some((at) => reach.has(at));
+  }
+  /**
+   * The stretches of floor a portal is taken from: the one under it; or, for one on a ladder or rope over nothing, the
+   * ones that ladder is got onto from (its foot, its top: ropeEnds).
+   */
+  portalFloors(p) {
+    const nav = this.bot.walker?.nav, fh = this.map.fh, out = [];
+    if (!nav) return out;
+    const rope = this.ropeTo(p);
+    const spots = rope ? Object.values(this.ropeEnds(rope)).filter(Boolean) : [p];
+    for (const q of spots) { const f = fh.below(q.x, q.y - 5, 2000) || fh.below(q.x, q.y - 200, 2000), at = f ? nav.platformAt(f) : undefined; if (at !== undefined) out.push(at); }
+    return out;
+  }
+  /**
+   * Where a ladder or rope is got onto: { foot, top }, each { x, y } on the floor there, or null. Its foot, when the
+   * floor under it is near enough (up, or a jump holding up, tried with the physics: a rope that ends high over the
+   * floor is not got onto from below); its top, when a floor is there (down gets onto it).
+   */
+  ropeEnds(l) {
+    const nav = this.bot.walker?.nav, fh = this.map.fh, yAt = fh.constructor.yAt;
+    if (!nav) return { foot: null, top: null };
+    nav.ropeEnds ??= new Map();
+    let ends = nav.ropeEnds.get(l.id);
+    if (ends) return ends;
+    const under = fh.below(l.x, l.y2 - 19, 200), over = fh.below(l.x, l.y1 - 10, 10);
+    let foot = null;
+    if (under) {
+      const b = nav.body(); b.placeAt(l.x, yAt(under, l.x)); b.fh = under;
+      let keys = b.y - l.y2 <= 20 ? { up: true } : { up: true, jump: true };
+      for (let t = 0; t < 2 && !b.ladder; t += 1 / 30) { b.step(1 / 30, keys); keys = { up: true }; }
+      if (b.ladder?.id === l.id) foot = { x: l.x, y: yAt(under, l.x) };
+    }
+    ends = { foot, top: over ? { x: l.x, y: yAt(over, l.x) } : null };
+    nav.ropeEnds.set(l.id, ends);
+    return ends;
   }
   /** The stretch of floor it stands on, or is coming down onto (the map's ways go from one to another); undefined on a rope, or dead. */
   standsOn() {
@@ -596,13 +625,23 @@ export class Brain {
     const set = this.shutHere(), k = `${this.map.id}:${p.pn}`;
     if (set.has(k)) return;
     set.add(k);
-    this.bot.log(`no way to the portal ${p.pn} from where it stands on ${this.map.name}: looking for another way`, 'warn');
-    noteTrouble(this.map, 'none', p.pn, this.bot);
-    // (out of reach from every place one comes onto the map, not just from here: no route is planned through it, by
-    // any bot of this thread, until the map's file changes - route.mjs)
-    const nav = this.bot.walker?.nav, at = (q) => { const f = this.map.fh.below(q.x, q.y - 5, 2000) || this.map.fh.below(q.x, q.y - 200, 2000); return f ? nav.platformAt(f) : undefined; };
-    const rope = this.ropeTo(p), to = nav && at(rope ? { x: rope.x, y: rope.y2 } : p);
-    if (nav && this.map.portals.filter((q) => q !== p && q.pn && q.pt !== 6).every((q) => { const from = at(q); return from === undefined || !nav.reachable(from).has(to); })) wayDead(this.map.id, p.pn);
+    // (said, and counted for the page, once in a while: the same bot at the same portal is one finding)
+    this.shutNoted ??= new Map();
+    if (Date.now() - (this.shutNoted.get(k) || 0) > 10 * 60000) {
+      this.shutNoted.set(k, Date.now());
+      this.bot.log(`no way to the portal ${p.pn} from where it stands on ${this.map.name}: looking for another way`, 'warn');
+      noteTrouble(this.map, 'none', p.pn, this.bot);
+    }
+    // What the ways round the map say of this portal goes for every bot of the thread (route.mjs): the portals one
+    // comes onto the map by that don't lead to it are noted, so a route coming in by one of those isn't planned on
+    // through it (a map that goes one way); out of reach from all of them, no route is planned through it at all.
+    const nav = this.bot.walker?.nav;
+    if (!nav) return;
+    const to = this.portalFloors(p), floor = (q) => { const f = this.map.fh.below(q.x, q.y - 5, 2000) || this.map.fh.below(q.x, q.y - 200, 2000); return f ? nav.platformAt(f) : undefined; };
+    const ins = this.map.portals.filter((q) => q !== p && q.pn && q.pt !== 6);
+    const lost = ins.filter((q) => { const from = floor(q); return from === undefined || !to.some((at) => nav.reachable(from).has(at)); });
+    if (lost.length === ins.length) wayDead(this.map.id, p.pn);
+    else wayCut(this.map.id, p.pn, lost.map((q) => q.pn));
   }
   /** Whether none of the map's portals to other maps is in reach from where it stands (and it has some). */
   boxedIn() {
@@ -640,17 +679,28 @@ export class Brain {
     return this.map.ladders.find((l) => Math.abs(l.x - p.x) <= 25 && l.y1 <= p.y + 30 && l.y2 >= p.y + 10) || null;
   }
   /**
-   * Up a ladder or rope into a portal at its side: to its foot, onto it (up, or a jump holding up when its foot is out
-   * of reach), and climbed to the portal's height. True once there, holding on.
+   * Onto a ladder or rope and along it into a portal at its side: from its foot (up, or a jump holding up when its
+   * foot is a little out of reach) or, where that is too high over the floor, from its top (down), then climbed to
+   * the portal's height. True once there, holding on.
    */
   *climbTo(l, p) {
     if (!this.body.ladder || this.body.ladder.id !== l.id) {
-      if (!(yield* this.walk(l.x, l.y2, 4, 300))) return false;
-      const reach = this.body.y - l.y2 <= 20;
-      for (let t = 0, first = true; t < 2 && !this.body.ladder; first = false) t += yield reach || !first ? { up: true } : { up: true, jump: true };
+      // from its foot where the floor under it is near enough to get on from; else from its top, where down gets
+      // onto it (a rope that ends high over the floor, its portal part way down it); whichever it can walk to
+      const ends = this.ropeEnds(l), nav = this.bot.walker?.nav, at = this.standsOn(), reach = nav && at !== undefined ? nav.reachable(at) : null;
+      const open = (e) => { if (!e) return false; const f = this.map.fh.below(e.x, e.y - 5, 60); return !reach || (!!f && reach.has(nav.platformAt(f))); };
+      if (open(ends.foot)) {
+        if (!(yield* this.walk(l.x, l.y2, 4, 300))) return false;
+        const reachIt = this.body.y - l.y2 <= 20;
+        for (let t = 0, first = true; t < 2 && !this.body.ladder; first = false) t += yield reachIt || !first ? { up: true } : { up: true, jump: true };
+      } else if (open(ends.top)) {
+        if (!(yield* this.walk(ends.top.x, ends.top.y, 4, 300))) return false;
+        for (let t = 0; t < 2 && !this.body.ladder;) t += yield { down: true };
+      } else return false;
       if (this.body.ladder?.id !== l.id) return false;
     }
-    for (let t = 0; t < 30 && this.body.ladder && this.body.y > p.y + 15;) t += yield { up: true };
+    // (up or down it to the portal's height)
+    for (let t = 0; t < 30 && this.body.ladder && Math.abs(this.body.y - p.y) > 15;) t += yield this.body.y > p.y ? { up: true } : { down: true };
     return !!this.body.ladder && Math.abs(this.body.y - p.y) < 45;
   }
   /**

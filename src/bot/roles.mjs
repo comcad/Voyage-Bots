@@ -401,9 +401,10 @@ const Orders = (Base) => class extends Base {
 export class Townsperson extends Orders(Questing(Shopping(Fighting(TownBrain)))) {
   get gearTrips() { return true; }
   *main() {
-    // (a stint about town just taken up where it can walk to Henesys: there most times, where people hang out)
+    // (about town, just taken up or just back in the game, where it can walk to Henesys: there most times, where
+    // people hang out)
     const d = this.bot.def;
-    if (!this.hangoutLook && this.map && this.map.id !== HANGOUT && Date.now() - (d.roleSince || 0) < 3 * 60000) {
+    if (!this.hangoutLook && this.map && this.map.id !== HANGOUT) {
       this.hangoutLook = true;
       if (chance(0.65) && townsFrom(this.map.id, this.keepAway(), d.fmFrom).some((t) => t.id === HANGOUT)) {
         this.bot.log('off to Henesys, where people hang out');

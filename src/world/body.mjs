@@ -43,6 +43,7 @@ export class Body {
     if (this.fh) { this.y = Footholds.yAt(this.fh, x); this.zMass = this.fh.zMass; }
     this.moveBuf = []; this.moveTotal = 0; this.lastSent = null; this.movePos = null; this.moveEvent = null;
     this.wasAirborne = fall; this.downOfh = 0;
+    this.told = { x: Math.round(this.x), y: Math.round(this.y) };   // (where the server put us)
   }
 
   /** Arriving at a portal: 10px over it, falling onto the floor below, as the client does. */
@@ -278,6 +279,9 @@ export class Body {
     const at = lastSent || first || { x: Math.round(this.x), y: Math.round(this.y) };
     this.send({ x: at.x, y: at.y }, send.map((m) => ({ ...m, duration: Math.round(m.duration) })));
     this.lastSent = send[send.length - 1];
+    // where the server has us now: it takes a position only from a plain move (0, 5, 17), not a jump, a down-jump's
+    // fall (15) or a teleport, so after a drop it still has us up where we jumped from until a plain move goes out
+    for (let i = send.length - 1; i >= 0; i--) { const m = send[i]; if (m.cmd === 0 || m.cmd === 5 || m.cmd === 17) { this.told = { x: m.x, y: m.y }; break; } }
   }
 
   /** Where you stand, for packets that carry it. */

@@ -341,9 +341,20 @@ export class Combat {
     return Math.max(1, Math.floor((((tm * tm) / 1000 + tm) / 30 + int / 200) * (mad || 1)));
   }
 
-  get ready() { return this.bot.body.now >= this.busyUntil && !this.bot.body.dead && !this.bot.body.ladder && !!this.bot.body.fh; }
+  get ready() { return this.bot.body.now >= this.busyUntil && !this.bot.body.dead && !this.bot.body.ladder && !!this.bot.body.fh && this.toldNear(); }
   /** Ready to attack in the air (a jump's attack: the game allows one off a jump, not off a rope). */
-  get readyInAir() { return this.bot.body.now >= this.busyUntil && !this.bot.body.dead && !this.bot.body.ladder; }
+  get readyInAir() { return this.bot.body.now >= this.busyUntil && !this.bot.body.dead && !this.bot.body.ladder && this.toldNear(); }
+  /**
+   * Whether the server has us about where we are: a blow struck far from where it last heard we stood (as just down
+   * from a drop, before the next move has gone out) is one it flags. A moment's wait until it hears; after 2s, on
+   * anyway.
+   */
+  toldNear() {
+    const b = this.bot.body;
+    if (!b.told || Math.hypot(b.x - b.told.x, b.y - b.told.y) <= 150) { this.farSince = 0; return true; }
+    this.farSince ||= b.now;
+    return b.now - this.farSince > 2000;
+  }
 
   /** One attack at what is in reach (sent even at nothing, as a swing is); the pose's length, or 0 if it can't. */
   swing({ air = false } = {}) {

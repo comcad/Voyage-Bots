@@ -947,8 +947,6 @@ export class TownBrain extends Brain {
       // (it pauses here, the chat its plan meanwhile, and stands about on after it)
       if (bot.service?.social?.maybeChat(bot)) { yield {}; continue; }
       yield* this.wait(step); t += step;
-      // (turning about, a face now and then: only where a person can see it)
-      if (!bot.watched) continue;
       const r = Math.random() / this.busy;
       const free = this.body.fh && !this.body.seat && !this.body.ladder;
       if (r < 0.15) yield* this.face(this.body.x + (this.body.facingRight ? -1 : 1));

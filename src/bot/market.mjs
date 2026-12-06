@@ -59,8 +59,8 @@ export function good(id) {
   const g = BY_ID.get(id), info = itemInfo(id);
   if (info.tradeBlock || info.quest || info.cash || Math.floor(id / 1000000) === 3) return null;
   const name = itemName(id), p = priceOf(id);
-  // (before the market has priced it: what Free Market players paid, where known)
-  return { id, ad: g?.ad || name.replace(/^Scroll for /, '').replace(/ for /g, ' '), set: !!g?.set, value: p.seen ? p.each : (g?.value ?? p.each) };
+  // (before the market or the guide has priced it: what Free Market players paid, where known)
+  return { id, ad: g?.ad || name.replace(/^Scroll for /, '').replace(/ for /g, ' '), set: !!g?.set, value: p.known ? p.each : (g?.value ?? p.each) };
 }
 /** Rounded as prices are: to 10 below 10k, to 1k above. */
 const round = (n) => { const step = n >= 10000 ? 1000 : n >= 1000 ? 100 : 10; return Math.max(step, Math.round(n / step) * step); };

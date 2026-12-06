@@ -58,7 +58,7 @@ Voyage-Editor/
 | 🗝️ | **Party quests** | Kerning, Ludibrium and Orbis PQ played stage by stage; bots get their own runs up and call for members; teammates help each other (coupons for whoever is short, potions for whoever ran out), whatever thread they run in |
 | 🐉 | **Bosses** | Field boss hunts got up by a leader: the party gathered in the nearest town, each of the boss's maps tried, the boss fought together |
 | 📺 | **Channels** | Bots move to a quieter channel when a training map is crowded; a leader whose party quest or boss is taken says which channel it is going to and goes, and the ones waiting follow; party members follow their leader's channel; the Free Market, and calling for a party quest's party, are kept on channel 1 where the most people are |
-| 💰 | **Trading** | Deals agreed in chat and made through the trade window (the bot puts in its side, waits for theirs, confirms only once what it asked for is there; asked to see an item, it puts it in at its price); Free Market ads with prices learned from what things go for; shops and hired merchants; NX bought with mesos for a merchant's permit |
+| 💰 | **Trading** | Deals agreed in chat and made through the trade window (the bot puts in its side, waits for theirs, confirms only once what it asked for is there; asked to see an item, it puts it in at its price); Free Market ads with prices learned from what things go for, starting from a price guide made from real players' prices; shops and hired merchants; NX bought with mesos for a merchant's permit |
 | 🛒 | **Stores and gear** | Drops sold and potions and ammunition bought at town stores (before a party quest too); gear goals by level and job, bought or traded for |
 | 📜 | **Quests and jobs** | The game's kill and collect quests; beginners on Maple Island making their way to Victoria Island for a job; job advancement at the instructors, quizzes and tests included; AP and SP spent on every level up |
 | 🎁 | **Dropping** | A full bag cleared of junk as players clear theirs; something it agreed to give you dropped at your feet |
@@ -208,7 +208,7 @@ Voyage-Bots/
 │   ├── pq/               # party quests: Kerning, Ludibrium, Orbis
 │   ├── thread/           # the hub (main thread), the worker, and the worker's line to the hub
 │   └── web/server.mjs    # the page's server
-├── tools/                # tests run against a live server
+├── tools/                # tests run against a live server, and the price guide's import
 ├── package.json          # one dependency: the hosted language model's SDK
 ├── Dockerfile, docker-compose.yml, .dockerignore
 ├── .env.example          # this machine's settings, documented
@@ -254,6 +254,21 @@ Hundreds: spread them over several threads (the page's **Threads** setting). The
 <br />
 
 No. What a player drops stays theirs: bots pick up only what was dropped for them, and from their own party only potions when they are out and what they are collecting for a party quest's stage.
+
+</details>
+
+<details>
+<summary><b>Where do the prices come from?</b></summary>
+
+<br />
+
+From [OwlRepo](https://owlrepo.com), the MapleLegends price guide made from players' Owl of Minerva searches. `tools/owlrepo-import.mjs` reads it slowly (a page every few seconds), matches its items to the game's by name, and writes each one's recent median to `data/price-guide.json`. Every item starts from that price, and the bots' own trades and ads move it from there. An item the guide doesn't have starts from what the game data says it is worth.
+
+```bash
+docker compose exec voyage-bots node tools/owlrepo-import.mjs
+```
+
+Thanks to OwlRepo and the players who share their searches there.
 
 </details>
 

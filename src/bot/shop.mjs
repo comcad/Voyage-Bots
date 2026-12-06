@@ -74,8 +74,8 @@ export const Shopping = (Base) => class extends Base {
   }
 
   /**
-   * What it carries that is no use to it and worth next to nothing: of an item a store pays under `cheap` mesos for
-   * (1: nothing at all) and the market has never priced, what is over what it keeps (for its quests, its potions and
+   * What it carries that is no use to it and worth next to nothing: of an item worth under `cheap` mesos (1: nothing at
+   * all) to a store and to players alike, what is over what it keeps (for its quests, its potions and
    * ammunition, the gear it works toward). Use and etc items only; whole stacks first, the cheapest first.
    * [{ tab, slot, id, qty }]
    */
@@ -89,9 +89,10 @@ export const Shopping = (Base) => class extends Base {
         stacks.get(it.id).push({ slot: Number(slot), qty: it.qty || 1 });
       }
       for (const [id, list] of stacks) {
-        const info = itemInfo(id), each = info.price || 0;
-        // (scrolls and skill books are worth something to someone, whatever a store gives for them)
-        if (info.cash || info.quest || priceOf(id).seen > 0 || NEVER_JUNK.has(Math.floor(id / 10000))) continue;
+        // (scrolls and skill books are worth something to someone, whatever a store gives for them; anything else is
+        // worth what a store gives or what players pay for it, whichever is more)
+        const info = itemInfo(id), pr = priceOf(id), each = Math.max(info.price || 0, pr.known ? pr.each : 0);
+        if (info.cash || info.quest || NEVER_JUNK.has(Math.floor(id / 10000))) continue;
         let over = list.reduce((n, s) => n + s.qty, 0) - (keep.get(id) || 0);
         for (const s of list.sort((a, b) => a.qty - b.qty)) {
           const qty = Math.min(s.qty, over);

@@ -29,7 +29,7 @@ function rawInfo(id) {
 
 const num = (v, d = 0) => { const n = Number(v?.value ?? v); return Number.isFinite(n) ? n : d; };
 
-/** { name, slotMax, price, unitPrice, tradeBlock, quest, only, cash } for an item. */
+/** { name, slotMax, price, unitPrice, reqLevel, tradeBlock, quest, only, cash } for an item. */
 export function itemInfo(id) {
   const i = rawInfo(id), tab = Math.floor(id / 1000000);
   return {
@@ -37,6 +37,7 @@ export function itemInfo(id) {
     slotMax: tab === 1 ? 1 : num(i.slotMax, 100),
     price: num(i.price),
     unitPrice: num(i.unitPrice),
+    reqLevel: num(i.reqLevel),
     tradeBlock: !!num(i.tradeBlock),
     quest: !!num(i.quest),
     only: !!num(i.only),

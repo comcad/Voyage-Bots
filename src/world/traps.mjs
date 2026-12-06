@@ -35,7 +35,7 @@ function frameBox(o, f) {
 }
 
 const byMap = new WeakMap();
-/** The map's traps: [{ frames: [{ box, delay, a0, a1 }], cycle, repeat, info, flip }]. */
+/** The map's traps: [{ frames: [{ box, delay, a0, a1 }], cycle, repeat, info, flip, span }]. */
 export function trapsOf(map) {
   if (!map) return [];
   let out = byMap.get(map);
@@ -54,7 +54,10 @@ export function trapsOf(map) {
       const frames = kids(node).map((f) => ({ box: frameBox(o, f), delay: Number(f.delay) || DEFAULT_DELAY, a0: f.a0, a1: f.a1 }));
       if (!frames.length || frames.every((f) => !f.box)) continue;
       const cycle = frames.reduce((s, f) => s + f.delay, 0);
-      out.push({ frames, cycle, repeat: frames.length > 1 ? Math.max(0, Number(node.repeat) || 0) : 0, info: node, flip: o.f });
+      // (every frame's box together: where it can hurt at some time, what a jump over it has to clear)
+      const boxes = frames.filter((f) => f.box).map((f) => f.box);
+      const span = { left: Math.min(...boxes.map((r) => r.left)), top: Math.min(...boxes.map((r) => r.top)), right: Math.max(...boxes.map((r) => r.right)), bottom: Math.max(...boxes.map((r) => r.bottom)) };
+      out.push({ frames, cycle, repeat: frames.length > 1 ? Math.max(0, Number(node.repeat) || 0) : 0, info: node, flip: o.f, span });
     }
   }
   byMap.set(map, out);

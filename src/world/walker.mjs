@@ -3,7 +3,8 @@
  * a player would (walk to the takeoff, jump holding the way, climb holding up...). A landing somewhere unexpected, or
  * no progress for a while, plans again from where the body is.
  */
-import { PHYS, groundBrake } from './physics.mjs';
+import { PHYS, groundBrake, Footholds } from './physics.mjs';
+import { trapsOf } from './traps.mjs';
 import { navFor } from './nav.mjs';
 import { swimKeys } from './swim.mjs';
 
@@ -20,6 +21,7 @@ export class Walker {
 
   /** Sets off for (x, y): the floor at or under it. `near`: how close counts as there. */
   goTo(x, y, near = 8) {
+    x = this.clearOfTraps(x, y);
     // the same goal while already on the way: the plan in hand goes on
     if (this.state === 'walking' && this.goal && Math.abs(this.goal.x - x) < 12 && Math.abs(this.goal.y - y) < 12) return true;
     const f = this.body.map.fh.below(x, y - 5, 2000) || this.body.map.fh.below(x, y - 200, 2000);
@@ -31,6 +33,25 @@ export class Walker {
   }
 
   stop() { this.goal = null; this.path = null; this.state = 'idle'; }
+
+  /**
+   * A spot to stand at that no trap reaches: one where the body would touch a trap's box is moved just past its
+   * nearer side (the other side if the floor doesn't go on there), as a player stops short of spikes.
+   */
+  clearOfTraps(x, y) {
+    const map = this.body.map, traps = trapsOf(map);
+    if (!traps.length) return x;
+    const f = map.fh.below(x, y - 60, 120);
+    if (!f) return x;
+    const fy = Footholds.yAt(f, x), level = (nx) => { const g = map.fh.below(nx, fy - 60, 120); return !!g && Math.abs(Footholds.yAt(g, nx) - fy) <= 30; };
+    for (let guard = 0; guard < 4; guard++) {
+      const t = traps.find((q) => q.span.top < fy && q.span.bottom > fy - 65 && x > q.span.left - 26 && x < q.span.right + 26);
+      if (!t) return x;
+      const l = t.span.left - 27, r = t.span.right + 27, first = x - l < r - x ? l : r, other = first === l ? r : l;
+      if (level(first)) x = first; else if (level(other)) x = other; else return x;
+    }
+    return x;
+  }
 
   plan() {
     const b = this.body, from = this.nav.platformAt(b.fh);
@@ -63,10 +84,69 @@ export class Walker {
    * (a stutter on every landing).
    */
   tick(dt = 1 / 30) {
-    const k = this.keys(dt);
-    if (k !== null) return k;
-    this.again = true;
-    try { return this.keys(dt) || {}; } finally { this.again = false; }
+    let k = this.keys(dt);
+    if (k === null) {
+      this.again = true;
+      try { k = this.keys(dt) || {}; } finally { this.again = false; }
+    }
+    return this.overTraps(k);
+  }
+
+  /**
+   * Over a trap on the way, as a player hops spikes: walking along a floor toward one close ahead that a jump from
+   * here clears (the body above its box all the way across, and the floor going on where it comes down), a jump at the
+   * right moment, the way held through the air. Traps a few steps apart count as one; one too tall or too wide to clear
+   * is walked through, as it is when it is noticed too late.
+   */
+  overTraps(k) {
+    const b = this.body;
+    if (this.hopping) {
+      if (!b.fh && !b.ladder && b.now - this.hopAt < 1500) return { dir: this.hopping };
+      this.hopping = 0;
+    }
+    if (!k.dir || k.jump || k.down || k.up || k.portal || !b.fh || b.ladder || this.state !== 'walking') return k;
+    const map = b.map, traps = trapsOf(map);
+    if (!traps.length || !b.jumpAllowed() || map.swimming(b.x, b.y)) return k;
+    const dir = k.dir, front = b.x + dir * 22;
+    // the traps ahead on this floor, nearest first, within the body's height over the floor where each is
+    const ahead = [];
+    for (const t of traps) {
+      const r = t.span, cx = (r.left + r.right) / 2;
+      const d = dir > 0 ? r.left - front : front - r.right;
+      if (d <= 0 || d > 140) continue;
+      const f = map.fh.below(cx, b.y - 60, 120), fy = f ? Footholds.yAt(f, cx) : b.y;
+      if (Math.abs(fy - b.y) > 40 || r.top >= fy || r.bottom <= fy - 65) continue;
+      ahead.push({ d, w: r.right - r.left, h: fy - r.top });
+    }
+    if (!ahead.length) return k;
+    ahead.sort((p, q) => p.d - q.d);
+    // (ones closer than a body's width apart are one stretch to clear)
+    let { d, w, h } = ahead[0];
+    for (const a of ahead.slice(1)) {
+      if (a.d > d + w + 44) break;
+      w = Math.max(w, a.d + a.w - d); h = Math.max(h, a.h);
+    }
+    // only walking along (not in the middle of a way), and not when where it is going, or the start of its next way,
+    // comes first
+    const e = this.path?.[this.i];
+    if (e && this.phase !== 'approach') return k;
+    const stopX = e ? e.fx : this.goal?.x;
+    if (stopX !== undefined && (stopX - b.x) * dir < d + w + 44) return k;
+    // the jump: the speed across it takes off with (a direction adds 0.8 of the walk speed, up to the walk speed),
+    // its height over time, and when the body is above the trap (with a few px to spare)
+    const J = PHYS.walk * (b.speed || 1), vx = b.vx * dir;
+    const v = Math.min(J, vx < J * 0.8 ? vx + J * 0.8 : vx);
+    const up = PHYS.jump * (b.jump || 1), g2 = PHYS.gravity, H = h + 3, disc = up * up - 2 * g2 * H;
+    if (disc <= 0 || v <= 0) return k;
+    const ta = (up - Math.sqrt(disc)) / g2, tb = (up + Math.sqrt(disc)) / g2;
+    const lo = v * ta, hi = v * tb - (w + 44 + 4);
+    if (lo > hi || d < lo || d > (lo + hi) / 2) return k;
+    // where it comes down: the floor must go on there, about level, and before the next way's start
+    const span = v * (2 * up / g2), lx = b.x + dir * span;
+    const land = map.fh.below(lx, b.y - 60, 120);
+    if (!land || Math.abs(Footholds.yAt(land, lx) - b.y) > 30) return k;
+    this.hopping = dir; this.hopAt = b.now;
+    return { ...k, jump: true };
   }
   /** The step's keys; null when a way has just finished or the plan was dropped (next keys at once: see tick). */
   keys(dt) {

@@ -112,7 +112,7 @@ export const Questing = (Base) => class extends Base {
     yield* this.wait(0.5);
     const npc = [...bot.npcs.values()].find((n) => n.id === npcId);
     if (!npc) return null;
-    const near = this.spotNear(npc.x, npc.y, 50) || { x: npc.x, y: npc.y };
+    const near = this.npcSpot(npc);
     yield* this.walk(near.x, near.y, 14, 60);
     yield* this.face(npc.x);
     return npc;

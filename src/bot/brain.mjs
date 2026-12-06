@@ -759,6 +759,24 @@ export class Brain {
   }
 
   /** Walks up to an NPC on this map (by its id), talks to it, and returns its first page ({ type, text }), or null. */
+  /**
+   * Where to stand to talk with an NPC, as a player clicks one from a step or two off (the game takes a click on any
+   * NPC on the screen): a floor it can get to, a stride to a few from the NPC, on the side it comes from mostly, and
+   * as far as it can be from anyone standing there already - not on top of the NPC, nor of the others using it.
+   */
+  npcSpot(npc) {
+    const side = this.body.x < npc.x ? -1 : 1;
+    let best = null, bestGap = -1;
+    for (let i = 0; i < 10; i++) {
+      const s = this.reachableNear(npc.x + rand(50, 170) * (chance(0.8) ? side : -side), npc.y);
+      if (!s || Math.abs(s.x - npc.x) > 260 || Math.abs(s.y - npc.y) > 120) continue;
+      let gap = 9999;
+      for (const o of this.bot.others.values()) gap = Math.min(gap, Math.abs(o.x - s.x) + Math.abs(o.y - s.y) * 2);
+      if (gap > bestGap) { bestGap = gap; best = s; }
+      if (gap > 45) break;
+    }
+    return best || this.reachableNear(npc.x, npc.y) || this.spotNear(npc.x, npc.y, 40) || { x: npc.x, y: npc.y };
+  }
   *talkTo(npcId, most = 60) {
     const bot = this.bot;
     const npc = [...bot.npcs.values()].find((n) => n.id === npcId);
@@ -766,7 +784,7 @@ export class Brain {
     // (one it can't get next to, up on a ledge, is clicked from the nearest place it can get to with the NPC on the
     // screen, as the game lets a player click any NPC they can see)
     const onScreen = () => Math.abs(npc.x - this.body.x) < 380 && Math.abs(npc.y - this.body.y) < 280;
-    const near = this.reachableNear(npc.x, npc.y) || this.spotNear(npc.x, npc.y, 40) || { x: npc.x, y: npc.y };
+    const near = this.npcSpot(npc);
     if (!(yield* this.walk(near.x, near.y, 12, most)) && !onScreen()) return null;
     yield* this.face(npc.x);
     yield* this.wait(rand(0.4, 1.2));

@@ -118,7 +118,7 @@ export const HiredMerchanting = (Base) => class extends Base {
     bot.setActivity('collecting from Fredrick');
     const npc = [...bot.npcs.values()].find((n) => n.id === FREDRICK);
     if (!npc) return false;
-    const s = this.spotNear(npc.x, npc.y, 40) || { x: npc.x, y: npc.y };
+    const s = this.npcSpot(npc);
     yield* this.walk(s.x, s.y, 12, 40);
     yield* this.face(npc.x);
     yield* this.wait(rand(0.8, 1.6));

@@ -212,7 +212,7 @@ export const Shopping = (Base) => class extends Base {
     if (this.map.id !== store.map && !(yield* this.travel(store.map))) { bot.log('could not get to the store', 'warn'); return false; }
     const npc = [...bot.npcs.values()].find((n) => n.id === store.npc);
     if (!npc) return false;
-    const near = this.reachableNear?.(npc.x, npc.y) || this.spotNear(npc.x, npc.y, 40) || { x: npc.x, y: npc.y };
+    const near = this.npcSpot(npc);
     yield* this.walk(near.x, near.y, 12, 40);
     yield* this.face(npc.x);
     yield* this.wait(rand(0.6, 1.6));

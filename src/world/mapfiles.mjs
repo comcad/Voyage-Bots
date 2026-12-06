@@ -27,6 +27,13 @@ let own = null, customs = null;   // id -> { file, stamp }, of each folder
 let files = null;                 // id -> { file, stamp }: the one read (the customs folder's first)
 let rev = 0, lookedCustoms = 0, lookedOwn = 0, ownDates = '';
 const listeners = [];
+// The listing is asked for at every map looked up and every step of a route planned, thousands of times a second, so
+// asking must cost nothing: not even the clock is read (a microsecond on some machines). A timer says every few
+// seconds that it is time to see whether a look is due.
+let due = true, beats = 0;
+setInterval(() => { due = true; beats++; }, 3000).unref();
+/** Goes up every few seconds: for others that look at a file now and then without reading the clock each time. */
+export const mapBeats = () => beats;
 
 function listInto(root, custom, into) {
   let dirs;
@@ -72,6 +79,8 @@ const differing = (was, now, into) => {
 };
 
 function look() {
+  if (!due && files) return;
+  due = false;
   const now = Date.now();
   if (!files) {
     own = listInto(ownRoot(), false, new Map());
@@ -106,6 +115,8 @@ function look() {
 export function mapFiles() { look(); return files; }
 /** Goes up each time any map's file changed, came or went. */
 export function mapsRev() { look(); return rev; }
+/** The same without looking: for something asked so often that it only looks every few seconds itself (mapBeats). */
+export const mapsRevNow = () => rev;
 /** `fn(ids)` is called with the maps whose file changed, came or went, as that is found out. */
 export function onMapsChanged(fn) { listeners.push(fn); }
 

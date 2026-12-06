@@ -9,7 +9,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../config.mjs';
 import { Footholds } from './physics.mjs';
-import { mapFiles, lookAt, onMapsChanged, mapRel } from './mapfiles.mjs';
+import { mapFiles, lookAt, onMapsChanged, mapRel, mapBeats } from './mapfiles.mjs';
 
 export const mapFile = mapRel;
 const sha = (text) => crypto.createHash('sha1').update(text).digest('hex').slice(0, 12);
@@ -31,9 +31,12 @@ const clean = (o) => (o && typeof o === 'object' && !Array.isArray(o) ? Object.f
 /** Footholds keep their numbers: only the layers and groups are cleaned. */
 const cleanFootholds = (o) => Object.fromEntries(vals(o).map(([layer, groups]) => [layer, Object.fromEntries(vals(groups).map(([g, list]) => [g, Object.fromEntries(vals(list))]))]));
 
-let mapNames = null, namesOf = '', namesLooked = 0;
+let mapNames = null, namesOf = '', namesLooked = 0, namesBeat = -1;
 /** Every map's names: id -> { street, name }, from String/Map.img (read again when that file changes: a new map's name). */
 export function allMapNames() {
+  // (asked for at every name: the clock is read only once in a few seconds)
+  if (mapNames && namesBeat === mapBeats()) return mapNames;
+  namesBeat = mapBeats();
   const now = Date.now();
   if (mapNames && now - namesLooked < 60000) return mapNames;
   namesLooked = now;

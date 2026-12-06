@@ -2,7 +2,7 @@
  * Going from map to map: every map's portals to other maps (an index of them is built from the assets, kept in
  * data/cache and kept up with the map files), and the shortest chain of portals between two maps.
  */
-import { mapIndex, onMapsChanged } from './mapfiles.mjs';
+import { mapIndex, onMapsChanged, mapBeats, mapsRevNow } from './mapfiles.mjs';
 
 /**
  * Script doors that let anyone through, and where to: the Magic Library (Ellinia), the Bowman school (Henesys Park),
@@ -36,7 +36,14 @@ const ways = mapIndex('portals-5', waysOut);
  * from every map file the first time (a few seconds), then kept, and a map's part made again when its file changes: a
  * portal moved, added or taken out by an edit, a new map, is in the next route planned.
  */
-export function portalIndex() { return ways.all(); }
+export function portalIndex() {
+  // (asked for at every step of every route planned: brought up to date only when a map's file has changed or a few
+  // seconds have passed, and handed over as it is in between)
+  if (index && indexBeat === mapBeats() && indexRev === mapsRevNow()) return index;
+  index = ways.all(); indexBeat = mapBeats(); indexRev = mapsRevNow();
+  return index;
+}
+let index = null, indexBeat = -1, indexRev = -1;
 /** Goes up each time the portal index changed (what was worked out from it is worked out again). */
 export const portalsRev = () => { ways.all(); return ways.changes; };
 

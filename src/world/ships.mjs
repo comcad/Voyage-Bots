@@ -4,7 +4,7 @@
  * who take you on where no portal does (Orbis Station's usher to its platforms). `voyage` plans a way over them, the
  * legs in between walked; Brain.voyage takes it.
  */
-import { waysFrom, portalIndex, routeBetween } from './route.mjs';
+import { waysFrom, portalIndex, routeBetween, onWaysChanged } from './route.mjs';
 import { onMapsChanged } from './mapfiles.mjs';
 
 /**
@@ -59,6 +59,7 @@ const HOPS = [
 const reach = new Map();
 // (worked out from the maps' portals: again when a map's file changes)
 onMapsChanged(() => reach.clear());
+onWaysChanged(() => reach.clear());
 /** Every map it can walk to from one (portals only, never into a map left out), kept. */
 function walkable(from, avoid, fmExit) {
   const key = `${from}|${avoid.join(',')}|${fmExit || ''}`;

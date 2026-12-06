@@ -3,7 +3,7 @@
  * from the assets (the portal index and each map's monster spawns), the user's own maps left out. Bots have no home
  * town: they train around any town they can walk to, and come back to the nearest.
  */
-import { portalIndex, waysFrom, inFm } from './route.mjs';
+import { portalIndex, waysFrom, inFm, onWaysChanged } from './route.mjs';
 import { mapName } from './maps.mjs';
 import { mapInfo } from './mapinfo.mjs';
 import { onMapsChanged } from './mapfiles.mjs';
@@ -28,6 +28,7 @@ export const townOf = (bot) => bot.def.town || bot.def.startMap || bot.def.homeM
 const reach = new Map();
 // (worked out from the maps' portals and monsters: again when a map's file changes)
 onMapsChanged(() => { cache.clear(); reach.clear(); });
+onWaysChanged(() => { cache.clear(); reach.clear(); });
 /**
  * The towns it can walk to from a map, through portals only (no ships), never through a map left out:
  * [{ id, hops }], nearest first; the map itself first when it is a town. `fmExit`: where the Free Market lets out,

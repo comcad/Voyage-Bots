@@ -271,7 +271,7 @@ export class NavGraph {
       for (const p of this.platforms) {
         for (const end of [p.x1 + 4, p.x2 - 4]) {
           const dir = Math.sign(l.x - end);
-          if (Math.abs(l.x - end) < 6 || Math.abs(l.x - end) > 70) continue;
+          if (Math.abs(l.x - end) < 6 || Math.abs(l.x - end) > 130) continue;
           // the takeoff: from the end inward, the first point a standing jump (and the first a running one) catches it
           // from; too close to the end and the jump carries past it before rising to it
           let stand = null, run = null;

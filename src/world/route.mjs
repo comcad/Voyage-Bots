@@ -2,7 +2,7 @@
  * Going from map to map: every map's portals to other maps (an index of them is built from the assets, kept in
  * data/cache and kept up with the map files), and the shortest chain of portals between two maps.
  */
-import { mapIndex } from './mapfiles.mjs';
+import { mapIndex, onMapsChanged } from './mapfiles.mjs';
 
 /**
  * Script doors that let anyone through, and where to: the Magic Library (Ellinia), the Bowman school (Henesys Park),
@@ -40,6 +40,25 @@ export function portalIndex() { return ways.all(); }
 /** Goes up each time the portal index changed (what was worked out from it is worked out again). */
 export const portalsRev = () => { ways.all(); return ways.changes; };
 
+/**
+ * Portals a bot found the ways round their map lead to from none of the places one comes onto it (a ledge nothing
+ * leads up to, on a map edited so): "map:portal" -> until when. No route is planned through one, and what lies only
+ * beyond it is out of reach (no training there, no quests), until its map's file changes or half a day has passed;
+ * then it is found out again.
+ */
+const DEAD_WAYS = new Map();
+const waysListeners = [];
+const deadWay = (map, pn) => { const k = `${map}:${pn}`, until = DEAD_WAYS.get(k); if (until === undefined) return false; if (until > Date.now()) return true; DEAD_WAYS.delete(k); return false; };
+/** `fn()` is called when a portal is found dead, or one is taken up again: what was worked out from the ways between maps is worked out again. */
+export function onWaysChanged(fn) { waysListeners.push(fn); }
+const waysChanged = () => { for (const fn of waysListeners) { try { fn(); } catch { /* theirs */ } } };
+export function wayDead(map, pn, ms = 12 * 3600000) {
+  const k = `${map}:${pn}`, had = deadWay(map, pn);
+  DEAD_WAYS.set(k, Date.now() + ms);
+  if (!had) waysChanged();
+}
+onMapsChanged((ids) => { let n = 0; for (const k of [...DEAD_WAYS.keys()]) if (ids.includes(Number(k.split(':')[0]))) { DEAD_WAYS.delete(k); n++; } if (n) waysChanged(); });
+
 const ENTRANCE = 910000000, HENESYS = 100000000;
 export const inFm = (map) => map >= 910000000 && map <= 910000022;
 
@@ -49,8 +68,10 @@ export const inFm = (map) => map >= 910000000 && map <= 910000022;
  * all (going in and out again only ends where you were), and for one that began inside it leads to `fmExit`, the map
  * the bot came in from (the server sends one it has no such map for to Henesys).
  */
-export function waysFrom(m, start, fmExit = null) {
-  const list = portalIndex().get(m) || [];
+export function waysFrom(m, start, fmExit = null, dead = false) {
+  let list = portalIndex().get(m) || [];
+  // (portals found dead are no way on, unless `dead` says to give them too: see DEAD_WAYS)
+  if (!dead && DEAD_WAYS.size && list.some((p) => DEAD_WAYS.has(`${m}:${p.pn}`))) list = list.filter((p) => !deadWay(m, p.pn));
   if (m !== ENTRANCE) return list;
   const out = [];
   for (const p of list) {
@@ -64,7 +85,9 @@ export function waysFrom(m, start, fmExit = null) {
  * The portals to take from one map to another, fewest first: [{ map, portal }] (portal is the one on `map` to go
  * through), or null when there is no way within `most` maps. `avoid`: maps never to pass through. `fmExit`: where
  * the Free Market lets out, for a bot in it (waysFrom). `shut`: portals never to take, a Set of "map:portal" (the
- * ones the ways round a map don't lead to from where the bot stands).
+ * ones the ways round a map don't lead to from where the bot stands). `own`: the bot stands on `from` and sees for
+ * itself which of its portals it can get to (`shut`), so the ones found dead there count too: one that came onto a
+ * ledge through its only portal goes back through it.
  */
 /**
  * Portals that have let bots down lately (none could reach one, or it took nobody through): "map:portal" -> { fails,
@@ -80,26 +103,26 @@ export function wayFailed(map, pn) {
 export function wayWorked(map, pn) { BAD_WAYS.delete(`${map}:${pn}`); }
 const badWay = (map, p, now) => (BAD_WAYS.get(`${map}:${p.pn}`)?.until || 0) > now;
 
-export function routeBetween(from, to, avoid = [], most = 40, fmExit = null, shut = null) {
+export function routeBetween(from, to, avoid = [], most = 40, fmExit = null, shut = null, own = false) {
   from = Number(from); to = Number(to);
   if (from === to) return [];
   if (shut && !shut.size) shut = null;
-  const plain = findRoute(from, to, avoid, most, fmExit, false, shut);
+  const plain = findRoute(from, to, avoid, most, fmExit, false, shut, own);
   // (round a portal that has let bots down lately, where another way is not much longer; through it where there is none)
   if (!plain || !BAD_WAYS.size) return plain;
   const now = Date.now();
   if (!plain.some((h) => badWay(h.map, h.portal, now))) return plain;
-  const round = findRoute(from, to, avoid, most, fmExit, true, shut);
+  const round = findRoute(from, to, avoid, most, fmExit, true, shut, own);
   return round && round.length <= plain.length * 2 + 4 ? round : plain;
 }
-function findRoute(from, to, avoid, most, fmExit, roundBad, shut) {
+function findRoute(from, to, avoid, most, fmExit, roundBad, shut, own) {
   const idx = portalIndex(), skip = new Set(avoid.map(Number)), now = Date.now();
   const prev = new Map([[from, null]]);
   let frontier = [from];
   for (let depth = 0; depth < most && frontier.length; depth++) {
     const next = [];
     for (const m of frontier) {
-      for (const p of waysFrom(m, from, fmExit)) {
+      for (const p of waysFrom(m, from, fmExit, own && m === from)) {
         if (prev.has(p.tm) || (skip.has(p.tm) && p.tm !== to) || !idx.has(p.tm) || (roundBad && badWay(m, p, now)) || shut?.has(`${m}:${p.pn}`)) continue;
         prev.set(p.tm, { map: m, portal: p });
         if (p.tm === to) {

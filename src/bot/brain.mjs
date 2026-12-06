@@ -12,7 +12,7 @@ import { mobKind } from '../world/mobs.mjs';
 import { line, answer, asks, proposes, typingDelay, nameIn, TALK_X } from './chat.mjs';
 import { stockValue } from './market.mjs';
 import { nextRole, stintFor, WHY, marketFull } from './day.mjs';
-import { routeBetween, inFm, portalIndex, wayFailed, wayWorked } from '../world/route.mjs';
+import { routeBetween, inFm, portalIndex, wayFailed, wayWorked, wayDead } from '../world/route.mjs';
 import { pqFor, pqByKey } from '../pq/index.mjs';
 import { an } from './runs.mjs';
 import { jobStep } from '../world/jobs.mjs';
@@ -251,13 +251,19 @@ export class Brain {
       for (let hops = 0; hops < 40 && this.map.id !== target; hops++) {
         // (portals of this map the ways round it don't lead to from where it stands are left out: see canReach)
         const shut = this.shutHere();
-        let route = routeBetween(this.map.id, target, [...avoid, ...shy].filter((m) => m !== target && m !== this.map.id), 40, this.bot.def.fmFrom, shut);
+        let route = routeBetween(this.map.id, target, [...avoid, ...shy].filter((m) => m !== target && m !== this.map.id), 40, this.bot.def.fmFrom, shut, true);
         if (shut.size) {
-          const open = routeBetween(this.map.id, target, [...avoid, ...shy].filter((m) => m !== target && m !== this.map.id), 40, this.bot.def.fmFrom);
-          // (no way but by portals it can't get to from where it stands: out of there first, as a player would get
-          // out, and planned again from wherever that leaves it)
+          const open = routeBetween(this.map.id, target, [...avoid, ...shy].filter((m) => m !== target && m !== this.map.id), 40, this.bot.def.fmFrom, null, true);
+          // (no way but by portals it can't get to from where it stands. With none of the map's portals in reach it
+          // is boxed in: out of there first, as a player would get out, and planned again from wherever that leaves
+          // it. With others in reach it is only this trip that has no way: left, and said once in a while)
           if (open?.length && !route?.length) {
-            if (yield* this.wayOut()) continue;
+            if (this.boxedIn()) { if (yield* this.wayOut()) continue; return false; }
+            const said = `${this.map.id}>${target}`;
+            if (this.shutSaid !== said || Date.now() - (this.shutSaidAt || 0) > 10 * 60000) {
+              this.shutSaid = said; this.shutSaidAt = Date.now();
+              this.bot.log(`no way from where it stands on ${this.map.name} to ${mapName(target)}: the portal${shut.size === 1 ? '' : 's'} ${[...shut].map((k) => k.split(':')[1]).join(', ')} out of reach`, 'warn');
+            }
             return false;
           }
           // (a way round them that is far longer than the way through is not set off on: left for now)
@@ -277,7 +283,7 @@ export class Brain {
         let braving = false;
         const hard = (r) => r.some((h) => h.portal.tm !== target && (this.risky(h.portal.tm) || this.wellAbove(h.portal.tm)));
         if (route?.length && shy.length && hard(route)) {
-          const plain = routeBetween(this.map.id, target, avoid.filter((m) => m !== target && m !== this.map.id), 40, this.bot.def.fmFrom, shut);
+          const plain = routeBetween(this.map.id, target, avoid.filter((m) => m !== target && m !== this.map.id), 40, this.bot.def.fmFrom, shut, true);
           if (plain?.length && !hard(plain)) {
             const past = plain.filter((h) => shy.includes(h.portal.tm)).map((h) => getMap(h.portal.tm)?.name || h.portal.tm);
             if (!this.braved) this.bot.log(`going through ${past.join(', ')} after all: the way round has tougher monsters`, 'warn');
@@ -292,7 +298,7 @@ export class Brain {
         // (the only way is through a map it keeps dying on: through it after all, healed up first, when it has the
         // potions to keep itself up on the way; with none, not for now)
         if (!route?.length) {
-          const kept = shy.length && routeBetween(this.map.id, target, avoid.filter((m) => m !== target), 40, this.bot.def.fmFrom, shut);
+          const kept = shy.length && routeBetween(this.map.id, target, avoid.filter((m) => m !== target), 40, this.bot.def.fmFrom, shut, true);
           if (kept && (this.bot.combat?.potionCount?.() ?? 0) >= 20) {
             if (!this.braved) this.bot.log(`going through ${shy.map((m) => getMap(m)?.name || m).join(', ')} after all: the only way there`, 'warn');
             this.braved = true; braving = true; route = kept;
@@ -592,6 +598,16 @@ export class Brain {
     set.add(k);
     this.bot.log(`no way to the portal ${p.pn} from where it stands on ${this.map.name}: looking for another way`, 'warn');
     noteTrouble(this.map, 'none', p.pn, this.bot);
+    // (out of reach from every place one comes onto the map, not just from here: no route is planned through it, by
+    // any bot of this thread, until the map's file changes - route.mjs)
+    const nav = this.bot.walker?.nav, at = (q) => { const f = this.map.fh.below(q.x, q.y - 5, 2000) || this.map.fh.below(q.x, q.y - 200, 2000); return f ? nav.platformAt(f) : undefined; };
+    const rope = this.ropeTo(p), to = nav && at(rope ? { x: rope.x, y: rope.y2 } : p);
+    if (nav && this.map.portals.filter((q) => q !== p && q.pn && q.pt !== 6).every((q) => { const from = at(q); return from === undefined || !nav.reachable(from).has(to); })) wayDead(this.map.id, p.pn);
+  }
+  /** Whether none of the map's portals to other maps is in reach from where it stands (and it has some). */
+  boxedIn() {
+    const exits = this.map.exits();
+    return exits.length > 0 && !exits.some((e) => this.canReach(e.portal));
   }
   /**
    * Boxed in: the ways round the map lead from where it stands to none of the portals it would leave by (a map edited

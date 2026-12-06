@@ -107,7 +107,9 @@ export async function reply(bot, text, ctx) {
 /** Whether a line asks the bot to party, follow, wait, or come along. */
 export const asks = {
   party: (t) => has(t, 'party', 'pt', 'invite', 'inv', 'join', 'kpq', 'pq', 'help me'),
-  follow: (t) => has(t, 'follow', 'come', 'come here', 'this way', 'lead'),
+  follow: (t) => !asks.lead(t) && has(t, 'follow', 'come', 'come here', 'this way'),
+  /** They mean to come after the bot: "i'll follow you", "you lead", "lead the way", "show me the way", "take me there". */
+  lead: (t) => /\b(i'?ll|i will|i can|let me|ill)\s+follow\s+(you|u|ya)\b|\b(you|u)\s+lead\b|\blead the way\b|\bshow me (the way|where)\b|\btake me( there)?\b/i.test(String(t)),
   stop: (t) => has(t, 'stop', 'stay', 'wait', 'stay here'),
   leave: (t) => has(t, 'leave', 'go away', 'leave party'),
   /** A no, or telling it to stop keeping with them ("nah", "no thanks", "stop following me", "leave me alone"). */

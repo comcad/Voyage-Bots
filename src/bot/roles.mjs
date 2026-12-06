@@ -18,7 +18,7 @@ import { dealWords, parseSide } from './trade.mjs';
 import { HP_POTIONS } from './combat.mjs';
 import { mapName } from '../world/maps.mjs';
 import { routeBetween } from '../world/route.mjs';
-import { townOf, townsFrom, trainingMaps, TOWNS, HANGOUT } from '../world/training.mjs';
+import { townOf, townsFrom, trainingMaps, trainingSpots, TOWNS, HANGOUT } from '../world/training.mjs';
 import { voyage } from '../world/ships.mjs';
 import { BossFighting } from './hunting.mjs';
 import { Leading } from './leading.mjs';
@@ -167,6 +167,7 @@ const Orders = (Base) => class extends Base {
     const place = a.place ? findPlace(a.place, this.map.id, keepOut, { training: what === 'train' }) : null;
     if (a.place && !place) { bot.log(`agreed to go to "${a.place}" but found no way there`, 'warn'); this.speak(['wait where is that', 'hmm idk the way there', 'nvm cant find it lol'][Math.floor(Math.random() * 3)]); return; }
     if (what === 'follow') { bot.log(`following ${from}, as agreed`); this.orderFollow(from); }
+    else if (what === 'lead') { bot.log(`leading ${from}${place ? ` to ${mapName(place)}` : ''}, as agreed`); this.orderLead(from, place); }
     else if (what === 'stay') { bot.log(`staying here, as ${from} asked`); this.following = null; this.remember(null); this.switchTo(this.idle(rand(30, 90))); }
     else if (what === 'go' && place) { bot.log(`going to ${mapName(place)}, as agreed with ${from}`); this.orderGo(place); }
     else if (what === 'train' && place) { bot.log(`going to train at ${mapName(place)}, as agreed with ${from}`); this.orderTrain(place); }
@@ -281,6 +282,51 @@ const Orders = (Base) => class extends Base {
     const was = this.gen, g = this.dropFor(name, { meso: 0, items: [{ id, qty }] }, was);
     this.giftGen = g;
     this.switchTo(g);
+  }
+  /**
+   * Sets off with someone coming after it, as they asked ("i'll follow you"): to `place`, or where it was off to (the
+   * map of its task, else a hunting map of its level), waiting for them at each map until they come through (a
+   * minute at most; then on alone).
+   */
+  orderLead(name, place = null) {
+    const bot = this.bot;
+    const to = place || bot.def.doing?.map || trainingSpots(bot.stats.level || bot.def.level || 1, this.map.id, this.keepAway?.() || [], bot.def.fmFrom)[0]?.id || null;
+    this.following = null;
+    if (to) this.remember({ kind: 'go', map: to });
+    this.switchTo(this.leadTo(name, to));
+  }
+  *leadTo(name, to) {
+    const bot = this.bot, n = String(name).toLowerCase();
+    const here = () => [...bot.others.values()].some((o) => String(o.name).toLowerCase() === n);
+    this.keepPlan = true;
+    try {
+      if (!to || to === this.map.id) { bot.setActivity(`showing ${name} around`); yield* this.wait(rand(3, 6)); return; }
+      let behind = true;
+      for (let hops = 0; hops < 40 && this.map.id !== to && bot.state === 'online'; hops++) {
+        const route = routeBetween(this.map.id, to, this.keepAway?.() || [], 40, bot.def.fmFrom);
+        if (!route?.length) { yield* this.travel(to); break; }
+        bot.setActivity(`leading ${name} to ${mapName(to)}`);
+        if (!(yield* this.takePortal(route[0].portal.pn))) { yield* this.wait(2); continue; }
+        // (on the next map: a wait for them to come through, a word if they are slow; on alone if they never do)
+        if (!behind) continue;
+        let w = 0;
+        while (!here() && w < 60) { if (w > 15 && w < 16.1) this.speak(pick(['over here', 'this way', 'u coming?', 'through the portal'])); w += yield* this.waitFor(1); }
+        if (!here()) { behind = false; bot.log(`${name} did not come after it: going on alone`); }
+      }
+      if (this.map.id === to && here()) this.speak(pick(['here', 'this is it', 'here we are', 'ok here']));
+    } finally {
+      this.keepPlan = false;
+      if (bot.def.doing?.kind === 'go') this.remember(null);
+    }
+  }
+  async request(from, text, kind) {
+    // (they mean to come after it - "i'll follow you", "lead the way" -: off it goes, with them behind)
+    if (kind !== 'party' && asks.lead(text) && !this.leader?.() && !this.onJob) {
+      this.speak(pick(['ok follow me', 'k follow me', 'this way', 'come on then']), { whisper: kind === 'whisper' ? from : null });
+      this.orderLead(from, null);
+      return true;
+    }
+    return super.request(from, text, kind);
   }
   orderParty(name) {
     this.expectInviteFrom = { name, until: Date.now() + 180000 };

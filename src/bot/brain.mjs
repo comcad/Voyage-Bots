@@ -11,7 +11,7 @@ import { mobKind } from '../world/mobs.mjs';
 import { line, answer, asks, proposes, typingDelay, nameIn, TALK_X } from './chat.mjs';
 import { stockValue } from './market.mjs';
 import { nextRole, stintFor, WHY, marketFull } from './day.mjs';
-import { routeBetween, inFm, portalIndex } from '../world/route.mjs';
+import { routeBetween, inFm, portalIndex, wayFailed, wayWorked } from '../world/route.mjs';
 import { pqFor, pqByKey } from '../pq/index.mjs';
 import { an } from './runs.mjs';
 import { jobStep } from '../world/jobs.mjs';
@@ -124,8 +124,16 @@ export class Brain {
           if (kept && (this.bot.combat?.potionCount?.() ?? 0) >= 20) {
             if (!this.braved) this.bot.log(`going through ${shy.map((m) => getMap(m)?.name || m).join(', ')} after all: the only way there`, 'warn');
             this.braved = true; braving = true; route = kept;
+          } else if (kept && this.restock && (this.bot.meso || 0) > 2000 && Date.now() - (this.shyShopAt || 0) > 10 * 60000) {
+            // (the only way is through it, with too few potions to brave it: potions bought first, then through)
+            this.shyShopAt = Date.now();
+            this.bot.log(`the only way is through ${shy.map((m) => getMap(m)?.name || m).join(', ')}: potions first`);
+            yield* this.restock();
+            continue;
           } else {
-            this.bot.log(kept ? `not going through ${shy.map((m) => getMap(m)?.name || m).join(', ')} again for now` : `no way from ${this.map.name} to map ${target}`, 'warn');
+            // (said once in a while, not at every try)
+            const said = `${this.map.id}>${target}`;
+            if (this.shySaid !== said || Date.now() - (this.shySaidAt || 0) > 10 * 60000) { this.shySaid = said; this.shySaidAt = Date.now(); this.bot.log(kept ? `not going through ${shy.map((m) => getMap(m)?.name || m).join(', ')} again for now` : `no way from ${this.map.name} to map ${target}`, 'warn'); }
             return false;
           }
         }
@@ -282,7 +290,7 @@ export class Brain {
       const there = yield* this.walk(p.x, p.y, 6, 300);
       // (somewhere else meanwhile, as a ship that lands: that portal is no more)
       if (this.map !== was) return false;
-      if (!there && !(this.map.portalAt(this.body.x, this.body.y)?.pn === name)) { this.bot.log(`could not reach the portal ${name} on ${was.name}`, 'warn'); return false; }
+      if (!there && !(this.map.portalAt(this.body.x, this.body.y)?.pn === name)) { this.bot.log(`could not reach the portal ${name} on ${was.name}`, 'warn'); wayFailed(was.id, name); return false; }
       yield* this.wait(rand(0.15, 0.7));
       // (the server lets no one through a portal before they have told it the map is loaded)
       for (let t = 0; this.bot.loadedMap !== was && this.map === was && t < 3;) t += yield {};
@@ -295,9 +303,11 @@ export class Brain {
       }
       if (this.map === was) {
         this.bot.log(`the portal ${name} on ${was.name} did not take`, 'warn');
+        wayFailed(was.id, name);
         if (tries > 1) this.portalRefused();
         return false;
       }
+      wayWorked(was.id, name);
       yield* this.wait(rand(0.6, 1.6));
       return true;
     } finally { this.keepPlan = keep; }

@@ -76,17 +76,40 @@ export function waysFrom(m, start, fmExit = null) {
  * through), or null when there is no way within `most` maps. `avoid`: maps never to pass through. `fmExit`: where
  * the Free Market lets out, for a bot in it (waysFrom).
  */
+/**
+ * Portals that have let bots down lately (none could reach one, or it took nobody through): "map:portal" -> { fails,
+ * at, until }. Three in ten minutes and the way is left for a quarter of an hour, where there is another not far
+ * longer.
+ */
+const BAD_WAYS = new Map();
+export function wayFailed(map, pn) {
+  const k = `${map}:${pn}`, now = Date.now(), b = BAD_WAYS.get(k);
+  const fails = b && now - b.at < 10 * 60000 ? b.fails + 1 : 1;
+  BAD_WAYS.set(k, { fails, at: now, until: fails >= 3 ? now + 15 * 60000 : 0 });
+}
+export function wayWorked(map, pn) { BAD_WAYS.delete(`${map}:${pn}`); }
+const badWay = (map, p, now) => (BAD_WAYS.get(`${map}:${p.pn}`)?.until || 0) > now;
+
 export function routeBetween(from, to, avoid = [], most = 40, fmExit = null) {
   from = Number(from); to = Number(to);
   if (from === to) return [];
-  const idx = portalIndex(), skip = new Set(avoid.map(Number));
+  const plain = findRoute(from, to, avoid, most, fmExit, false);
+  // (round a portal that has let bots down lately, where another way is not much longer; through it where there is none)
+  if (!plain || !BAD_WAYS.size) return plain;
+  const now = Date.now();
+  if (!plain.some((h) => badWay(h.map, h.portal, now))) return plain;
+  const round = findRoute(from, to, avoid, most, fmExit, true);
+  return round && round.length <= plain.length * 2 + 4 ? round : plain;
+}
+function findRoute(from, to, avoid, most, fmExit, roundBad) {
+  const idx = portalIndex(), skip = new Set(avoid.map(Number)), now = Date.now();
   const prev = new Map([[from, null]]);
   let frontier = [from];
   for (let depth = 0; depth < most && frontier.length; depth++) {
     const next = [];
     for (const m of frontier) {
       for (const p of waysFrom(m, from, fmExit)) {
-        if (prev.has(p.tm) || (skip.has(p.tm) && p.tm !== to) || !idx.has(p.tm)) continue;
+        if (prev.has(p.tm) || (skip.has(p.tm) && p.tm !== to) || !idx.has(p.tm) || (roundBad && badWay(m, p, now))) continue;
         prev.set(p.tm, { map: m, portal: p });
         if (p.tm === to) {
           const path = [];

@@ -13,13 +13,43 @@ const KNOCKBACK = 270;
 /** The body monsters and traps touch: 44 by 65 round the feet, as the game takes a standing character. */
 const bodyAt = (x, y) => ({ left: Math.round(x) - 22, right: Math.round(x) + 22, top: Math.round(y) - 65, bottom: Math.round(y) });
 
-/** Body action ids the attack packet carries (the game's action list). */
-const ACTION_ID = { magic1: 49, swingO1: 5, swingO2: 6, swingO3: 7, swingOF: 8, swingT1: 9, swingT2: 10, swingT3: 11, swingTF: 12, swingP1: 13, swingP2: 14, swingPF: 15,
-  stabO1: 16, stabO2: 17, stabOF: 18, stabT1: 19, stabT2: 20, stabTF: 21, shoot1: 22, shoot2: 23, proneStab: 32 };
+/** The game's body actions in order: an attack packet carries one's index (for a name that comes twice, the first). */
+const ACTIONS = [
+  'walk1', 'walk2', 'stand1', 'stand2', 'alert', 'swingO1', 'swingO2', 'swingO3', 'swingOF', 'swingT1', 'swingT2',
+  'swingT3', 'swingTF', 'swingP1', 'swingP2', 'swingPF', 'stabO1', 'stabO2', 'stabOF', 'stabT1', 'stabT2', 'stabTF',
+  'shoot1', 'shoot2', 'swingO1', 'swingO2', 'swingO3', 'shootF', 'swingO1', 'swingO3', 'stabO1', 'heal', 'proneStab',
+  'prone', 'fly', 'jump', 'ladder', 'rope', 'dead', 'sit', 'tired', 'alert2', 'alert3', 'alert4', 'alert5', 'alert6',
+  'ladder2', 'rope2', 'shoot6', 'magic1', 'magic2', 'magic3', 'magic5', 'burster1', 'burster2', 'savage', 'avenger',
+  'assaulter', 'prone2', 'assassination', 'assassinationS', 'rush', 'rush2', 'brandish1', 'brandish2', 'sanctuary',
+  'meteor', 'paralyze', 'blizzard', 'genesis', 'ninjastorm', 'blast', 'holyshield', 'showdown', 'resurrection',
+  'chainlightning', 'smokeshell', 'handgun', 'somersault', 'straight', 'eburster', 'backspin', 'eorb', 'screw',
+  'doubleupper', 'dragonstrike', 'doublefire', 'triplefire', 'fake', 'airstrike', 'edrain', 'octopus', 'backstep',
+  'shot', 'recovery', 'fireburner', 'coolingeffect', 'fist',
+];
+const ACTION_ID = {};
+ACTIONS.forEach((a, i) => { if (!(a in ACTION_ID)) ACTION_ID[a] = i; });
+/** A claw's throws go as 24-26 (drawn swingO1-3); a spell with no pose of its own as 28 or 29 (drawn swingO1, swingO3). */
+const CLAW_THROW = { swingO1: 24, swingO2: 25, swingO3: 26 };
+const SPELL_POSES = [[28, 'swingO1'], [29, 'swingO3']];
+/** When a pose's blow lands (ms at normal speed), the start of each target's delay in the attack. */
+const HIT_DELAY = { alert3: 1000, brandish1: 360, brandish2: 240, blast: 540, burster1: 600, burster2: 600, swingP1: 450, swingP2: 450, swingO1: 450,
+  swingO3: 450, shoot1: 450, shoot2: 670, shoot6: 640, paralyze: 400, meteor: 2160, blizzard: 2160, genesis: 1800, magic1: 900, magic2: 350,
+  savage: 360, shot: 240 };
+const poseLengths = new Map();
+/** How long a pose plays at normal speed (ms): its frames' delays in the body data, else the table below. */
+function poseMs(pose) {
+  if (!poseLengths.has(pose)) {
+    const p = readAsset('Character/00002000.img.json')?.[pose];
+    let ms = 0;
+    if (p && typeof p === 'object') for (const [k, f] of Object.entries(p)) if (/^\d+$/.test(k)) ms += Math.abs(Number(f?.delay) || 0);
+    poseLengths.set(pose, ms || POSE_MS[pose] || 800);
+  }
+  return poseLengths.get(pose);
+}
 /** A weapon's attack poses by its info/attack type, and its shooting poses. */
 const ATTACK_POSES = { 1: ['swingO1', 'swingO2', 'swingO3', 'stabO1', 'stabO2'], 2: ['swingT2', 'swingP1', 'swingP2', 'stabT1', 'stabT2'], 3: ['swingT1', 'swingT3'],
   4: ['swingT1', 'stabT1'], 5: ['swingT1', 'swingT2', 'swingT3', 'stabO1', 'stabO2'], 6: ['swingO2'], 7: ['stabO1', 'stabO2'], 8: ['stabO1', 'stabO2'], 9: ['swingT1', 'swingT2'] };
-const SHOOT_POSES = { 3: ['shoot1'], 4: ['shoot2'], 7: ['swingO1', 'swingO2', 'swingO3'], 9: ['shoot1'] };
+const SHOOT_POSES = { 3: ['shoot1'], 4: ['shoot2'], 7: ['swingO1', 'swingO2', 'swingO3'], 9: ['shot'] };
 /** How long each pose plays at normal speed (ms): the body's frames. */
 const POSE_MS = { swingO1: 800, swingO2: 800, swingO3: 800, stabO1: 800, stabO2: 800, swingT1: 800, swingT2: 800, swingT3: 800, stabT1: 750, stabT2: 750, swingP1: 800, swingP2: 800, shoot1: 800, shoot2: 820 };
 /** Damage multipliers by weapon kind (the game's weapon types); [swing, stab] where they differ. */
@@ -51,12 +81,67 @@ function skillLevel(id, lv) {
     const book = Math.floor(id / 10000);
     const node = readAsset(`Skill/${String(book).padStart(3, '0')}.img.json`)?.skill?.[String(id)]?.level?.[String(lv)];
     skillData.set(key, node ? { damage: Number(node.damage) || 100, mad: Number(node.mad) || 0, lines: Number(node.attackCount || node.bulletCount) || 1,
-      mobs: Number(node.mobCount) || 1, mp: Number(node.mpCon) || 0, hp: Number(node.hpCon) || 0, range: Number(node.range) || 0 } : null);
+      mobs: Number(node.mobCount) || 1, mp: Number(node.mpCon) || 0, hp: Number(node.hpCon) || 0, range: Number(node.range) || 0,
+      action: actionOf(book, id) } : null);
   }
   return skillData.get(key);
 }
-/** Which attack skills go with which weapons, and how they are sent. */
+/** A skill's own pose in the game data (its action node), or null. */
+function actionOf(book, id) {
+  const a = readAsset(`Skill/${String(book).padStart(3, '0')}.img.json`)?.skill?.[String(id)]?.action;
+  if (!a) return null;
+  const list = typeof a === 'object' ? Object.keys(a).filter((k) => /^\d+$/.test(k)).map((k) => String(a[k])) : [String(a)];
+  return list.length ? list : null;
+}
+const WARRIOR_WEAPONS = [130, 131, 132, 140, 141, 142, 143, 144];
+/** A box a skill reaches, as the game data writes it for one facing left: [left, top, right, bottom] from the feet. */
+const SWING_BOX = [-90, -70, 10, 5];
+/**
+ * Which attack skills go with which weapons, and how the game's client sends them (best first, the later jobs' before
+ * the earlier ones'): kind, weapons (by weapon type), pose (a name, or one picked by the weapon or level), and where it
+ * reaches. `area`: box (a box in front, mirrored when facing right), around (a box all round), spell (a single spell's
+ * reach ahead, a ball stopped by the ground or a wall), line (the first on its line, stopped likewise; `far` its
+ * range), pierce (through everything on its line, a tenth less each), or none (the plain reach). `ultimate`: every
+ * target struck at once. `hpOver`: HP it needs. `again`: a wait after it lands. `instead`: the skill it replaces once
+ * learned.
+ */
 const SKILLS = [
+  // fourth job
+  { id: 1121008, kind: 'melee', weapons: [130, 131, 140, 141], pose: (w) => (w === 140 || w === 141 ? 'brandish2' : 'brandish1'), area: 'box', box: [-150, -110, -10, 0] },   // Brandish
+  { id: 1221009, kind: 'melee', weapons: [130, 132, 140, 142], pose: 'blast', area: 'box', box: SWING_BOX },                                      // Blast
+  { id: 2121007, kind: 'magic', weapons: [137, 138], pose: 'meteor', area: 'around', box: [-400, -350, 400, 250], ultimate: true },              // Meteor Shower
+  { id: 2221007, kind: 'magic', weapons: [137, 138], pose: 'blizzard', area: 'around', box: [-400, -350, 400, 250], ultimate: true },            // Blizzard
+  { id: 2321008, kind: 'magic', weapons: [137, 138], pose: 'genesis', area: 'around', box: [-400, -350, 400, 250], ultimate: true },             // Genesis
+  { id: 2121006, kind: 'magic', weapons: [137, 138], pose: 'paralyze', area: 'spell' },                                                          // Paralyze
+  { id: 2321007, kind: 'magic', weapons: [137, 138], pose: 'shoot1', area: 'spell', ball: true },                                                // Angel Ray
+  { id: 4121007, kind: 'ranged', weapons: [147], area: 'line', luck: true },                                                                     // Triple Throw
+  // third job
+  { id: 1311001, kind: 'melee', weapons: [143], pose: (w, lv) => (lv > 15 ? 'burster2' : 'burster1'), area: 'box', box: [-150, -70, -16, 0] },   // Spear Crusher
+  { id: 1311002, kind: 'melee', weapons: [144], pose: (w, lv) => (lv > 15 ? 'burster2' : 'burster1'), area: 'box', box: [-150, -70, -16, 0] },   // Pole Arm Crusher
+  { id: 1311003, kind: 'melee', weapons: [143], pose: () => pick2('swingP1', 'swingP2'), area: 'box', boxes: { swingP1: [-133, -120, -51, 24], swingP2: [-116, -122, -47, 20] }, hpOver: 30 },   // Dragon Fury: Spear
+  { id: 1311004, kind: 'melee', weapons: [144], pose: () => pick2('swingP1', 'swingP2'), area: 'box', boxes: { swingP1: [-133, -120, -51, 24], swingP2: [-116, -122, -47, 20] }, hpOver: 30 },   // Dragon Fury: Pole Arm
+  { id: 1111008, kind: 'melee', weapons: WARRIOR_WEAPONS, pose: 'alert3', area: 'around', box: [-200, -150, 200, 150] },                          // Shout
+  { id: 2211002, kind: 'magic', weapons: [137, 138], pose: 'magic2', area: 'around', box: [-200, -150, 200, 150] },                              // Ice Strike
+  { id: 2311004, kind: 'magic', weapons: [137, 138], pose: 'magic2', area: 'around', box: [-170, -50, 170, 50] },                                // Shining Ray
+  { id: 2211003, kind: 'magic', weapons: [137, 138], pose: 'magic1', area: 'spell' },                                                            // Thunder Spear
+  { id: 2111006, kind: 'magic', weapons: [137, 138], pose: 'shoot6', area: 'spell', ball: true },                                                // Element Composition (F/P)
+  { id: 2211006, kind: 'magic', weapons: [137, 138], pose: 'shoot6', area: 'spell', ball: true },                                                // Element Composition (I/L)
+  { id: 3111004, kind: 'ranged', weapons: [145], pose: 'shoot1', area: 'around', box: [-210, -100, 210, 100], later: 400 },                      // Arrow Rain
+  { id: 3211004, kind: 'ranged', weapons: [146], pose: 'shoot2', area: 'around', box: [-210, -100, 210, 100], later: 400 },                      // Arrow Eruption
+  { id: 3111006, kind: 'ranged', weapons: [145], pose: 'shoot1', area: 'line' },                                                                 // Strafe (bow)
+  { id: 3211006, kind: 'ranged', weapons: [146], pose: 'shoot2', area: 'line' },                                                                 // Strafe (crossbow)
+  { id: 5210000, kind: 'ranged', weapons: [149], pose: 'triplefire', area: 'line', far: 350, instead: 5001003 },                                // Burst Fire
+  // second job
+  { id: 2201005, kind: 'magic', weapons: [137, 138], area: 'around', box: [-170, -70, 170, 70] },                                                // Thunder Bolt
+  { id: 2201004, kind: 'magic', weapons: [137, 138], area: 'spell' },                                                                            // Cold Beam
+  { id: 2101004, kind: 'magic', weapons: [137, 138], pose: 'shoot1', area: 'spell', ball: true },                                                // Fire Arrow
+  { id: 2101005, kind: 'magic', weapons: [137, 138], pose: 'swingO3', area: 'spell', ball: true },                                               // Poison Breath
+  { id: 2301005, kind: 'magic', weapons: [137, 138], pose: 'shoot1', area: 'spell', ball: true },                                                // Holy Arrow
+  { id: 3201005, kind: 'ranged', weapons: [146], pose: 'shoot2', area: 'pierce' },                                                               // Iron Arrow
+  { id: 4201005, kind: 'melee', weapons: [133], pose: 'savage', area: 'box', box: SWING_BOX },                                                   // Savage Blow
+  { id: 5101003, kind: 'melee', weapons: [148], pose: 'doubleupper', area: 'box', box: SWING_BOX, wire: 350, again: 1000 },                      // Double Uppercut
+  { id: 5201001, kind: 'ranged', weapons: [149], pose: 'shot', area: 'box', box: [-250, -80, -10, 40] },                                         // Invisible Shot
+  // first job
   { id: 1001005, kind: 'melee', weapons: [130, 131, 132, 140, 141, 142, 143, 144], many: true },   // Slash Blast
   { id: 1001004, kind: 'melee', weapons: [130, 131, 132, 140, 141, 142, 143, 144] },               // Power Strike
   { id: 3001005, kind: 'ranged', weapons: [145, 146] },                                            // Double Shot
@@ -70,6 +155,14 @@ const SKILLS = [
   { id: 5001003, kind: 'ranged', weapons: [149] },                                                 // Double Shot (gun)
 ];
 
+const pick2 = (a, b) => (Math.random() < 0.5 ? a : b);
+/** How far in front a skill reaches (for standing to fight it): its box's far edge, or none for the others. */
+function reachOf(sk) {
+  if (!sk) return 65;
+  const box = sk.box || (sk.boxes && Object.values(sk.boxes)[0]);
+  return box && sk.area !== 'around' ? -box[0] : box ? box[2] : 0;
+}
+const SKILL_BY_ID = new Map(SKILLS.map((x) => [x.id, x]));
 /** The attack skills it knows how to use, best first (the SP plan puts points in these first). */
 export const attackSkills = () => SKILLS.map((s) => s.id);
 
@@ -96,43 +189,67 @@ export class Combat {
   /** The item and slot of the first stack in a tab whose id matches. */
   find(tab, test) { for (const [slot, it] of Object.entries(this.inv?.[tab] || {})) if (it && test(it.id) && (it.qty ?? 1) > 0) return { slot: Number(slot), ...it }; return null; }
 
-  /** How the bot attacks now: { kind, pose, speed, cat } (ranged needs ammunition, else it swings). */
-  style() {
+  /**
+   * How the bot attacks now: { kind, pose, speed, cat, attackType, ammo } for the plain attack (ranged needs
+   * ammunition, else it swings), or with an attack skill it has, fits its weapon and has the MP (and HP) for: its best
+   * one, the later jobs' first. `pick` (an attack about to go out): the one that does most to what is in reach now, of
+   * the skills and the plain attack (a magician casting whenever it can; another using a skill most of the time,
+   * players don't every swing).
+   */
+  style({ pick = false } = {}) {
     const w = this.weapon;
     if (!w) return null;
-    const cat = Math.floor(w.id / 10000) % 100, info = weaponInfo(w.id), type = Number(info.attack) || 1;
+    const wt = Math.floor(w.id / 10000), cat = wt % 100, info = weaponInfo(w.id), type = Number(info.attack) || 1;
     const ammo = AMMO[cat] && this.find(2, AMMO[cat]);
     const ranged = RANGED.has(cat) && !!ammo;
     const poses = (ranged ? SHOOT_POSES[type] : ATTACK_POSES[type]) || ATTACK_POSES[1];
     const pose = poses[Math.floor(Math.random() * poses.length)];
-    const style = { kind: ranged ? 'ranged' : 'melee', pose, speed: Number(info.attackSpeed) || 6, cat, ammo };
-    // an attack skill it has, fits its weapon and has the MP for (most of the time: players don't use one every swing)
-    const skills = this.bot.skills || {}, mp = this.bot.stats.mp || 0;
+    const plain = { kind: ranged ? 'ranged' : 'melee', pose, speed: Number(info.attackSpeed) || 6, cat, ammo, attackType: type };
+    const usable = this.usableSkills(wt, !!ammo).map((u) => this.withSkill(plain, u, wt));
     // (one skill and no other where only that one works: a pirate's test room)
-    if (this.only) {
-      const sk = SKILLS.find((x) => x.id === this.only), lv = skills[this.only];
-      if (sk && lv && sk.weapons.includes(Math.floor(w.id / 10000)) && (sk.kind !== 'ranged' || ammo)) {
-        const d = skillLevel(sk.id, lv);
-        if (d && d.mp <= mp) return { ...style, kind: sk.kind, skill: sk.id, level: lv, data: d, luck: sk.luck, pose: sk.kind === 'magic' ? 'magic1' : style.pose };
-      }
-      return style;
+    if (this.only) return usable.find((x) => x.skill === this.only) || plain;
+    if (!pick) return usable[0] && (this.isMage() || Math.random() < 0.85) ? usable[0] : plain;
+    // the one that does most to what it would hit now, for the time its pose takes (the plain attack too, but for a
+    // magician with a spell to cast; an ultimate only for a crowd of three or more, as players keep it)
+    const mage = this.isMage();
+    if (!usable.length || (!mage && Math.random() >= 0.85)) return plain;
+    let best = null, bestValue = 0;
+    for (const x of [...usable, ...(mage ? [] : [plain])]) {
+      const hit = this.hitsFor(x);
+      if (x.sk?.ultimate && hit.length < 3) continue;
+      const secs = (poseMs(x.pose) * (x.speed + 10)) / 16000;
+      const value = (hit.length * (x.lines || 1) * (x.data ? x.data.mad || x.data.damage : 100)) / Math.max(0.3, secs);
+      if (value > bestValue) { best = { ...x, hit }; bestValue = value; }
     }
-    // (most of the time; a magician every time it can: its wand is no weapon to walk up and swing)
-    const mage = Math.floor((this.bot.stats.job || 0) / 100) % 10 === 2;
-    if (mage || Math.random() < 0.85) {
-      for (const sk of SKILLS) {
-        const lv = skills[sk.id];
-        if (!lv || !sk.weapons.includes(Math.floor(w.id / 10000))) continue;
-        if (sk.kind === 'ranged' && !ammo) continue;
-        const d = skillLevel(sk.id, lv);
-        if (!d || d.mp > mp || (d.hp && (this.bot.stats.hp || 0) <= d.hp * 3)) continue;
-        if (sk.many && Math.random() < 0.5) continue;   // the wide one now and then
-        return { ...style, kind: sk.kind, skill: sk.id, level: lv, data: d, luck: sk.luck, pose: sk.kind === 'magic' ? 'magic1' : style.pose };
-      }
-    }
-    return style;
+    return best || usable.find((x) => !x.sk?.ultimate) || plain;
   }
-
+  isMage() { return Math.floor(((this.bot.stats.job || 0) % 1000) / 100) === 2; }
+  /** The attack skills it has that fit the weapon (weapon type `wt`) and that it has the MP and HP for, best first. */
+  usableSkills(wt, hasAmmo) {
+    const skills = this.bot.skills || {}, mp = this.bot.stats.mp || 0, hp = this.bot.stats.hp || 0, now = this.bot.body?.now || 0;
+    const out = [];
+    for (const sk of SKILLS) {
+      const lv = skills[sk.id];
+      if (!lv || !sk.weapons.includes(wt) || (sk.kind === 'ranged' && !hasAmmo)) continue;
+      // (one that a later skill takes the place of once learned: Double Shot after Burst Fire)
+      if (SKILLS.some((o) => o.instead === sk.id && skills[o.id])) continue;
+      if (sk.again && now < (this.againAt?.[sk.id] || 0)) continue;
+      const d = skillLevel(sk.id, lv);
+      if (!d || d.mp > mp || (d.hp && hp <= d.hp * 3) || (sk.hpOver && hp <= sk.hpOver)) continue;
+      out.push({ sk, lv, d });
+    }
+    return out;
+  }
+  /** The plain attack's style turned into a skill's: its kind, pose (its own, else a claw's throw or a spell's), lines. */
+  withSkill(plain, { sk, lv, d }, wt) {
+    let pose = typeof sk.pose === 'function' ? sk.pose(wt, lv) : sk.pose || (d.action ? d.action[Math.floor(Math.random() * d.action.length)] : null);
+    let stance = null;
+    if (!pose && sk.kind === 'magic') { const [id, drawn] = SPELL_POSES[Math.floor(Math.random() * 2)]; stance = id; pose = drawn; }
+    if (!pose) pose = plain.pose;
+    if (sk.kind === 'ranged' && plain.cat === 47 && CLAW_THROW[pose] === undefined) pose = pick2('swingO1', 'swingO3');
+    return { ...plain, kind: sk.kind, skill: sk.id, level: lv, data: { ...d, range: Math.max(d.range || 0, reachOf(sk)) }, sk, luck: sk.luck, pose, stance,
+      lines: d.lines, speed: sk.kind === 'magic' ? 6 : plain.speed };
+  }
   /** The game's maximum damage for the plain attack with this weapon and pose. */
   maxDamage(cat, pose) {
     const job = this.bot.stats.job || 0, thiefDagger = cat === 33 && Math.floor(job / 100) === 4;
@@ -169,6 +286,48 @@ export class Combat {
     for (const m of out) { if (!this.blockedTo(m)) open.push(m); if (open.length >= count) break; }
     return open;
   }
+  /**
+   * What an attack would hit, as the game's client picks it: a skill by its area (see SKILLS), a skill of the first
+   * job's and the plain attack by the reach in front.
+   */
+  hitsFor(s) {
+    const sk = s.sk, d = s.data, mobs = d ? d.mobs : 1;
+    if (!sk?.area) return this.targets(s.kind, mobs, d?.range || 0);
+    const b = this.bot.body, dir = b.facingRight ? 1 : -1, list = [...this.bot.mobs.values()];
+    const overlaps = (m, x1, x2, top, bottom) => { const mb = m.box(); return Math.max(mb.left, x1) < Math.min(mb.right, x2) && Math.max(mb.top, top) < Math.min(mb.bottom, bottom); };
+    const ahead = (m) => (m.x - b.x) * dir;
+    if (sk.area === 'box' || sk.area === 'around') {
+      const [l, t, r, bt] = sk.boxes?.[s.pose] || sk.box;
+      const x1 = dir > 0 ? b.x - r : b.x + l, x2 = dir > 0 ? b.x - l : b.x + r;
+      const hit = list.filter((m) => overlaps(m, x1, x2, b.y + t, b.y + bt)).slice(0, mobs);
+      if (sk.kind === 'magic') return hit.sort(() => Math.random() - 0.5);
+      return sk.area === 'around' ? hit.sort((p, q) => Math.abs(p.x - b.x) - Math.abs(q.x - b.x)) : hit.sort((p, q) => ahead(p) - ahead(q));
+    }
+    // a single spell's reach: 50 to 300px ahead in steps, a quarter as far up and down round its line; the first there
+    const y0 = b.y - 28;
+    const along = (from, to, pickOne) => {
+      for (let dd = from; dd <= to; dd += 20) {
+        const cx = b.x + dir * dd, h = dd / 4;
+        const here = list.filter((m) => overlaps(m, cx - 10, cx + 10, y0 - h, y0 + h));
+        if (here.length) return pickOne(here);
+      }
+      return null;
+    };
+    if (sk.area === 'spell') {
+      const m = along(50, 300, (here) => here[0]);
+      return m && !(sk.ball && this.blockedTo(m)) ? [m] : [];
+    }
+    const far = sk.far || (s.cat === 45 || s.cat === 46 ? 300 : 200);
+    if (sk.area === 'line') {
+      const m = along(Math.min(65, reachOf(null)), far, (here) => here.sort((p, q) => Math.abs(p.x - b.x) - Math.abs(q.x - b.x))[0]);
+      return m && !this.blockedTo(m) ? [m] : [];
+    }
+    if (sk.area === 'pierce') {
+      const x1 = dir > 0 ? b.x : b.x - far, x2 = dir > 0 ? b.x + far : b.x;
+      return list.filter((m) => overlaps(m, x1, x2, y0 - 10, y0 + 11)).sort((p, q) => ahead(p) - ahead(q)).slice(0, mobs);
+    }
+    return [];
+  }
   /** Whether a shot from where it stands toward the monster would be stopped by the ground or a wall first. */
   blockedTo(m, x = this.bot.body.x, y = this.bot.body.y, zMass = this.bot.body.zMass) {
     const map = this.bot.map;
@@ -186,22 +345,38 @@ export class Combat {
   /** Ready to attack in the air (a jump's attack: the game allows one off a jump, not off a rope). */
   get readyInAir() { return this.bot.body.now >= this.busyUntil && !this.bot.body.dead && !this.bot.body.ladder; }
 
-  /** One plain attack at what is in reach (sent even at nothing, as a swing is); the pose's length, or 0 if it can't. */
+  /** One attack at what is in reach (sent even at nothing, as a swing is); the pose's length, or 0 if it can't. */
   swing({ air = false } = {}) {
-    const bot = this.bot, b = bot.body, s = this.style();
+    const bot = this.bot, b = bot.body, s = this.style({ pick: true });
     if (!s || !(air ? this.readyInAir : this.ready)) return 0;
-    const d = s.data, lines = d ? d.lines : 1;
-    const hit = this.targets(s.kind, d ? d.mobs : 1, d?.range || 0), t = hit[0];
+    const d = s.data, lines = s.lines || (d ? d.lines : 1);
+    const hit = s.hit || this.hitsFor(s), t = hit[0];
     // each line's maximum, by the game's rule for the attack (a skill's damage % over the plain maximum, Lucky Seven's
-    // LUK, a spell's magic)
+    // and Triple Throw's LUK, a spell's magic)
     let max = this.maxDamage(s.cat, s.pose);
     if (s.kind === 'magic') max = this.magicMax(d?.mad);
     else if (s.luck) max = Math.max(1, Math.floor(this.stat('luk') * 5 * Math.ceil(this.worn('watk') / 100) * (d?.damage || 100) / 100));
     else if (d) max = Math.max(1, Math.floor((max * d.damage) / 100));
-    const roll = () => Math.max(1, Math.round(max * (0.5 + Math.random() * 0.5)));
-    const targets = hit.map((m) => ({ oid: m.oid, x: Math.round(m.x), y: Math.round(m.y), delay: 0, dmg: Array.from({ length: lines }, roll) }));
-    this.lastStance = ACTION_ID[s.pose] ?? 5;
-    bot.ch?.attack(s.kind, { targets, lines, skill: s.skill || 0, stance: this.lastStance, facingLeft: !b.facingRight, speed: s.speed, pos: b.pos });
+    const roll = (k) => Math.max(1, Math.round(max * k * (0.5 + Math.random() * 0.5)));
+    // each target's delay, as the client sends it: when the pose's blow lands (scaled by the attack's speed), then a
+    // swing's 70ms more a target (280 at most), a spell's 50 (all at once for an ultimate), a shot's or a ball's 1.5ms a
+    // pixel it flies; a skill that names its own (Double Uppercut) that
+    const sk = s.sk, scale = (s.speed + 10) / 16, hitAt = Math.trunc((HIT_DELAY[s.pose] || 0) * scale) + (sk?.later || 0);
+    const delayOf = (m, i) => {
+      if (sk?.wire) return sk.wire;
+      if (!HIT_DELAY[s.pose]) return 0;
+      if (s.kind === 'melee') return hitAt + Math.min(70 * i, 280);
+      const fly = Math.trunc(Math.abs(m.x - b.x) * 1.5);
+      if (s.kind === 'magic') return sk?.ultimate ? hitAt : sk?.area === 'around' ? hitAt + 50 * i : hitAt + fly;
+      return hitAt + fly;
+    };
+    const targets = hit.map((m, i) => ({ oid: m.oid, x: Math.round(m.x), y: Math.round(m.y), delay: delayOf(m, i),
+      dmg: Array.from({ length: lines }, () => roll(sk?.area === 'pierce' ? 0.9 ** i : 1)) }));
+    // the body action: the pose's, a claw's throw, or a spell's own number
+    this.lastStance = s.stance ?? (s.kind === 'ranged' && s.cat === 47 && CLAW_THROW[s.pose] !== undefined ? CLAW_THROW[s.pose] : ACTION_ID[s.pose] ?? 5);
+    bot.ch?.attack(s.kind, { targets, lines, skill: s.skill || 0, stance: this.lastStance, facingLeft: !b.facingRight, speed: s.speed, pos: b.pos,
+      attackType: s.kind === 'melee' ? s.attackType || 0 : 0 });
+    if (sk?.again && t) (this.againAt ??= {})[sk.id] = b.now + poseMs(s.pose) * scale + sk.again;
     // the server answers every hit on a living monster with its HP bar; one hit six times without a word is no longer
     // there (its end was missed), and is forgotten
     // (a boss has no HP bar per hit: its bar moves only with each whole hundredth of its HP, so it is never forgotten so)
@@ -213,7 +388,7 @@ export class Combat {
     if (d) bot.stats.mp = Math.max(0, (bot.stats.mp || 0) - d.mp);
     if (process.env.VB_DEBUG) { this.swings = (this.swings || 0) + 1; if (t) this.hits = (this.hits || 0) + 1; if (this.swings % 10 === 0) bot.log(`debug: ${this.swings} swings, ${this.hits || 0} on a monster, last ${targets[0]?.dmg?.[0] ?? '-'} of max ${max} (${s.kind} ${s.pose})`); }
     b.alert();
-    const ms = Math.round((POSE_MS[s.pose] || 800) * (10 + s.speed) / 16);
+    const ms = Math.round(poseMs(s.pose) * (10 + s.speed) / 16);
     this.busyUntil = b.now + ms;
     if (s.kind === 'ranged' && s.ammo) { const it = this.inv[2][s.ammo.slot]; if (it) it.qty = Math.max(0, (it.qty || 1) - lines); }
     return ms;

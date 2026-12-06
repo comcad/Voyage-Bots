@@ -159,7 +159,7 @@ export class Bot {
   entered(e) {
     if (e.info) {
       Object.assign(this.stats, e.info.stats);
-      this.inventory = e.info.inventory; this.meso = e.info.meso; this.skills = e.info.skills || []; this.quests = e.info.quests || {};
+      this.inventory = e.info.inventory; this.meso = e.info.meso; this.skills = e.info.skills || []; this.masters = { ...(this.masters || {}), ...(e.info.masters || {}) }; this.quests = e.info.quests || {};
       this.def.level = this.stats.level; this.def.job = this.stats.job;
       // in the game: where it stands remembered, and a look at its gear once it has settled
       setTimeout(() => { if (this.inventory) this.memory.snapshot(); }, 0);

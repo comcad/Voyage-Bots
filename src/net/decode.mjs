@@ -96,15 +96,16 @@ const hasMasterLevel = (id) => { const job = Math.floor(id / 10000); return job 
 
 /** addSkillInfo: each skill and its level (its first byte, a 0, already read as the end of the cash tab). */
 export function readSkills(r) {
-  const skills = {};
+  const skills = {}, masters = {};
   for (let n = r.short(); n > 0; n--) {
     const id = r.int(), level = r.int();
     r.skip(8);
-    if (hasMasterLevel(id)) r.int();
+    // (a fourth job's skill says how far it can go: its master level, from a mastery book or the job itself)
+    if (hasMasterLevel(id)) { const m = r.int(); if (m > 0) masters[id] = m; }
     skills[id] = level;
   }
   for (let n = r.short(); n > 0; n--) r.skip(6);
-  return skills;
+  return { skills, masters };
 }
 
 /** addCharacterInfo, as far as the bots need it: stats, mesos, items, skills (what follows is left unread). */
@@ -115,9 +116,9 @@ export function readCharacterInfo(r) {
   if (r.ubyte()) r.string();
   const meso = r.int();
   const inventory = readInventory(r);
-  const skills = readSkills(r);
+  const { skills, masters } = readSkills(r);
   const quests = readQuests(r);
-  return { stats, meso, inventory, skills, quests };
+  return { stats, meso, inventory, skills, masters, quests };
 }
 
 /** A FILETIME (100ns steps since 1601) as ms since 1970. */

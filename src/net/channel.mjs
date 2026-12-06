@@ -316,6 +316,8 @@ export class ChannelSession {
   /** DISTRIBUTE_SP: one point into a skill. */
   distributeSp(skillId) { this.send(new Writer(C.DISTRIBUTE_SP).int(Date.now() | 0).int(skillId)); }
   useItem(slot, itemId) { this.send(new Writer(C.USE_ITEM).int(Date.now() | 0).short(slot).int(itemId)); }
+  /** A return scroll (203xxxx) read: the same body as USE_ITEM, its own request. */
+  useReturnScroll(slot, itemId) { this.send(new Writer(C.USE_RETURN_SCROLL).int(Date.now() | 0).short(slot).int(itemId)); }
   /** Moves an item within its tab; to 0 drops it (qty of it). */
   /** Mesos dropped where it stands (10 to 50,000 at a time, as the server takes them). */
   dropMeso(amount) { this.send(new Writer(C.MESO_DROP).int(Date.now() | 0).int(amount)); }

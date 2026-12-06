@@ -7,13 +7,14 @@ import { itemInfo } from '../world/items.mjs';
 import { notePrice } from '../world/prices.mjs';
 import { townsFrom } from '../world/training.mjs';
 import { storeItems, storeKeepers } from '../world/stores.mjs';
-import { keeps as marketKeeps, noteSold, isFm } from './market.mjs';
+import { keeps as marketKeeps, noteSold, isFm, purse } from './market.mjs';
+import { isTownScroll, scrollTown } from '../world/scrolls.mjs';
 import { priceOf } from '../world/prices.mjs';
 import { pqFor } from '../pq/index.mjs';
 
 const rand = (a, b) => a + Math.random() * (b - a);
-/** Kinds of item never dropped as junk: scrolls, skill and mastery books. */
-const NEVER_JUNK = new Set([204, 228, 229]);
+/** Kinds of item never dropped as junk: return scrolls, scrolls, skill and mastery books. */
+const NEVER_JUNK = new Set([203, 204, 228, 229]);
 
 /** Each town's store: the map it is on and its keeper. */
 export const STORES = {
@@ -197,6 +198,13 @@ export const Shopping = (Base) => class extends Base {
           if (row && bot.meso > row.price + 200 && bot.freeSlots(2) > 0 && (yield* this.shopDo(() => bot.ch?.shopBuy(row.row, ammo, 1, row.price))) === 0) bought++;
         }
       } else bought += yield* buy(this, ammo, Math.max(0, 2000 - (bot.combat.ammoCount() || 0)));
+    }
+    // return scrolls, with mesos to spare after its potion money: the one back to this town the store sells (two when
+    // well off; in Sleepywood the one to come back by), or the Nearest Town one where it sells none to a town
+    const scrolls = rows.filter((r) => isTownScroll(r.id) && r.price > 0), townOnes = scrolls.filter((r) => scrollTown(r.id) !== null);
+    for (const r of townOnes.length ? townOnes : scrolls) {
+      const want = (bot.meso || 0) > 30000 ? 2 : 1, have = bot.count(r.id);
+      if (have < want && purse(bot, r.id) >= r.price * (want - have)) bought += yield* buy(this, r.id, want - have);
     }
     yield* this.wait(rand(0.5, 1.5));
     bot.ch?.shopLeave();

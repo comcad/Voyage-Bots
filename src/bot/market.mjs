@@ -7,6 +7,7 @@
 import { valueOf, priceOf, notePrice } from '../world/prices.mjs';
 import { itemInfo, itemName, findItem } from '../world/items.mjs';
 import { botQuests } from '../world/quests.mjs';
+import { TOWN_SCROLLS } from '../world/scrolls.mjs';
 import { equipInfo, posOf, canWear, worth } from './gear.mjs';
 
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -108,6 +109,7 @@ export function keeps(bot) {
     if (started || could) for (const i of q.items) add(i.id, i.count);
   }
   for (const g of bot.memory?.goals || []) if (!g.got) add(g.id, 1);
+  for (const id of TOWN_SCROLLS) add(id, 3);
   for (const tab of [1, 2, 4]) for (const [slot, it] of Object.entries(bot.inventory?.[tab] || {})) {
     if (!it || Number(slot) <= 0) continue;
     if (isAmmoId(it.id) || recently(bot.def.lastBought, it.id)) add(it.id, 1e9);

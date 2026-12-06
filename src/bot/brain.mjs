@@ -16,6 +16,8 @@ import { routeBetween, inFm, portalIndex, wayFailed, wayWorked } from '../world/
 import { pqFor, pqByKey } from '../pq/index.mjs';
 import { an } from './runs.mjs';
 import { jobStep } from '../world/jobs.mjs';
+import { TOWN_SCROLLS, scrollTakes } from '../world/scrolls.mjs';
+import { itemName } from '../world/items.mjs';
 
 const FM_ENTRANCE = 910000000;
 export const rand = (a, b) => a + Math.random() * (b - a);
@@ -239,6 +241,10 @@ export class Brain {
       if (inFm(target) && this.bot.channel !== 0) yield* this.toChannel(0, 'the Free Market is busiest on channel 1');
       // (maps it keeps dying on: round them for a while, where there is another way)
       const shy = this.shyOf();
+      // (a return scroll it carries that saves it a dangerous or long walk: read first, and on from where it lands)
+      const scroll = this.scrollFor(target, [...avoid, ...shy]);
+      if (scroll) yield* this.readScroll(scroll);
+      if (this.map.id === target) return true;
       for (let hops = 0; hops < 40 && this.map.id !== target; hops++) {
         let route = routeBetween(this.map.id, target, [...avoid, ...shy].filter((m) => m !== target && m !== this.map.id), 40, this.bot.def.fmFrom);
         // (in the Free Market not knowing where it came in from, as one in it since before that was noted: out the way
@@ -280,6 +286,63 @@ export class Brain {
       }
       return this.map.id === target;
     } finally { this.keepPlan = keep; }
+  }
+
+  /**
+   * A return scroll it carries that saves it the walk to `target`, as a player reads one to get back to town: where
+   * there is no way on foot; where the walk goes through maps whose monsters could kill it (risky), or are all well
+   * above its level, and the way on from where the scroll lands doesn't; where it has no potions left and the scroll
+   * spares it most of the monsters on the way; or, out of town, where it cuts a long walk short. The one that leaves
+   * the shortest way on: { id, to, why, rest }, or null.
+   */
+  scrollFor(target, avoid = this.keepAway()) {
+    const bot = this.bot, here = this.map;
+    if (!here || here.id === target || this.voyaging || inFm(here.id) || pqFor(here.id) || this.following || Date.now() < (this.noScrollUntil || 0)) return null;
+    const held = TOWN_SCROLLS.filter((id) => bot.count(id) > 0);
+    if (!held.length) return null;
+    const keepOut = avoid.filter((m) => m !== target && m !== here.id);
+    const walk = routeBetween(here.id, target, keepOut, 40, bot.def.fmFrom);
+    // (on the way, and for the walk where it stands too: maps whose monsters could kill it in a few touches, and maps
+    // whose monsters are all well above its level)
+    const on = (r) => r.filter((h) => h.portal.tm !== target);
+    const above = (id) => this.wellAbove(id);
+    const risky = (r) => on(r).some((h) => this.risky(h.portal.tm)), tough = (r) => on(r).some((h) => above(h.portal.tm));
+    const fields = (r) => on(r).filter((h) => !mapInfo(h.portal.tm)?.town).length;
+    const walkRisky = !!walk && (this.risky(here.id) || risky(walk)), walkTough = !!walk && (above(here.id) || tough(walk));
+    const dry = (bot.combat?.potionCount?.() ?? 99) < 5;
+    let best = null;
+    for (const id of held) {
+      const to = scrollTakes(id, here);
+      if (to === null) continue;
+      const rest = to === target ? [] : routeBetween(to, target, keepOut.filter((m) => m !== to), 40);
+      if (!rest) continue;
+      const restRisky = risky(rest), restTough = tough(rest);
+      const why = !walk ? 'no way there on foot'
+        : walkRisky && !restRisky ? 'dangerous monsters on the way'
+        : restRisky ? null
+        : walkTough && !restTough ? 'monsters above its level on the way'
+        : restTough ? null
+        : dry && fields(walk) >= 2 && fields(rest) <= fields(walk) - 2 ? 'no potions for the walk'
+        // (back from the hunting grounds, as a player reads one to get back to town; from a town it walks)
+        : !here.town && walk.length >= 8 && rest.length <= walk.length - 6 ? 'a long walk'
+        : null;
+      if (why && (!best || rest.length < best.rest)) best = { id, to, why, rest: rest.length };
+    }
+    return best;
+  }
+  /** Reads a return scroll ({ id, to, why }); true once it has taken it away. */
+  *readScroll(s) {
+    const bot = this.bot, from = this.map.id, slot = bot.slotsOf(s.id)[0]?.slot;
+    if (!slot) return false;
+    if (bot.walker?.state === 'walking') bot.walker.stop();
+    yield* this.wait(rand(0.4, 1.2));
+    bot.ch?.useReturnScroll(slot, s.id);
+    for (let t = 0; t < 5 && this.map.id === from;) t += yield {};
+    // (one that didn't take: not tried again for a while)
+    if (this.map.id === from) { this.noScrollUntil = Date.now() + 10 * 60000; bot.log(`${itemName(s.id)} did not take it anywhere from ${mapName(from)}`, 'warn'); return false; }
+    bot.log(`read ${an(itemName(s.id))} on ${mapName(from)} (${s.why})`);
+    yield* this.wait(rand(0.8, 2));
+    return true;
   }
 
   /**
@@ -408,6 +471,11 @@ export class Brain {
       yield* this.wait(5); t += 5;
     }
     if (was) bot.setActivity(was);
+  }
+  /** A map (not a town) whose monsters are all well above its level: five levels or more. */
+  wellAbove(id) {
+    const m = mapInfo(id);
+    return !!m && !m.town && m.lv?.length > 0 && Math.min(...m.lv) >= (this.bot.stats.level || 1) + 5;
   }
   /** A map whose monsters could take it down in a few touches (or far above its level), for one passing through. */
   risky(id) {

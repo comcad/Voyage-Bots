@@ -27,6 +27,15 @@ function rawInfo(id) {
   return groups.get(file)[pad8(id)]?.info || {};
 }
 
+/** A use item's spec block (what using it does: a return scroll's moveTo, a potion's hp), or {}. */
+export function itemSpec(id) {
+  const kind = KIND[Math.floor(id / 1000000)];
+  if (!kind || kind === 'Install') return {};
+  const file = `Item/${kind}/${String(Math.floor(id / 10000)).padStart(4, '0')}.img.json`;
+  if (!groups.has(file)) groups.set(file, readAsset(file) || {});
+  return groups.get(file)[pad8(id)]?.spec || {};
+}
+
 const num = (v, d = 0) => { const n = Number(v?.value ?? v); return Number.isFinite(n) ? n : d; };
 
 /** { name, slotMax, price, unitPrice, reqLevel, tradeBlock, quest, only, cash } for an item. */

@@ -9,6 +9,7 @@ import { mobKind } from '../world/mobs.mjs';
 import { mapName } from '../world/maps.mjs';
 import { mapInfo } from '../world/mapinfo.mjs';
 import { roomOn } from './brain.mjs';
+import { TOWN_SCROLLS, scrollTakes } from '../world/scrolls.mjs';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const QUEST_MINUTES = 45;   // gives up on one that takes longer
@@ -27,8 +28,13 @@ export const Questing = (Base) => class extends Base {
   /** Whether it can get to a map without going through one whose monsters could kill it in a few touches (risky). */
   safeTo(to) {
     if (to === this.map.id) return true;
-    const r = routeBetween(this.map.id, to, this.settings.keepOut || []);
-    return !!r && r.every((h) => h.portal.tm === to || !this.risky(h.portal.tm));
+    const keepOut = this.settings.keepOut || [], safe = (r) => !!r && r.every((h) => h.portal.tm === to || !this.risky(h.portal.tm));
+    if (safe(routeBetween(this.map.id, to, keepOut))) return true;
+    // (or a return scroll it carries lands it where the rest of the way is safe: travel reads it on the way)
+    return TOWN_SCROLLS.some((id) => {
+      const at = this.bot.count(id) > 0 ? scrollTakes(id, this.map) : null;
+      return at !== null && (at === to || safe(routeBetween(at, to, keepOut)));
+    });
   }
   /** A quest whose NPCs and hunting maps it can get to that way (one of each kind's maps). */
   questSafe(q) {

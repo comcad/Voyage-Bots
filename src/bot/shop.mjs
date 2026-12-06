@@ -22,6 +22,8 @@ export const STORES = {
   102000000: { map: 102000002, npc: 1021100 },   // Perion (Arturo)
   103000000: { map: 103000002, npc: 1051002 },   // Kerning City (Dr. Faymus)
   104000000: { map: 104000002, npc: 1001100 },   // Lith Harbor (Mina)
+  // Sleepywood: Mr. Sweatbottom in the Regular Sauna, which the Sleepywood Hotel's receptionist lets one into for 499
+  105040300: { map: 105040401, npc: 1061002, via: { map: 105040400, npc: 1061100, pick: 0, cost: 499, name: 'the Regular Sauna' } },
 };
 const RED = 2000000, ORANGE = 2000001, WHITE = 2000002, BLUE = 2000003;
 const POTION_PRICE = { [RED]: 50, [ORANGE]: 160, [WHITE]: 320 };
@@ -210,6 +212,22 @@ export const Shopping = (Base) => class extends Base {
   /** To a store keeper ({ map, npc }) and its store opened; true once open. */
   *openStore(store) {
     const bot = this.bot;
+    // (a store behind an NPC who lets one in: to them, the fee paid in the talk, and on the other side)
+    const v = store.via;
+    if (v && this.map.id !== store.map) {
+      if ((bot.meso || 0) < v.cost + 300) { bot.log(`not enough mesos for ${v.name} (${v.cost})`, 'warn'); return false; }
+      if (this.map.id !== v.map && !(yield* this.travel(v.map))) { bot.log('could not get to the store', 'warn'); return false; }
+      const keep = this.keepPlan;
+      this.keepPlan = true;
+      try {
+        yield* this.wait(rand(1, 2.5));
+        yield* this.talkThrough(v.npc, v.pick);
+        for (let t = 0; t < 5 && this.map.id !== store.map;) t += yield {};
+      } finally { this.keepPlan = keep; }
+      if (this.map.id !== store.map) { bot.log(`could not get into ${v.name}`, 'warn'); return false; }
+      bot.log(`paid ${v.cost} mesos for ${v.name}`);
+      yield* this.wait(rand(1, 2));
+    }
     if (this.map.id !== store.map && !(yield* this.travel(store.map))) { bot.log('could not get to the store', 'warn'); return false; }
     const npc = [...bot.npcs.values()].find((n) => n.id === store.npc);
     if (!npc) return false;

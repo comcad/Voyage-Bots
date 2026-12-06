@@ -218,7 +218,8 @@ export class BotService {
 
   /** An ad heard in the Free Market (anyone's: "S>Elixirs 2k ea"): its price noted for the market's memory, once a line. */
   heardAd(heard, speakerId, text) {
-    if (!isFm(heard.map?.id ?? 0)) return;
+    // (a bot's own ad says what it hopes for, from prices it learned: taken as the market's word, prices ran away)
+    if (!isFm(heard.map?.id ?? 0) || this.isBot(speakerId)) return;
     const key = `ad:${heard.channel}:${speakerId}:${text}`;
     if (this.chatPicks.has(key)) return;
     this.chatPicks.set(key, { id: null, at: Date.now() });

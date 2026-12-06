@@ -6,6 +6,7 @@
  */
 import { navFor } from '../world/nav.mjs';
 import { getMap, mapName } from '../world/maps.mjs';
+import { mapInfo } from '../world/mapinfo.mjs';
 import { voyage, canWalk, gateTo, AFLOAT } from '../world/ships.mjs';
 import { mobKind } from '../world/mobs.mjs';
 import { line, answer, asks, proposes, typingDelay, nameIn, TALK_X } from './chat.mjs';
@@ -262,7 +263,7 @@ export class Brain {
   *readyFor(route, want = 0.6) {
     const bot = this.bot, s = bot.stats, enough = Math.max(0.7, want);
     if (!s.maxHp || s.hp >= s.maxHp * want || this.following || this.leader?.() || pqFor(this.map.id)) return;
-    if (!route.some((h) => { const m = getMap(h.portal.tm); return m && !m.town && m.mobSpawns.length > 0; })) return;
+    if (!route.some((h) => { const m = mapInfo(h.portal.tm); return m && !m.town && m.n > 0; })) return;
     const restHere = this.map.town || !this.map.mobSpawns.length;
     const was = bot.activity;
     bot.setActivity('getting its HP back before heading out');
@@ -275,9 +276,9 @@ export class Brain {
   }
   /** A map whose monsters could take it down in a few touches (or far above its level), for one passing through. */
   risky(id) {
-    const m = getMap(id), s = this.bot.stats;
+    const m = mapInfo(id), s = this.bot.stats;
     if (!m || m.town) return false;
-    return m.mobSpawns.some((sp) => { const k = mobKind(sp.id); return !k.boss && k.bodyAttack && (k.level >= (s.level || 1) + 15 || k.pad * k.pad * 0.0085 * 4 >= (s.maxHp || 1)); });
+    return m.th.some(([level, pad]) => level >= (s.level || 1) + 15 || pad * pad * 0.0085 * 4 >= (s.maxHp || 1));
   }
   /** Walks into a portal of this map and goes through it; true once on the map it leads to. */
   *takePortal(name) {
@@ -375,7 +376,11 @@ export class Brain {
     for (let i = 0; i < 8; i++) {
       const tx = x + rand(-spread, spread);
       const f = this.map.fh.below(tx, y - 30, 120);
-      if (f && tx > this.map.fh.wallL + 20 && tx < this.map.fh.wallR - 20) return { x: tx, y: f.y1 + ((f.y2 - f.y1) * (tx - f.x1)) / (f.x2 - f.x1) };
+      if (!f || tx <= this.map.fh.wallL + 20 || tx >= this.map.fh.wallR - 20) continue;
+      const fy = f.y1 + ((f.y2 - f.y1) * (tx - f.x1)) / (f.x2 - f.x1);
+      // (on their own floor, not a ledge below it: one there sent a bot keeping close jumping down and up again)
+      if (Math.abs(fy - y) > 40) continue;
+      return { x: tx, y: fy };
     }
     return null;
   }
@@ -642,14 +647,17 @@ export class Brain {
       return;
     }
   }
-  /** Its turn to notice that person: most times nothing, else a stop to say hi, or a word or a wave as it goes on. */
+  /**
+   * Its turn to notice that person: most times nothing, else a stop to turn to them (a smile now and then), or a face
+   * as it goes on. Nothing said: a bot talks when it talks with someone.
+   */
   react(o) {
     const bot = this.bot, r = Math.random();
     if (r < 0.55 || bot.state !== 'online' || this.conversing || this.greeting) return;
     if (r < 0.7 && this.stopsToTalk()) { const was = this.gen, g = this.greet(o.id, was); this.greetGen = g; this.switchTo(g); return; }
-    setTimeout(() => { if (bot.state !== 'online') return; if (chance(0.5)) bot.emote(pick([1, 2, 3, 5])); else bot.say(line('greet', { name: o.name }, bot.name)); }, rand(400, 1500));
+    setTimeout(() => { if (bot.state === 'online') bot.emote(pick([1, 2, 3, 5])); }, rand(400, 1500));
   }
-  /** Stops, turns to them, a moment, and a hi (now and then a smile); then on with what it was doing. */
+  /** Stops, turns to them for a moment (now and then a smile); then on with what it was doing. */
   *greet(id, was) {
     const bot = this.bot;
     this.greeting = true;
@@ -659,8 +667,7 @@ export class Brain {
       const o = bot.others.get(id);
       if (o && !this.body.seat) yield* this.face(o.x);
       yield* this.wait(rand(0.9, 2.5));
-      const still = bot.others.get(id);
-      if (still && bot.state === 'online') { bot.say(line(chance(0.5) ? 'greetBack' : 'greet', { name: still.name }, bot.name)); if (chance(0.4)) bot.emote(pick([1, 2, 5])); }
+      if (bot.others.has(id) && bot.state === 'online' && chance(0.5)) bot.emote(pick([1, 2, 5]));
       yield* this.wait(rand(1.5, 3));
     } finally {
       this.greeting = false;

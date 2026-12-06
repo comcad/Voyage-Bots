@@ -464,13 +464,14 @@ function keep(file, edges) {
  * The ways round these maps (100% speed and jump) found ahead, in a thread of their own, for those not on the disk
  * yet; the folders older code left are cleared. Done once at start.
  */
-export function warmNav(ids) {
+export function warmNav(ids, infoIds = []) {
   try {
     for (const d of fs.readdirSync(path.join(config.data, 'cache'))) if (/^nav-[0-9a-f]+$/.test(d) && d !== `nav-${CODE}`) fs.rmSync(path.join(config.data, 'cache', d), { recursive: true, force: true });
   } catch { /* no cache folder yet */ }
   const todo = ids.filter((id) => !fs.existsSync(navFile(id, 1, 1)));
-  if (!todo.length) return null;
-  const w = new Worker(new URL('./navwarm.mjs', import.meta.url), { workerData: { ids: todo }, env: { ...process.env, VB_NAV_WORKER: '1' } });
+  const info = fs.existsSync(path.join(config.data, 'cache', 'mapinfo-1.json')) ? [] : infoIds;
+  if (!todo.length && !info.length) return null;
+  const w = new Worker(new URL('./navwarm.mjs', import.meta.url), { workerData: { ids: todo, infoIds: info }, env: { ...process.env, VB_NAV_WORKER: '1' } });
   w.on('error', (e) => console.warn(`[nav] the background finding stopped: ${e.message}`));
   w.unref();
   return todo.length;

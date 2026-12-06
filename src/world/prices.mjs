@@ -20,6 +20,12 @@ let book = null, dirty = false, timer = null;
 function load() {
   if (book) return book;
   try { book = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch { book = {}; }
+  // (prices that ran away - far past what the game says a thing is worth - left out, as no one pays them)
+  for (const [id, list] of Object.entries(book)) {
+    const keep = list.filter(([p]) => p >= floorOf(Number(id)) && p <= capOf(Number(id)));
+    if (keep.length !== list.length) { dirty = true; if (keep.length) book[id] = keep; else delete book[id]; }
+  }
+  if (dirty) save();
   return book;
 }
 function save() {
@@ -28,11 +34,24 @@ function save() {
   timer = setTimeout(() => { timer = null; if (!dirty) return; dirty = false; try { writeWhole(FILE, JSON.stringify(book)); } catch { /* next time */ } }, 5000);
 }
 
+/**
+ * The most an item goes for as the market's memory takes it: thirty times what the game says it is worth (a hundred
+ * for gear, two hundred for a scroll). Past that a price has run away, each asking more than the last asked, and no one
+ * pays it. And the least: a twentieth.
+ */
+function capOf(id) {
+  const tab = Math.floor(id / 1000000), b = baseValue(id);
+  return b * (tab === 2 && Math.floor(id / 10000) === 204 ? 200 : tab === 1 ? 100 : 30);
+}
+const floorOf = (id) => Math.max(1, Math.floor(baseValue(id) / 20));
+
 /** A price seen for one of an item (mesos each), and how it was seen. */
 export function notePrice(id, each, kind = 'ad') {
   id = Number(id); each = Math.round(Number(each));
-  if (!id || !(each > 0) || each > 2e9) return;
+  if (!id || !(each > 0) || each > 2e9 || each > capOf(id) || each < floorOf(id)) return;
   const b = load(), list = (b[id] ??= []);
+  // (one far over what it goes for now is someone's wishful asking, not the market)
+  if (list.length >= 3 && each > priceOf(id).each * 4) return;
   list.push([each, WEIGHT[kind] ?? 0.25, Date.now()]);
   if (list.length > KEEP) list.splice(0, list.length - KEEP);
   save();
@@ -58,6 +77,7 @@ export function priceOf(id) {
   const half = Math.floor(list.length / 2);
   const avg = (xs) => xs.reduce((s, x) => s + x[0], 0) / Math.max(1, xs.length);
   const trend = list.length >= 6 ? avg(list.slice(half)) / Math.max(1, avg(list.slice(0, half))) : 1;
-  return { each: Math.max(1, Math.round(w ? sum / w : baseValue(id))), trend, seen: list.length };
+  const each = Math.round(w ? sum / w : baseValue(id));
+  return { each: Math.max(floorOf(Number(id)), Math.min(capOf(Number(id)), each)), trend, seen: list.length };
 }
 export const valueOf = (id) => priceOf(id).each;

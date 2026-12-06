@@ -94,7 +94,10 @@ export class SocialBoard {
   start(a, b) {
     const now = Date.now();
     this.busy.add(a.id); this.busy.add(b.id);
-    this.mapRest.set(`${a.channel}:${a.map.id}`, now + rand(...MAP_REST) * 60000);
+    // (a crowded map gets more chats going at once: a new one every half a minute or so where many stand about)
+    let here = 0;
+    for (const o of this.service.bots.values()) if (o.state === 'online' && o.map?.id === a.map.id && o.channel === a.channel) here++;
+    this.mapRest.set(`${a.channel}:${a.map.id}`, now + (here >= 8 ? rand(15, 45) * 1000 : rand(...MAP_REST) * 60000));
     this.pairRest.set(pairKey(a, b), now + PAIR_REST * 60000);
     const convo = { done: false, cut: false };
     a.brain.holdFor?.(b, convo, true);

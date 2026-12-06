@@ -30,7 +30,7 @@ service.log(`voyage-bots started with ${service.bots.size} bot${service.bots.siz
 service.comeBack();
 // the ways round the towns and the maps near them, found ahead in the background (the first time after a change)
 {
-  const ahead = warmNav(mapsNear(TOWNS, 5));
+  const ahead = warmNav(mapsNear(TOWNS, 5), [...portalIndex().keys()]);
   if (ahead) service.log(`finding the ways round ${ahead} maps in the background`);
 }
 const quit = () => { const ms = service.stop({ comeBack: true }); setTimeout(() => process.exit(0), ms + 1000); };

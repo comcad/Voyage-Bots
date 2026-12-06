@@ -130,12 +130,17 @@ const cache = new Map();
 export function getMap(id) {
   id = Number(id);
   if (cache.has(id)) return cache.get(id);
+  const m = loadMap(id);
+  cache.set(id, m);
+  return m;
+}
+/** A map read from the assets, not kept (for a pass over many maps in a thread of its own). */
+export function loadMap(id) {
+  id = Number(id);
   let data = readAsset(mapFile(id));
   if (data?.info?.link) {
     const linked = readAsset(mapFile(Number(data.info.link)));
     if (linked) data = { ...linked, info: data.info };
   }
-  const m = data ? new GameMap(id, data) : null;
-  cache.set(id, m);
-  return m;
+  return data ? new GameMap(id, data) : null;
 }

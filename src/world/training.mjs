@@ -4,8 +4,8 @@
  * town: they train around any town they can walk to, and come back to the nearest.
  */
 import { portalIndex, waysFrom, inFm } from './route.mjs';
-import { getMap } from './maps.mjs';
-import { mobKind } from './mobs.mjs';
+import { mapName } from './maps.mjs';
+import { mapInfo } from './mapinfo.mjs';
 
 const cache = new Map();
 
@@ -81,16 +81,14 @@ export function trainingMaps(level, home, avoid = [], fmExit = null) {
   const out = [];
   for (const [id, hops] of seen) {
     if (skip.has(id) || hops === 0) continue;
-    const map = getMap(id);
+    // (looked over from the maps' summary, not each map loaded whole)
+    const map = mapInfo(id);
     // (a town, or a map that sends you back when you log in there: a quest's or an event's)
-    if (!map || map.town || map.forcedReturn !== 999999999) continue;
-    const spawns = map.mobSpawns.filter((s) => !s.hide);
-    if (spawns.length < 5) continue;
-    const kinds = spawns.map((s) => mobKind(s.id)).filter((k) => !k.boss);
-    if (kinds.length < 5) continue;
-    const avg = kinds.reduce((s, k) => s + k.level, 0) / kinds.length;
+    if (!map || map.town || map.fr !== 999999999) continue;
+    if (map.n < 5 || map.lv.length < 5) continue;
+    const avg = map.lv.reduce((s, l) => s + l, 0) / map.lv.length;
     if (avg < level - 6 || avg > level + 4) continue;
-    out.push({ id, name: map.name, level: Math.round(avg), mobs: kinds.length, hops, score: Math.abs(avg - (level - 1)) * 2 + hops * 1.5 - Math.min(kinds.length, 25) * 0.2 });
+    out.push({ id, name: mapName(id), level: Math.round(avg), mobs: map.lv.length, hops, score: Math.abs(avg - (level - 1)) * 2 + hops * 1.5 - Math.min(map.lv.length, 25) * 0.2 });
   }
   out.sort((a, b) => a.score - b.score);
   cache.set(key, out);

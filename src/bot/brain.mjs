@@ -41,6 +41,9 @@ export class Brain {
 
   /** The step: the plan's keys for it, a new plan when the last one ends. */
   tick(dt) {
+    // (a person walking by looked at a few times a second at most)
+    const now = Date.now();
+    if (now > (this.noticeAt || 0)) { this.noticeAt = now + rand(1200, 1800); this.noticePeople(now); }
     // (the first plan after logging in: what it was doing when it logged out, if its role takes that up again)
     if (!this.gen && !this.resumed) { this.resumed = true; this.gen = this.resume?.() || null; }
     if (!this.gen) this.gen = this.main();
@@ -403,7 +406,9 @@ export class Brain {
       if (!this.conversing) { this.convoGen = this.converse(this.gen); this.switchTo(this.convoGen); }
       return;
     }
-    const out = await answer(bot, text, { name: from, bot: me, private: kind === 'whisper', party: kind === 'party', near: kind === 'map' && !fromBot, with: this.keepingWith(from) });
+    let out = await answer(bot, text, { name: from, bot: me, private: kind === 'whisper', party: kind === 'party', near: kind === 'map' && !fromBot, with: this.keepingWith(from) });
+    // (a person who spoke to it gets an answer, if only a hi back: never ignored)
+    if (!out && !fromBot && kind !== 'party') out = { line: line(kind === 'whisper' ? 'whisperReply' : 'greetBack', { name: from }, me), do: 'nothing' };
     if (!out) return;
     if (proposes(out.line) && ['follow', 'train', 'go', 'party'].includes(out.do)) out.do = 'nothing';
     this.speak(out.line, { whisper: kind === 'whisper' ? from : null, party: kind === 'party' });
@@ -588,6 +593,50 @@ export class Brain {
     this.switchTo(null);
   }
 
+  /**
+   * A person (not a bot) passing close by noticed, as people about town notice someone walk past: now and then one bot
+   * near them (the first to claim it, any thread's; one every two minutes or so for each person) turns to them and
+   * says hi, or waves or says it as it goes on, or lets them be. Not while it talks, fights out on a field, follows
+   * someone, trades or is on a party quest's maps.
+   */
+  noticePeople(now) {
+    const bot = this.bot, b = this.body, svc = bot.service;
+    if (!b || !this.map || bot.state !== 'online' || this.conversing || this.greeting || this.following || this.onField() || pqFor(this.map.id) || bot.trade?.room || this.shopOpen) return;
+    for (const o of bot.others.values()) {
+      if (o.bot || Math.abs(o.x - b.x) > 300 || Math.abs(o.y - b.y) > 200 || now < (this.noticed?.get(o.id) || 0)) continue;
+      (this.noticed ??= new Map()).set(o.id, now + 120000);
+      const key = `notice:${String(o.name).toLowerCase()}:${Math.floor(now / 120000)}`;
+      Promise.resolve(svc?.claimLine ? svc.claimLine(key, bot.id) : true).then((mine) => { if (mine) this.react(o); }, () => {});
+      return;
+    }
+  }
+  /** Its turn to notice that person: most times nothing, else a stop to say hi, or a word or a wave as it goes on. */
+  react(o) {
+    const bot = this.bot, r = Math.random();
+    if (r < 0.55 || bot.state !== 'online' || this.conversing || this.greeting) return;
+    if (r < 0.7 && this.stopsToTalk()) { const was = this.gen, g = this.greet(o.id, was); this.greetGen = g; this.switchTo(g); return; }
+    setTimeout(() => { if (bot.state !== 'online') return; if (chance(0.5)) bot.emote(pick([1, 2, 3, 5])); else bot.say(line('greet', { name: o.name }, bot.name)); }, rand(400, 1500));
+  }
+  /** Stops, turns to them, a moment, and a hi (now and then a smile); then on with what it was doing. */
+  *greet(id, was) {
+    const bot = this.bot;
+    this.greeting = true;
+    try {
+      bot.walker?.stop();
+      this.pausedAt = Date.now();
+      const o = bot.others.get(id);
+      if (o && !this.body.seat) yield* this.face(o.x);
+      yield* this.wait(rand(0.9, 2.5));
+      const still = bot.others.get(id);
+      if (still && bot.state === 'online') { bot.say(line(chance(0.5) ? 'greetBack' : 'greet', { name: still.name }, bot.name)); if (chance(0.4)) bot.emote(pick([1, 2, 5])); }
+      yield* this.wait(rand(1.5, 3));
+    } finally {
+      this.greeting = false;
+      if (bot.state === 'online' && was && this.gen === this.greetGen) this.gen = was;
+      this.greetGen = null;
+    }
+  }
+
   /** Whether it can stop what it is doing to talk with someone who walked up to it (a role's choice). */
   stopsToTalk() { return false; }
   /** Does what it agreed to in chat (roles that take orders do; see roles.mjs). */
@@ -608,7 +657,7 @@ export class Brain {
     const bot = this.bot;
     bot.walker?.stop();
     this.pausedAt = Date.now();
-    let withId = null, quiet = 0, patience = rand(12, 20);
+    let withId = null, said = false, quiet = 0, patience = rand(12, 20);
     while (quiet < patience) {
       const lines = this.chatQueue.splice(0);
       const them = () => (withId !== null ? bot.others.get(withId) : null);
@@ -630,10 +679,13 @@ export class Brain {
       // reading it, then the answer coming back, then typed out
       yield* this.wait(rand(0.8, 1.8));
       for (let t = 0; !done && t < 20;) t += yield {};
-      if (!out || this.chatQueue.length) continue;   // (more said meanwhile: answered with it)
+      if (this.chatQueue.length) continue;   // (more said meanwhile: answered with it)
+      // (nothing better to say: a person who walked up and spoke still gets an answer, a hi back the first time)
+      if (!out) out = { line: said ? line(pick(['lol', 'yes', 'fine', 'what']), { name: last.from }, bot.name) : line('greetBack', { name: last.from }, bot.name), do: 'nothing' };
       yield* this.wait(Math.min(4, 0.4 + out.line.length * rand(0.05, 0.09)));
       if (bot.state !== 'online') return;
       bot.say(out.line);
+      said = true;
       bot.service?.talkingWith?.(last.from, bot.id);
       bot.memory?.met(last.from, 'talked');
       // agreed to something: a moment, and off to do it (the talk ends there)
@@ -729,11 +781,11 @@ export class Brain {
     } else if (name === 'party') {
       this.partyChanged(a[0]);
     } else if (name === 'foreignEffect') {
-      // another player's level-up (effect 0): a "gz" now and then
+      // another player's level-up (effect 0): a "gz" now and then from those close by, not the whole map at once
       const [id, kind] = a;
-      if (kind === 0 && id !== bot.charId && chance(0.3 * this.busy)) {
-        const who = bot.others.get(id);
-        if (who) setTimeout(() => this.speak(line('levelUp', { name: who.name }, bot.name), { now: true }), rand(2000, 6000));
+      const who = bot.others.get(id);
+      if (kind === 0 && id !== bot.charId && who && this.body && Math.abs(who.x - this.body.x) < 350 && Math.abs(who.y - this.body.y) < 200 && chance(0.3 * this.busy)) {
+        setTimeout(() => { if (bot.state === 'online') this.speak(line('levelUp', { name: who.name }, bot.name), { now: true }); }, rand(5000, 9000));
       }
     }
   }

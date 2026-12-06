@@ -370,8 +370,8 @@ export const Fighting = (Base) => class extends Base {
 };
 
 export class GrindBrain extends HiredMerchanting(Questing(Shopping(Fighting(TownBrain)))) {
-  /** Training: it answers whoever talks to it, but keeps at it (monsters don't wait). */
-  stopsToTalk() { return false; }
+  /** Out training it answers whoever talks to it but keeps at it (monsters don't wait); in town it stops to talk. */
+  stopsToTalk() { return !this.onField() && super.stopsToTalk(); }
 
   *main() {
     const bot = this.bot;

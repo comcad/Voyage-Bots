@@ -422,8 +422,10 @@ export class Brain {
     const was = this.map, keep = this.keepPlan;
     this.keepPlan = true;
     try {
-      // (a big map takes minutes to cross; standing within the portal's reach is as good as on it)
-      const there = yield* this.walk(p.x, p.y, 6, 300);
+      // (a big map takes minutes to cross; standing within the portal's reach is as good as on it; one hanging over
+      // nothing with a ladder or rope up to it is climbed into)
+      const rope = this.ropeTo(p);
+      const there = rope ? yield* this.climbTo(rope, p) : yield* this.walk(p.x, p.y, 6, 300);
       // (somewhere else meanwhile, as a ship that lands: that portal is no more)
       if (this.map !== was) return false;
       if (!there && !(this.map.portalAt(this.body.x, this.body.y)?.pn === name)) { this.bot.log(`could not reach the portal ${name} on ${was.name}`, 'warn'); wayFailed(was.id, name); return false; }
@@ -447,6 +449,25 @@ export class Brain {
       yield* this.wait(rand(0.6, 1.6));
       return true;
     } finally { this.keepPlan = keep; }
+  }
+  /** The ladder or rope up to a portal that hangs over nothing (no floor within 60px under it), or null. */
+  ropeTo(p) {
+    if (this.map.fh.below(p.x, p.y - 5, 60)) return null;
+    return this.map.ladders.find((l) => Math.abs(l.x - p.x) <= 25 && l.y1 <= p.y + 30 && l.y2 >= p.y + 10) || null;
+  }
+  /**
+   * Up a ladder or rope into a portal at its side: to its foot, onto it (up, or a jump holding up when its foot is out
+   * of reach), and climbed to the portal's height. True once there, holding on.
+   */
+  *climbTo(l, p) {
+    if (!this.body.ladder || this.body.ladder.id !== l.id) {
+      if (!(yield* this.walk(l.x, l.y2, 4, 300))) return false;
+      const reach = this.body.y - l.y2 <= 20;
+      for (let t = 0, first = true; t < 2 && !this.body.ladder; first = false) t += yield reach || !first ? { up: true } : { up: true, jump: true };
+      if (this.body.ladder?.id !== l.id) return false;
+    }
+    for (let t = 0; t < 30 && this.body.ladder && this.body.y > p.y + 15;) t += yield { up: true };
+    return !!this.body.ladder && Math.abs(this.body.y - p.y) < 45;
   }
   /**
    * A plain portal the server let it through none of three times: the server has left it stuck (it then lets that

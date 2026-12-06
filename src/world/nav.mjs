@@ -312,11 +312,13 @@ export class NavGraph {
             if (c) for (const o of this.offRope(c.l, c.y)) this.add(from, x0, o.land, 'ropeJump', en.run ? en.sdir : dir, Math.abs(h - entryY) / PHYS.climb + c.t + o.cost + 1, { ...extra, h, off: dir, catch: c.l.id, ...o.how });
           }
         }
-        // caught from beside, it can also be climbed out at its top (the ones from below have their own way up)
+        // caught from beside, it can also be climbed out at its top (the ones from below have their own way up): off its
+        // top the climber is a few px over the floor there, and comes down onto it
         if (side) {
           const b = this.body(); b.ladder = l; b.fh = null; b.x = l.x; b.y = entryY; b.zMass = 0;
           let u = 0; while (b.ladder && u < 30) { b.step(STEP, { up: true }); u += STEP; }
-          if (!b.ladder && b.fh && !b.respawned) this.add(from, x0, { f: b.fh, x: b.x, y: b.y, t: u }, 'ropeJump', 0, u + 0.5, { ...extra, h: l.y1 - 40 });
+          const land = !b.ladder && !b.respawned ? (b.fh ? { f: b.fh, x: b.x, y: b.y, t: 0 } : this.fly(b, {}, {})) : null;
+          if (land) this.add(from, x0, { ...land, t: u + (land.t || 0) }, 'ropeJump', 0, u + (land.t || 0) + 0.5, { ...extra, h: l.y1 - 40 });
         }
       }
     }

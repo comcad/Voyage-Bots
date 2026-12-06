@@ -46,6 +46,7 @@ export class Mob {
     this.hpPct = 100;
     this.vx = 0; this.dir = 0; this.aiT = 0;
     this.moveWait = false; this.movedOnce = false; this.playUntil = 0;
+    this.from = 'spawn'; this.fromAt = Date.now();   // how its position was last learned, and when
   }
 
   /** Its body as a box on the map. */
@@ -132,16 +133,41 @@ export class MobField {
    * A monster as the server shows it: one it already knew is put where the server says it is (its own copy may have
    * gone astray, as one walked on a path the server never took).
    */
-  spawn(d) {
+  spawn(d, how = 'spawn') {
     if (!this.bot.map) return;
     let m = this.list.get(d.oid);
-    if (m) m.placeAt(d.x, d.y, d.fh, d.facingRight);
-    else { m = new Mob(d, this.bot.map); this.list.set(d.oid, m); }
+    if (m) { this.astray(m, d.x, d.y, how); m.placeAt(d.x, d.y, d.fh, d.facingRight); }
+    else { m = new Mob(d, this.bot.map); m.from = how; this.list.set(d.oid, m); }
+    m.fromAt = Date.now();
     return m;
   }
-  control(d) { const m = this.spawn(d); if (!m) return; m.controlled = true; m.moveWait = false; m.movedOnce = false; m.playUntil = 0; }
+  control(d) { const m = this.spawn(d, 'control'); if (!m) return; m.controlled = true; m.moveWait = false; m.movedOnce = false; m.playUntil = 0; }
   stopControl(oid) { const m = this.list.get(oid); if (m) m.controlled = false; }
-  moved(oid, start, moves) { const m = this.list.get(oid); if (m && !m.controlled) m.moved(start, moves); }
+  moved(oid, start, moves) {
+    const m = this.list.get(oid);
+    if (!m) return;
+    // (the server tells everyone but a monster's controller where it goes: one told to us is someone else's)
+    let end = null;
+    for (let i = moves.length - 1; i >= 0 && !end; i--) if (moves[i].x !== undefined) end = moves[i];
+    end ??= start;
+    if (end) this.astray(m, end.x, end.y, m.controlled ? 'move (ours?)' : 'move');
+    if (!m.controlled) { m.moved(start, moves); m.from = 'move'; m.fromAt = Date.now(); }
+  }
+  /**
+   * A monster the server puts more than 300px from where we had it (a path covers a second's walk): our copy had gone
+   * astray. Noted in the service's log with how we had come by it (at most one a bot each half minute, the rest
+   * counted), to find where copies go wrong.
+   */
+  astray(m, x, y, how) {
+    const d = Math.hypot(m.x - x, m.y - y);
+    if (!(d > 300)) return;
+    this.strays = (this.strays || 0) + 1;
+    const now = Date.now(), bot = this.bot;
+    if (now - (this.strayAt || 0) < 30000) return;
+    this.strayAt = now;
+    const since = (t) => (t ? `${((now - t) / 1000).toFixed(1)}s` : '?');
+    console.log(`[astray] ${bot.def?.name || bot.name}: monster ${m.id} (oid ${m.oid}) had at ${Math.round(m.x)},${Math.round(m.y)}, server says ${x},${y} (${Math.round(d)}px) by ${how}; had it from ${m.from} ${since(m.fromAt)} ago, ours: ${m.controlled}${m.moveWait ? ' (waiting for an answer)' : ''}; on ${bot.map?.id} for ${since(bot.fieldAt)}; ${this.strays} so far`);
+  }
   answered(oid) { const m = this.list.get(oid); if (m) m.moveWait = false; }
   killed(oid) { this.list.delete(oid); }
 
@@ -162,7 +188,7 @@ export class MobField {
       if (!m.controlled || m.moveWait || now < m.playUntil || !m.kind.canMove || m.kind.flying) continue;
       const { start, moves, ms } = m.plan();
       ch.moveMob(m.oid, start, moves, { nibbles: m.nibbles() });
-      m.moveWait = true; m.sentAt = now;
+      m.moveWait = true; m.sentAt = now; m.from = 'own path'; m.fromAt = Date.now();
       m.playUntil = now + ms;
     }
   }

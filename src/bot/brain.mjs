@@ -338,6 +338,28 @@ export class Brain {
     }
     return null;
   }
+  /**
+   * Somewhere about town to stand, as people gather: near its NPCs mostly, near its portals now and then, anywhere a
+   * few times in ten; a ledge high above the town's ground less often, and none where three stand close already.
+   */
+  townSpot(minDist = 60) {
+    const nav = navFor(this.map, this.body), from = nav.platformAt(this.body.fh);
+    if (from === undefined) return this.randomSpot(minDist);
+    const plats = [...nav.reachable(from)].map((i) => nav.platforms[i]).filter((p) => p.floors?.length);
+    const ground = Math.max(...plats.map((p) => p.floors[0].y1));
+    const npcs = [...this.bot.npcs.values()].filter((n) => Number.isFinite(n.x)), portals = this.map.portals.filter((p) => p.pt !== 0 && p.tm && p.tm !== 999999999);
+    for (let tries = 0; tries < 8; tries++) {
+      const r = Math.random(), at = r < 0.6 && npcs.length ? pick(npcs) : r < 0.85 && portals.length ? pick(portals) : null;
+      const s = at ? this.reachableNear(at.x + rand(-140, 140), at.y) : this.randomSpot(minDist);
+      if (!s || Math.hypot(s.x - this.body.x, s.y - this.body.y) < minDist) continue;
+      if (ground - s.y > 150 && !chance(0.33)) continue;
+      let close = 0;
+      for (const o of this.bot.others.values()) if (Math.abs(o.y - s.y) < 12 && Math.abs(o.x - s.x) < 90) close++;
+      if (close >= 3) continue;
+      return s;
+    }
+    return this.randomSpot(minDist);
+  }
   /** A spot near (x, y) on a floor you can reach: within `spread` px across. */
   spotNear(x, y, spread = 80) {
     for (let i = 0; i < 8; i++) {
@@ -892,7 +914,7 @@ export class TownBrain extends Brain {
       if (r < 0.06 && this.pickQuest) { const q = this.pickQuest(); if (q) { yield* this.doQuest(q); continue; } }
       if (r < 0.42) {
         bot.setActivity('walking around');
-        const spot = this.randomSpot();
+        const spot = inFm(this.map.id) ? this.randomSpot() : this.townSpot();
         if (spot) yield* this.walk(spot.x, spot.y);
         yield* this.idle(rand(2, 8));
       } else if (r < 0.52 && this.map.seats.length) {
@@ -925,9 +947,15 @@ export class TownBrain extends Brain {
       // (it pauses here, the chat its plan meanwhile, and stands about on after it)
       if (bot.service?.social?.maybeChat(bot)) { yield {}; continue; }
       yield* this.wait(step); t += step;
+      // (turning about, a face now and then: only where a person can see it)
+      if (!bot.watched) continue;
       const r = Math.random() / this.busy;
+      const free = this.body.fh && !this.body.seat && !this.body.ladder;
       if (r < 0.15) yield* this.face(this.body.x + (this.body.facingRight ? -1 : 1));
       else if (r < 0.22) bot.emote(pick([1, 2, 3, 5, 6]));
+      // (a hop on the spot, or a crouch for a moment, as players fidget while they wait)
+      else if (r < 0.26 && free) { yield { jump: true }; yield* this.wait(0.8); }
+      else if (r < 0.29 && free) { for (let c = 0, d = rand(1, 2.5); c < d;) c += yield { down: true }; }
     }
   }
 

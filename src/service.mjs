@@ -21,7 +21,7 @@ import { BossBoard } from './world/bosses.mjs';
 import { SocialBoard } from './bot/social.mjs';
 
 /** How often a bot steps (ms): where a real player is, as smoothly as a game's frames; elsewhere, slower. */
-const WATCHED_MS = 30, ALONE_MS = 80;
+const WATCHED_MS = 30, ALONE_MS = 80, QUIET_MS = 450;
 const SERVICE_LOG = 500;
 
 /** What the page may see of a bot's definition (no account details). */
@@ -249,7 +249,9 @@ export class BotService {
       const now = performance.now();
       for (const b of this.bots.values()) {
         if (b.state !== 'online') continue;
-        const every = b.watched ? WATCHED_MS : ALONE_MS;
+        // (a person on its map: every frame; alone: a few frames a beat; standing still unseen: twice a second, each
+        // at its own moment so they don't all step at once)
+        const every = b.watched ? WATCHED_MS : b.quiet ? QUIET_MS + (b.id % 9) * 15 : ALONE_MS;
         if (now - b.lastTick >= every) {
           try { b.tick(now); } catch (e) { b.log(`step failed: ${e.stack || e.message}`, 'error'); b.lastTick = now; }
         }

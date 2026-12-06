@@ -3,7 +3,7 @@
  * (the server sells to whoever buys, the mesos straight to it); a merchant now and then looks into the shops in its
  * room and buys what it is after when the price is fair.
  */
-import { good, isFm, sellable, wanted, noteBought } from './market.mjs';
+import { good, isFm, sellable, wanted, noteBought, priceWords } from './market.mjs';
 import { itemName } from '../world/items.mjs';
 import { notePrice, valueOf } from '../world/prices.mjs';
 
@@ -31,6 +31,41 @@ export const ShopKeeping = (Base) => class extends Base {
       bot.log(`shop: sold ${e.bundles * (row?.per || 1)} ${row ? itemName(row.item.id) : 'items'} to ${e.buyer} for ${e.bundles * (row?.price || 0)}`);
       if (row) notePrice(row.item.id, row.price / Math.max(1, row.per), 'trade');
     } else if (e.kind === 'left' && (e.code === 3 || e.code === 5) && this.pshopRoom?.visitor) this.pshopRoom = null;
+    else if (e.kind === 'visitor' && this.shopOpen) this.shopVisitor(e.name);
+    else if (e.kind === 'chat' && this.shopOpen) this.shopHeard(e.text);
+  }
+  /** Whether the owner is at its shop to talk (most are; some are away from the keyboard), decided as it opens. */
+  get shopPresent() { return (this.present ??= Math.random() < 0.6); }
+  /** Someone came into its shop: a word of welcome from an owner who is there, to a person. */
+  shopVisitor(name) {
+    if (!this.shopPresent || !name || this.bot.service?.isBotName?.(name)) return;
+    setTimeout(() => { if (this.shopOpen && this.bot.state === 'online') this.bot.ch?.tradeChat(pick(['hi', 'welcome', 'hey', 'hi :)', `hey ${name}`, 'yo, take a look'])); }, rand(1500, 3500));
+  }
+  /**
+   * A visitor's word in its shop ("Name : 40k for the pots?"): an offer weighed against the price of the item it is for
+   * (the one they name, or the only one), else a short answer to a hi, a thanks or a "how much".
+   */
+  shopHeard(text) {
+    const bot = this.bot, m = /^\s*([^:]+?)\s*:\s*(.*)$/.exec(String(text || ''));
+    if (!m || !this.shopPresent) return;
+    const [, who, said] = m;
+    if (who === bot.name || bot.service?.isBotName?.(who)) return;
+    const reply = (t) => setTimeout(() => { if (this.shopOpen && bot.state === 'online') bot.ch?.tradeChat(t); }, rand(1500, 4000));
+    const rows = (this.pshopRows || this.pshopRoom?.rows || []).filter((r) => r?.item);
+    const low = said.toLowerCase();
+    const named = rows.find((r) => itemName(r.item.id).toLowerCase().split(/\s+/).some((w) => w.length >= 4 && low.includes(w)));
+    const row = named || (rows.length === 1 ? rows[0] : null);
+    const num = /(\d+(?:\.\d+)?)\s*(k|m|mil)?\b/i.exec(said);
+    if (num && (num[2] || Number(num[1]) >= 100)) {
+      const offer = Math.round(Number(num[1]) * (num[2] ? (num[2].toLowerCase() === 'k' ? 1000 : 1000000) : 1));
+      if (!row) return reply(pick(['which one?', 'for what?', 'which item?']));
+      if (offer >= row.price) return reply(pick(['its already that price, go ahead', 'thats the price lol, buy it', 'sure, its up for that']));
+      if (offer >= row.price * 0.85) return reply(pick([`best i can do is ${priceWords(Math.round(row.price * 0.95))}`, 'price is firm sorry', `cant go lower than ${priceWords(Math.round(row.price * 0.95))}`]));
+      return reply(pick(['too low sorry', 'nah', 'lol no', 'way too low']));
+    }
+    if (/how much|price|\bpc\b/i.test(said)) return reply(pick(['prices are on the items', 'its all on there', 'check the items']));
+    if (/^\s*(hi|hey|hello|yo|sup)\b/i.test(said)) return reply(pick(['hi', 'hey', 'yo']));
+    if (/\b(ty|thx|thanks)\b/i.test(said)) return reply(pick(['np', 'ty for coming', 'np :)']));
   }
 
   /** A spot for a shop: on a floor, away from the room's portals and from other shops (as the server requires). */

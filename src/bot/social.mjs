@@ -74,6 +74,8 @@ export class SocialBoard {
   /** At a quiet moment of its own: another free bot close by, and a chat started with it. True when one started. */
   maybeChat(bot) {
     if (!this.on || !this.free(bot)) return false;
+    // (where a person can see them, mostly: a chat no one hears now and then only, for the plans chats make)
+    if (!bot.watched && !chance(0.1)) return false;
     const now = Date.now(), mapKey = `${bot.channel}:${bot.map.id}`;
     if (now < (this.mapRest.get(mapKey) || 0) || !chance(0.3)) return false;
     const near = [...this.service.bots.values()].filter((o) => o !== bot && o.map?.id === bot.map.id && o.channel === bot.channel && this.free(o)

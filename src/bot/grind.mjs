@@ -113,6 +113,19 @@ export const Fighting = (Base) => class extends Base {
     return true;
   }
 
+  /** A spot on this map well away from its monsters (by its portals or anywhere it can get to), or null. */
+  quietSpot() {
+    const mobs = [...this.bot.mobs.values()];
+    const cands = [...this.map.portals.map((p) => ({ x: p.x, y: p.y })), ...Array.from({ length: 6 }, () => this.randomSpot(0)).filter(Boolean)];
+    let best = null, far = 300;
+    for (const c of cands) {
+      const s = this.reachableNear(c.x, c.y);
+      if (!s) continue;
+      const d = mobs.reduce((m, q) => Math.min(m, Math.hypot(q.x - s.x, (q.y - s.y) * 2)), 9999);
+      if (d > far) { far = d; best = s; }
+    }
+    return best;
+  }
   /** Low on HP with no HP potions left: time to stop fighting and rest. */
   lowAndDry() { const s = this.bot.stats; return !!s.maxHp && s.hp < s.maxHp * 0.4 && this.bot.combat.potionCount() === 0; }
 
@@ -352,6 +365,10 @@ export const Fighting = (Base) => class extends Base {
       if (!rested && t > restAt) {
         rested = true;
         bot.setActivity('resting');
+        // (somewhere no monster is near first, as a player takes a break on a quiet ledge; a word if anyone is about)
+        const quiet = this.quietSpot();
+        if (quiet) yield* this.walk(quiet.x, quiet.y, 20, 25);
+        if (bot.watched && chance(0.25)) this.speak(pick(['brb', 'taking a break', 'afk a sec', 'brb water']));
         const chair = bot.combat.find(3, (id) => Math.floor(id / 10000) === 301);
         if (chair && this.body.fh && !this.body.vx) { bot.ch?.useChair(chair.id); yield* this.wait(rand(40, 90)); bot.ch?.cancelChair(-1); }
         else yield* this.wait(rand(30, 60));

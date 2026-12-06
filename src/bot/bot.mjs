@@ -462,14 +462,39 @@ export class Bot {
   on_removeNpc(oid) { this.npcs.delete(oid); }
 
   // ------------------------------------------------------------------ the scheduler's beat
-  /** Whether a real player (not one of this service's bots) is on this map with us. */
-  get watched() { for (const o of this.others.values()) if (!o.bot) return true; return false; }
+  /** Whether a real player (not one of this service's bots) is on this map with us (looked at twice a second). */
+  get watched() {
+    const now = Date.now();
+    if (now - (this.watchedAt || 0) > 500) { this.watchedAt = now; this.isWatched = false; for (const o of this.others.values()) if (!o.bot) { this.isWatched = true; break; } }
+    return this.isWatched;
+  }
+  /**
+   * Standing still where no person sees it: on a floor, not walking, talking, trading or near a monster, controlling
+   * none. Such a bot is stepped a couple of times a second, not every frame: nothing a frame would show happens.
+   */
+  get quiet() {
+    const b = this.body, br = this.brain;
+    if (!b || this.watched || !b.fh || b.ladder || b.vx || b.vy || b.dead || this.walker?.state === 'walking' || br?.conversing || br?.greeting || this.trade?.room) return false;
+    for (const m of this.mobs.values()) if (m.controlled || (Math.abs(m.x - b.x) < 400 && Math.abs(m.y - b.y) < 200)) return false;
+    return true;
+  }
 
   tick(now) {
     if (this.state !== 'online' || !this.body || !this.map) return;
-    const dt = Math.min(0.25, (now - (this.lastTick || now)) / 1000) || 0.03;
+    const quiet = this.quiet;
+    const dt = Math.min(quiet ? 0.7 : 0.25, (now - (this.lastTick || now)) / 1000) || 0.03;
     this.lastTick = now;
     if (this.body.dead && this.stats.hp > 0) this.body.dead = false;
+    // (standing still unseen: the plan and the body stepped once for the whole beat)
+    if (quiet) {
+      const inp = this.avoidDeadly(this.brain?.tick?.(dt) || {});
+      if (!this.body) return;
+      if (inp.portal) this.useInnerPortal(inp.portal); else this.body.step(Math.min(dt, 1 / 30), inp);
+      this.mobs.tick(now);
+      this.combat.touches();
+      this.combat.care();
+      return;
+    }
     // in steps no longer than a game frame's (1/30 s), whatever the beat: the bot decides (and the physics runs) as
     // often as a player's game does, so a takeoff point is hit where it was planned
     let left = dt;

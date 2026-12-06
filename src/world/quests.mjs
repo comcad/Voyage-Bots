@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.mjs';
 import { readAsset } from './maps.mjs';
-import { writeWhole } from '../files.mjs';
+import { mapIndex } from './mapfiles.mjs';
 
 const list = (n) => (n ? Object.keys(n).filter((k) => /^\d+$/.test(k)).sort((a, b) => a - b).map((k) => n[k]) : []);
 const num = (v) => Number(v?.value ?? v) || 0;
@@ -32,31 +32,33 @@ export const SCRIPTED = { 1021: { use: [2010007] } };
  */
 export const QUEST_DOORS = { 1041: [1010000, 'in00', 1010100], 1042: [1010000, 'in00', 1010200], 1043: [1010000, 'in00', 1010300], 1044: [1010000, 'in00', 1010400] };
 
-let life = null;
-/** Where each NPC and monster stands: { npc: id -> [map], mob: id -> [map] }, built from the maps once, then cached. */
+/** Who stands on a map, from its file: { l: the map it takes its ground and life from, n: its NPCs, m: its monsters }. */
+const lives = mapIndex('life-2', (data) => {
+  const n = new Set(), m = new Set();
+  for (const e of list(data.life)) {
+    if (!e || num(e.hide) === 1) continue;
+    if (e.type === 'n') n.add(Number(e.id)); else if (e.type === 'm') m.add(Number(e.id));
+  }
+  return { ...(data.info?.link ? { l: Number(data.info.link) } : {}), n: [...n], m: [...m] };
+});
+let life = null, lifeAt = -1;
+/**
+ * Where each NPC and monster stands: { npc: id -> [map], mob: id -> [map] }, from every map there is (the customs
+ * folder's too), kept, and worked out again when a map's file changes (an NPC moved, a monster added, a new map).
+ */
 export function lifeIndex() {
-  if (life) return life;
-  const file = path.join(config.data, 'cache', 'life.json');
-  try { life = JSON.parse(fs.readFileSync(file, 'utf8')); return life; } catch { /* build it */ }
-  const raw = {};
-  const root = path.join(config.assets, 'Map', 'Map');
-  for (const dir of fs.readdirSync(root).filter((d) => /^Map\d$/.test(d))) {
-    for (const f of fs.readdirSync(path.join(root, dir)).filter((n) => n.endsWith('.img.json'))) {
-      try { const m = JSON.parse(fs.readFileSync(path.join(root, dir, f), 'utf8')); raw[parseInt(f, 10)] = { life: m.life, link: m.info?.link }; } catch { /* skip */ }
-    }
-  }
+  const parts = lives.all();
+  if (life && lifeAt === lives.changes) return life;
   const npc = {}, mob = {};
-  for (const [id, m] of Object.entries(raw)) {
-    const l = m.link && raw[Number(m.link)] ? raw[Number(m.link)].life : m.life;
-    for (const e of list(l)) {
-      if (!e || num(e.hide) === 1) continue;
-      const into = e.type === 'n' ? npc : e.type === 'm' ? mob : null;
-      if (into) { const a = (into[Number(e.id)] ??= []); if (!a.includes(Number(id))) a.push(Number(id)); }
-    }
+  for (const id of [...parts.keys()].sort((x, y) => x - y)) {
+    const own = parts.get(id);
+    if (!own) continue;
+    const p = own.l && parts.get(own.l) ? parts.get(own.l) : own;
+    for (const i of p.n) (npc[i] ??= []).push(id);
+    for (const i of p.m) (mob[i] ??= []).push(id);
   }
+  lifeAt = lives.changes;
   life = { npc, mob };
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  writeWhole(file, JSON.stringify(life));
   return life;
 }
 export const npcMaps = (id) => lifeIndex().npc[id] || [];
@@ -76,7 +78,7 @@ export function dropIndex() {
   return drops;
 }
 
-let all = null;
+let all = null, allOf = null, anywhereOf = null;
 /** Every quest a bot can do, worked out once: [{ id, name, lvmin, lvmax, jobs, pre, interval, start, end, mobs, items, choose, exp }]. */
 /**
  * One quest's record, or null when a bot can't do it: `where` says which maps count (its NPCs, its monsters).
@@ -115,7 +117,10 @@ function questRecord(id, where, check, act, info, now) {
 }
 
 export function botQuests() {
-  if (all) return all;
+  // (worked out again when who stands where has changed: lifeIndex gives another index then)
+  const where = lifeIndex();
+  if (all && allOf === where) return all;
+  allOf = where;
   all = [];
   const check = readAsset('Quest/Check.img.json') || {}, act = readAsset('Quest/Act.img.json') || {}, info = readAsset('Quest/QuestInfo.img.json') || {};
   const now = Number(new Date().toISOString().slice(0, 13).replace(/\D/g, ''));
@@ -129,6 +134,8 @@ export function botQuests() {
 const anywhere = new Map();
 /** A quest's record wherever its NPCs are (over the sea too), for one that will sail for it: the job quests. */
 export function questAnywhere(id) {
+  const where = lifeIndex();
+  if (anywhereOf !== where) { anywhere.clear(); anywhereOf = where; }
   if (anywhere.has(id)) return anywhere.get(id);
   const check = readAsset('Quest/Check.img.json') || {}, act = readAsset('Quest/Act.img.json') || {}, info = readAsset('Quest/QuestInfo.img.json') || {};
   const now = Number(new Date().toISOString().slice(0, 13).replace(/\D/g, ''));

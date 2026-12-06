@@ -6,6 +6,7 @@
 import { portalIndex, waysFrom, inFm } from './route.mjs';
 import { mapName } from './maps.mjs';
 import { mapInfo } from './mapinfo.mjs';
+import { onMapsChanged } from './mapfiles.mjs';
 
 const cache = new Map();
 
@@ -25,6 +26,8 @@ export const START_MAPS = [10000, ...TOWNS];
 export const townOf = (bot) => bot.def.town || bot.def.startMap || bot.def.homeMap || 100000000;
 
 const reach = new Map();
+// (worked out from the maps' portals and monsters: again when a map's file changes)
+onMapsChanged(() => { cache.clear(); reach.clear(); });
 /**
  * The towns it can walk to from a map, through portals only (no ships), never through a map left out:
  * [{ id, hops }], nearest first; the map itself first when it is a town. `fmExit`: where the Free Market lets out,

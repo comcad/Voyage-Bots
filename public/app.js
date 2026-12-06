@@ -276,6 +276,31 @@ async function start() {
   $('service-log').replaceChildren(...log.log.slice(-200).map(logLine)); $('service-log').scrollTop = 1e9;
   live();
   loadRuns(); setInterval(loadRuns, 30000);
+  loadTrouble(); setInterval(loadTrouble, 60000);
+}
+
+// ---------------------------------------------------------------- where bots could not get through
+async function loadTrouble() {
+  let r;
+  try { r = await api('/trouble'); } catch { return; }
+  const box = $('trouble'), out = [];
+  const row = (s) => el('li', {}, `${s.name} (${s.map})${s.portal ? `, portal ${s.portal}` : ''}: ${s.what}${s.x !== undefined ? `, last at ${s.x}, ${s.y}` : ''}. `
+    + `${s.n} time${s.n === 1 ? '' : 's'}, ${s.bots.length} bot${s.bots.length === 1 ? '' : 's'} (${s.bots.slice(0, 4).join(', ')}${s.bots.length > 4 ? '...' : ''}), last ${Date.now() - s.last < 60000 ? 'just now' : `${mins(Date.now() - s.last)} ago`}.`);
+  // (no way at all is the map's doing; a walk that failed where there is a way is mostly monsters, and worth a look
+  // only where it keeps happening)
+  const shut = r.spots.filter((s) => s.kind !== 'walk'), hard = r.spots.filter((s) => s.kind === 'walk' && s.n >= 5 && s.bots.length >= 2);
+  if (!shut.length && !hard.length) out.push(el('p', { class: 'muted' }, 'Nothing in the last day: the bots got everywhere they set out for.'));
+  if (shut.length) {
+    out.push(el('h3', {}, 'No way through'));
+    out.push(el('p', { class: 'muted' }, 'On a map you edited, look at the floors, ladders and ropes that lead there. A portal the server lets nobody through usually means the game server has not been restarted since the map was published.'));
+    out.push(el('ul', {}, ...shut.slice(0, 30).map(row)));
+  }
+  if (hard.length) {
+    out.push(el('h3', {}, 'Hard going'));
+    out.push(el('p', { class: 'muted' }, 'There is a way, but bots keep failing to walk it: monsters on the way, mostly.'));
+    out.push(el('ul', {}, ...hard.slice(0, 15).map(row)));
+  }
+  box.replaceChildren(...out);
 }
 
 // ---------------------------------------------------------------- party quests and boss hunts

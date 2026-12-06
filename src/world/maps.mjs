@@ -1,15 +1,18 @@
 /**
  * Maps as the bots need them, from the shared assets (the customs folder first, as the game reads it): footholds
  * (with the game's foothold physics, physics.mjs), ladders and ropes, portals, seats,
- * monsters and NPCs from the map's life, and the map's settings. Loaded once per map and kept.
+ * monsters and NPCs from the map's life, and the map's settings. Loaded once per map and kept, and read again when
+ * its file changes (mapfiles.mjs): a map edited and published is the map the next bot onto it walks.
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { config } from '../config.mjs';
 import { Footholds } from './physics.mjs';
+import { mapFiles, lookAt, onMapsChanged, mapRel } from './mapfiles.mjs';
 
-const pad9 = (id) => String(id).padStart(9, '0');
-export const mapFile = (id) => `Map/Map/Map${Math.floor(id / 100000000)}/${pad9(id)}.img.json`;
+export const mapFile = mapRel;
+const sha = (text) => crypto.createHash('sha1').update(text).digest('hex').slice(0, 12);
 
 /** A file of the assets, the customs folder's copy first. */
 export function assetPath(rel) {
@@ -28,19 +31,29 @@ const clean = (o) => (o && typeof o === 'object' && !Array.isArray(o) ? Object.f
 /** Footholds keep their numbers: only the layers and groups are cleaned. */
 const cleanFootholds = (o) => Object.fromEntries(vals(o).map(([layer, groups]) => [layer, Object.fromEntries(vals(groups).map(([g, list]) => [g, Object.fromEntries(vals(list))]))]));
 
-let mapNames = null;
-/** A map's name ("Henesys", "Henesys Hunting Ground I") from String/Map.img. */
+let mapNames = null, namesOf = '', namesLooked = 0;
+/** Every map's names: id -> { street, name }, from String/Map.img (read again when that file changes: a new map's name). */
+export function allMapNames() {
+  const now = Date.now();
+  if (mapNames && now - namesLooked < 60000) return mapNames;
+  namesLooked = now;
+  const file = assetPath('String/Map.img.json');
+  let of = file;
+  try { const st = fs.statSync(file); of = `${file}:${st.mtimeMs}:${st.size}`; } catch { /* none */ }
+  if (mapNames && of === namesOf) return mapNames;
+  let s = null;
+  try { s = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* none, or half written: the names in hand stay */ }
+  if (!s && mapNames) return mapNames;
+  namesOf = of;
+  mapNames = new Map();
+  for (const [, region] of vals(s || {})) for (const [mid, m] of vals(region)) mapNames.set(Number(mid), { street: m.streetName || '', name: m.mapName || '' });
+  return mapNames;
+}
+/** A map's name ("Henesys", "Henesys Hunting Ground I"). */
 export function mapName(id) {
-  if (!mapNames) {
-    mapNames = new Map();
-    const s = readAsset('String/Map.img.json') || {};
-    for (const [, region] of vals(s)) for (const [mid, m] of vals(region)) mapNames.set(Number(mid), { street: m.streetName || '', name: m.mapName || '' });
-  }
-  const n = mapNames.get(Number(id));
+  const n = allMapNames().get(Number(id));
   return n ? n.name || n.street : String(id);
 }
-/** Every map's names: id -> { street, name }. */
-export function allMapNames() { mapName(0); return mapNames; }
 
 /**
  * Places no one stays on: stand there and you are put back at the map's first spawn point. The Free Market
@@ -49,11 +62,21 @@ export function allMapNames() { mapName(0); return mapNames; }
  */
 const KEEP_OFF = { 910000000: [{ x1: 0, x2: 360, y1: -340, y2: -160 }] };
 
+/**
+ * What the ways round a map come from: its floors, ladders and ropes, portals, water and edges. A map edited in
+ * anything else (its looks, its monsters and NPCs) keeps the ways found for it (nav.mjs).
+ */
+function navSigOf(data) {
+  const i = data.info || {};
+  return sha(JSON.stringify([data.foothold, data.ladderRope, data.portal, data.swimArea ?? i.swimArea, [i.VRLimit, i.VRLeft, i.VRRight, i.VRTop, i.VRBottom, i.fs, i.swim]]) || '');
+}
+
 export class GameMap {
   constructor(id, data) {
     this.id = id;
     this.data = data;
     this.info = data.info || {};
+    this.navSig = navSigOf(data);
     this.fh = new Footholds(cleanFootholds(data.foothold));
     // info/VRLimit keeps everyone inside the view range, as the client does
     if (Number(this.info.VRLimit)) {
@@ -125,22 +148,61 @@ export class GameMap {
   get npcs() { return this.life.filter((l) => l.type === 'n'); }
 }
 
-const cache = new Map();
-/** A map by its id (null when the assets have none). A map that links another uses that one's ground. */
-export function getMap(id) {
+const cache = new Map();   // id -> { map, stale, tryAt }
+const users = new Map();   // a map others take their ground from (info/link) -> those maps
+const outdated = (id) => { const e = cache.get(id); if (e) { e.stale = true; e.tryAt = 0; } };
+onMapsChanged((ids) => { for (const id of ids) { outdated(id); for (const u of users.get(id) || []) outdated(u); } });
+
+/**
+ * A map by its id (null when the assets have none). A map that links another uses that one's ground. The one kept is
+ * given until its file changes; then it is read again, and those already on it keep the map they came onto (as a
+ * player's game keeps the map it loaded). `look`: the file is looked at right now (a bot coming onto the map).
+ */
+export function getMap(id, look = false) {
   id = Number(id);
-  if (cache.has(id)) return cache.get(id);
-  const m = loadMap(id);
-  cache.set(id, m);
+  if (look) { lookAt(id); const l = cache.get(id)?.map?.link; if (l) lookAt(l); } else mapFiles();
+  const e = cache.get(id);
+  if (e && (!e.stale || Date.now() < e.tryAt)) return e.map;
+  let m;
+  try {
+    // (a file that went or came since the folders were last looked over: looked at now, and read from where it is)
+    try { m = loadMap(id); } catch (err) { if (look || !lookAt(id)) throw err; m = loadMap(id); }
+  } catch (err) {
+    // (a file caught half written, say: the map in hand, if any, until it reads; tried again in a few seconds)
+    if (e) { e.tryAt = Date.now() + 5000; return e.map; }
+    cache.set(id, { map: null, stale: true, tryAt: Date.now() + 5000 });
+    console.warn(`[maps] map ${id} can't be read (${err.message})`);
+    return null;
+  }
+  // (written again with nothing in it changed: the map in hand stays)
+  if (e?.map && m && e.map.sig === m.sig) { e.stale = false; return e.map; }
+  if (e?.map && m && !process.env.VB_NAV_WORKER) console.log(`[maps] ${m.name} (${id}) changed on the disk: read again${e.map.navSig !== m.navSig ? ', and the ways round it are found again' : ''}`);
+  cache.set(id, { map: m, stale: false, tryAt: 0 });
+  if (m?.link) { if (!users.has(m.link)) users.set(m.link, new Set()); users.get(m.link).add(id); }
   return m;
 }
-/** A map read from the assets, not kept (for a pass over many maps in a thread of its own). */
+/** A map read from the assets, not kept (for a pass over many maps in a thread of its own). Throws on a file that doesn't read. */
 export function loadMap(id) {
   id = Number(id);
-  let data = readAsset(mapFile(id));
+  const f = mapFiles().get(id);
+  if (!f) return null;
+  const text = fs.readFileSync(f.file, 'utf8');
+  return mapFrom(id, JSON.parse(text), sha(text));
+}
+/** A map made from its file's data (a map that links another takes that one's ground); `sig` stands for the file's content. */
+export function mapFrom(id, data, sig = '') {
+  let link = 0;
   if (data?.info?.link) {
-    const linked = readAsset(mapFile(Number(data.info.link)));
-    if (linked) data = { ...linked, info: data.info };
+    const lf = mapFiles().get(Number(data.info.link));
+    if (lf) {
+      const text = fs.readFileSync(lf.file, 'utf8');
+      data = { ...JSON.parse(text), info: data.info };
+      link = Number(data.info.link);
+      sig = sha(sig + sha(text));
+    }
   }
-  return data ? new GameMap(id, data) : null;
+  const m = new GameMap(id, data);
+  m.sig = sig;
+  m.link = link;
+  return m;
 }

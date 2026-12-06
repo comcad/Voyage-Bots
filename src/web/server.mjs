@@ -169,6 +169,8 @@ async function api(service, req, res, url) {
     if (route === '/log' && method === 'GET') { send(res, 200, { log: service.logs }); return; }
     // party quests and boss hunts: under way, the last ones done, and what the bots know of the bosses
     if (route === '/runs' && method === 'GET') { send(res, 200, await service.runsView()); return; }
+    // places the bots could not get through: for whoever makes or edits the maps
+    if (route === '/trouble' && method === 'GET') { send(res, 200, { spots: await service.troubleView() }); return; }
     // the language model: its settings (never the key), changing them, and a test reply
     if (route === '/llm' && method === 'GET') { send(res, 200, { settings: service.settings.llm, providers: PROVIDERS, status: service.llm.status() }); return; }
     if (route === '/llm' && method === 'PUT') {

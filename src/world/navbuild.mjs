@@ -6,7 +6,9 @@ import { parentPort } from 'node:worker_threads';
 import { getMap } from './maps.mjs';
 import { navFor } from './nav.mjs';
 
-parentPort.on('message', ({ id, speed, jump }) => {
-  try { const m = getMap(id); if (m) navFor(m, { speed, jump }); } catch { /* a map that can't be read: the bots' thread finds out */ }
-  parentPort.postMessage({ id, speed, jump });
+parentPort.on('message', ({ id, sig, speed, jump }) => {
+  let ok = false;
+  // (the map as its file is now: when that is no longer the ground asked for, there is nothing to find for it)
+  try { const m = getMap(id, true); ok = !!m && m.navSig === sig; if (ok) navFor(m, { speed, jump }); } catch { /* a map that can't be read: the bots' thread finds out */ }
+  parentPort.postMessage({ id, sig, speed, jump, ok });
 });

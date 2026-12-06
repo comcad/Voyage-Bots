@@ -419,18 +419,22 @@ export class NavGraph {
 /**
  * The ways round a map are found by trying every move with the physics: up to a few seconds for a big map, and all
  * the bots stand still meanwhile (it runs where they all do). So they are kept on disk, in a folder of their own for
- * this code and the physics' (a change to either finds them again), and the maps around the towns are found ahead
- * in the background (warmNav).
+ * this code and the physics' (a change to either finds them again), each under the map's own ground (GameMap.navSig:
+ * its floors, ropes, portals, water and edges), so a map that is edited gets its ways found again and one that isn't
+ * keeps them; and the maps around the towns are found ahead in the background (warmNav).
  */
 const CODE = (() => {
   const h = crypto.createHash('sha1');
   for (const f of ['nav.mjs', 'body.mjs', 'physics.mjs', 'swim.mjs', 'maps.mjs']) { try { h.update(fs.readFileSync(fileURLToPath(new URL(f, import.meta.url)))); } catch { /* none */ } }
   return h.digest('hex').slice(0, 10);
 })();
-const navDir = () => path.join(config.data, 'cache', `nav-${CODE}`);
-const navFile = (id, speed, jump) => path.join(navDir(), `${id}_${speed}_${jump}.json`);
+export const navDir = () => path.join(config.data, 'cache', `nav-${CODE}`);
+const navFile = (map, speed, jump) => path.join(navDir(), `${map.id}_${speed}_${jump}_${map.navSig}.json`);
+/** Whether a map's plain ways (100% speed and jump) are on the disk for this ground of it. */
+export const navKept = (id, navSig) => fs.existsSync(navFile({ id, navSig }, 1, 1));
 /** Speed and jump in tenths, down (a body a little faster than the one the ways were found for takes them as well). */
 const tenth = (v) => Math.max(0.5, Math.floor((v ?? 1) * 10 + 1e-6) / 10);
+const keyOf = (id, navSig, speed, jump) => `${id}:${navSig}:${speed}:${jump}`;
 
 const graphs = new Map();
 /**
@@ -439,12 +443,12 @@ const graphs = new Map();
  */
 export function navFor(map, who = null) {
   const speed = tenth(who?.speed), jump = tenth(who?.jump);
-  const key = `${map.id}:${speed}:${jump}`;
+  const key = keyOf(map.id, map.navSig, speed, jump);
   let g = graphs.get(key);
   if (g) return g;
   // (being found in its own thread: the plain ways meanwhile, as below)
   if (building.has(key)) { const plain = plainFor(map); if (plain) return plain; }
-  const file = navFile(map.id, speed, jump);
+  const file = navFile(map, speed, jump);
   const t1 = Date.now();
   try { g = new NavGraph(map, { speed, jump }, JSON.parse(fs.readFileSync(file, 'utf8'))); } catch { g = null; }
   if (g && Date.now() - t1 > 60 && !process.env.VB_NAV_WORKER) console.warn(`[nav] ${map.id} (${speed}/${jump}) read from the disk in ${Date.now() - t1} ms`);
@@ -452,7 +456,10 @@ export function navFor(map, who = null) {
   // meanwhile, as any jump those make a quicker or higher jumper makes too; found here only where there are none)
   if (!g && !process.env.VB_NAV_WORKER && (speed !== 1 || jump !== 1)) {
     const plain = plainFor(map);
-    if (plain) { buildLater(map.id, speed, jump); return plain; }
+    // (the finder has the map as its file is now, and this is the map as it was, still walked by those who came onto
+    // it before: its plain ways go on serving)
+    if (plain && passed.has(key)) { graphs.set(key, plain); return plain; }
+    if (plain) { buildLater(map, speed, jump); return plain; }
   }
   if (!g) {
     const t0 = Date.now();
@@ -466,24 +473,24 @@ export function navFor(map, who = null) {
 }
 /** The map's plain ways (100% speed and jump), when they are in memory or on the disk already; else null. */
 function plainFor(map) {
-  const g = graphs.get(`${map.id}:1:1`);
+  const g = graphs.get(keyOf(map.id, map.navSig, 1, 1));
   if (g) return g;
-  return fs.existsSync(navFile(map.id, 1, 1)) ? navFor(map, null) : null;
+  return fs.existsSync(navFile(map, 1, 1)) ? navFor(map, null) : null;
 }
-/** Ways being found in this thread's own finder: "map:speed:jump". */
-const building = new Set();
+/** Ways being found in this thread's own finder, and ones it couldn't find (the map's file had changed again). */
+const building = new Set(), passed = new Set();
 let finder = null;
-function buildLater(id, speed, jump) {
-  const key = `${id}:${speed}:${jump}`;
+function buildLater(map, speed, jump) {
+  const key = keyOf(map.id, map.navSig, speed, jump);
   if (building.has(key)) return;
   if (!finder) {
     finder = new Worker(new URL('./navbuild.mjs', import.meta.url), { env: { ...process.env, VB_NAV_WORKER: '1' } });
-    finder.on('message', (m) => building.delete(`${m.id}:${m.speed}:${m.jump}`));
+    finder.on('message', (m) => { const k = keyOf(m.id, m.sig, m.speed, m.jump); building.delete(k); if (!m.ok) passed.add(k); });
     finder.on('error', (e) => { console.warn(`[nav] the finder stopped: ${e.message}`); building.clear(); finder = null; });
     finder.unref();
   }
   building.add(key);
-  finder.postMessage({ id, speed, jump });
+  finder.postMessage({ id: map.id, sig: map.navSig, speed, jump });
 }
 function keep(file, edges) {
   try {
@@ -492,18 +499,19 @@ function keep(file, edges) {
 }
 
 /**
- * The ways round these maps (100% speed and jump) found ahead, in a thread of their own, for those not on the disk
- * yet; the folders older code left are cleared. Done once at start.
+ * The ways round these maps (100% speed and jump), and round every map that had its ways kept before, brought up to
+ * date in a thread of their own (navwarm.mjs): found for those with none on the disk for their ground as it is now (a
+ * map edited since, a new one), and the files of grounds that are no more taken out. The folders older code left are
+ * cleared. Done once at start; `found(n)` is called with how many maps it has to find the ways round, when any. The
+ * thread it runs in is given back (it ends when it is done).
  */
-export function warmNav(ids, infoIds = []) {
+export function warmNav(ids, found = null) {
   try {
     for (const d of fs.readdirSync(path.join(config.data, 'cache'))) if (/^nav-[0-9a-f]+$/.test(d) && d !== `nav-${CODE}`) fs.rmSync(path.join(config.data, 'cache', d), { recursive: true, force: true });
   } catch { /* no cache folder yet */ }
-  const todo = ids.filter((id) => !fs.existsSync(navFile(id, 1, 1)));
-  const info = fs.existsSync(path.join(config.data, 'cache', 'mapinfo-1.json')) ? [] : infoIds;
-  if (!todo.length && !info.length) return null;
-  const w = new Worker(new URL('./navwarm.mjs', import.meta.url), { workerData: { ids: todo, infoIds: info }, env: { ...process.env, VB_NAV_WORKER: '1' } });
+  const w = new Worker(new URL('./navwarm.mjs', import.meta.url), { workerData: { ids }, env: { ...process.env, VB_NAV_WORKER: '1' } });
+  w.on('message', (m) => { if (m.todo && found) found(m.todo); });
   w.on('error', (e) => console.warn(`[nav] the background finding stopped: ${e.message}`));
   w.unref();
-  return todo.length;
+  return w;
 }

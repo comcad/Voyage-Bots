@@ -5,6 +5,7 @@
  * legs in between walked; Brain.voyage takes it.
  */
 import { waysFrom, portalIndex, routeBetween } from './route.mjs';
+import { onMapsChanged } from './mapfiles.mjs';
 
 /**
  * The ships, each way: who sells the ticket ([map, npc, menu choice]), who lets you aboard and where ([map, npc, menu
@@ -56,6 +57,8 @@ const HOPS = [
 ];
 
 const reach = new Map();
+// (worked out from the maps' portals: again when a map's file changes)
+onMapsChanged(() => reach.clear());
 /** Every map it can walk to from one (portals only, never into a map left out), kept. */
 function walkable(from, avoid, fmExit) {
   const key = `${from}|${avoid.join(',')}|${fmExit || ''}`;

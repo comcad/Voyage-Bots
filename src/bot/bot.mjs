@@ -181,7 +181,8 @@ export class Bot {
 
   /** On a new map (the first, or after a portal, death or warp): loaded, placed, and the server told. */
   fieldChanged(f) {
-    const map = getMap(f.mapId);
+    // (the map as its file is now: one edited since the last bot came onto it is read again)
+    const map = getMap(f.mapId, true);
     this.others.clear(); this.mobs.clear(); this.drops.clear(); this.npcs.clear(); this.reactors.clear(); this.merchants.clear();
     if (!map) { this.log(`no map data for ${f.mapId}`, 'error'); return; }
     // the Free Market lets you out where you came in from: that map, noted on the way in (kept over a relog, as the

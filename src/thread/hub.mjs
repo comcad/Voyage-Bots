@@ -11,6 +11,7 @@ import { Store } from '../store.mjs';
 import { Llm } from '../llm.mjs';
 import { publicDef } from '../service.mjs';
 import { mapName } from '../world/maps.mjs';
+import { mergeTrouble } from '../world/trouble.mjs';
 import { nameIn, TALK_X, TALK_Y } from '../bot/chat.mjs';
 import { makeName } from '../bot/looks.mjs';
 
@@ -210,6 +211,11 @@ export class Hub {
       out.bosses ??= v.bosses;
     }
     return out;
+  }
+  /** Places the bots could not get through, every thread's as one list. */
+  async troubleView() {
+    const all = await Promise.all(this.workers.map((w) => this.callThread(w, 'troubleView').catch(() => [])));
+    return mergeTrouble(all);
   }
   runChoices() { return this.choices; }
   /** The page changed the settings: every thread takes them over. */

@@ -13,6 +13,7 @@ import { chooseJob, JOB_CLASSES } from './world/jobs.mjs';
 import { brainOf as brainFor } from './bot/island.mjs';
 import { stintFor } from './bot/day.mjs';
 import { getMap } from './world/maps.mjs';
+import { troubleList, mergeTrouble } from './world/trouble.mjs';
 import { Llm } from './llm.mjs';
 import { nameIn, TALK_X, TALK_Y } from './bot/chat.mjs';
 import { MarketBoard, parseAd, isFm } from './bot/market.mjs';
@@ -145,6 +146,8 @@ export class BotService {
     return bot.summary();
   }
   async runsView() { return { ...this.runs.summary(), bosses: this.bosses.summary() }; }
+  /** Places the bots could not get through (world/trouble.mjs), the latest first. */
+  async troubleView() { return mergeTrouble([troubleList()]); }
   runChoices() { return this.runs.choices(); }
   /** The settings were changed on the page (the hub passes them on to its threads). */
   settingsChanged() {}

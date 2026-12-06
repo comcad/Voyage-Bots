@@ -52,6 +52,7 @@ Voyage-Editor/
 | 🔑 | **Logging in** | A bot key on the server, bot accounts with no password, a one-use token per login; every login screen walked as the game does (world, channel, character list, making the character the first time); a login queue so hundreds come in a few at a time |
 | 🚶 | **Moving** | The game's foothold physics: walking, slopes, jumping, dropping through floors, ladders and ropes, swimming, portals; movement sent in the game's own elements every half second |
 | 🧭 | **Finding the way** | Each map's platforms and every jump, drop, rope and swim between them, found by trying them with the same physics and kept on disk; routes across maps through the portals, and across the sea by ship, with tickets bought from the station's seller |
+| 🗺️ | **Edited maps** | A map you edit or add with Voyage-Editor is read again by the next bot onto it and its ways found afresh, with no restart of the bots; the portals between maps, who stands where and the maps' summaries follow too. A portal the ways don't lead to is gone round by another, a bot with no way out reads a return scroll or changes channel, and the page lists every place bots could not get through |
 | ⚔️ | **Fighting** | The weapon's own attack pose and speed, damage under the game's maximum for the stats and weapon (so the server never flags it), monsters' touches, potions, natural recovery, looting, dying and going back to town; maps it keeps dying on are kept away from for a while |
 | 👾 | **Monsters** | Monsters the server hands a bot to control walk as they do in the game: a path about a second ahead, sent, then the next after the server answers |
 | 🧑‍🤝‍🧑 | **Roles** | *Townsperson* (strolls, sits on benches, stands around, goes AFK, quests, moves on to other towns), *grinder* (picks a map near its level, fights, rests, goes back to town), *merchant* (calls out its ads in the Free Market, trades, keeps a shop or a hired merchant), *helper* (stands by a party quest's NPC calling `J>KPQ@@@@`, joins a party and sees it through), *leader* (gets a party quest or a boss hunt up). A bot's role follows what it does and changes through the day, a stint at a time |
@@ -66,7 +67,7 @@ Voyage-Editor/
 | 🧠 | **Memory** | Each bot remembers what it said and did, who it met, its bag, gear, level and job, across logins |
 | 🤖 | **Language models** | Optional: each bot's lines and what it agrees to decided by a model playing it, from a hosted API or a local server, with limits and the built-in lines as the fallback |
 | 🧵 | **Threads** | Hundreds of bots spread over worker threads, with the main thread keeping them in step (who answers a player, which run has a party quest, how crowded each map is) |
-| 🖥️ | **The page** | Make bots (one, or ten like it) with a look preview drawn from the game's own art; send them in and out one at a time or together; tell one to go to a map, follow a player, join their party or lead a run; watch every bot live with its log and memory |
+| 🖥️ | **The page** | Make bots (one, or ten like it) with a look preview drawn from the game's own art; send them in and out one at a time or together; tell one to go to a map, follow a player, join their party or lead a run; watch every bot live with its log and memory; see where bots could not get through |
 
 ## 🧩 How It Works
 
@@ -83,7 +84,7 @@ Voyage-Editor/
                                └──────────────┘ └───────────────────────────────┘
 ```
 
-The main thread serves the page and decides what has to be decided with every bot in view; each worker thread runs its share of the bots, each one a game connection of its own with its own physics. The bots read maps, items and NPCs from the assets folder, and drop data and NPC scripts from Voyage-Server's folder; nothing is ever written there. What is built from the assets (map graphs, indexes) is made when the service needs it and kept in `data/`.
+The main thread serves the page and decides what has to be decided with every bot in view; each worker thread runs its share of the bots, each one a game connection of its own with its own physics. The bots read maps, items and NPCs from the assets folder, and drop data and NPC scripts from Voyage-Server's folder; nothing is ever written there. What is built from the assets (map graphs, indexes) is made when the service needs it and kept in `data/`, each part with the stamp of the map file it came from, so it is made again for a map whose file changes and for no other.
 
 ## 📋 Requirements
 
@@ -208,7 +209,7 @@ Voyage-Bots/
 │   ├── pq/               # party quests: Kerning, Ludibrium, Orbis
 │   ├── thread/           # the hub (main thread), the worker, and the worker's line to the hub
 │   └── web/server.mjs    # the page's server
-├── tools/                # tests run against a live server, and the price guide's import
+├── tools/                # tests run against a live server, the price guide's import, and the map tools (find-ways, check-map)
 ├── package.json          # one dependency: the hosted language model's SDK
 ├── Dockerfile, docker-compose.yml, .dockerignore
 ├── .env.example          # this machine's settings, documented
@@ -269,6 +270,25 @@ docker compose exec voyage-bots node tools/owlrepo-import.mjs
 ```
 
 Thanks to OwlRepo and the players who share their searches there.
+
+</details>
+
+<details>
+<summary><b>I edited a map. What do the bots need?</b></summary>
+
+<br />
+
+Nothing. Publish it from Voyage-Editor and restart the game server, as the editor says; the bots come back in by themselves, and the first one onto the map reads its file again and finds the ways round it afresh (a moment's work, once). A new map is in their routes within a minute of its file being there, with its portals, NPCs and monsters. The bots already standing on a map keep the one they came onto until they leave it, as a player's game does.
+
+To see how a map walks before anyone is on it:
+
+```bash
+docker compose exec voyage-bots node tools/check-map.mjs 100000000    # or --customs for every map you made
+```
+
+It says, for each portal and NPC, whether the ways round the map lead to it from every way in. A portal on a ledge nothing leads up to, or a room with no way out, shows there, and on the page under **Where bots could not get through** once bots run into it. A bot that meets one takes another way where there is one; with no way out at all it reads a return scroll if it carries one, or changes channel, which puts it at the map's nearest starting point.
+
+After a big batch of edits, `node tools/find-ways.mjs` finds the ways round every map near the towns ahead of time, over several threads (`--all` for every map), so no bot has to wait for them.
 
 </details>
 

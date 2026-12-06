@@ -8,6 +8,7 @@ import path from 'node:path';
 import { config } from '../config.mjs';
 import { portalIndex } from './route.mjs';
 import { getMap } from './maps.mjs';
+import { mapFiles, mapsRev } from './mapfiles.mjs';
 import { TOWNS } from './training.mjs';
 import { writeWhole } from '../files.mjs';
 
@@ -31,13 +32,19 @@ export function storeItems() {
   return sold;
 }
 
-let keepers = null;
-/** Every store keeper standing in a town or a room off one: [{ npc, map, town }]. */
+let keepers = null, keptFrom = null, keptAt = -1;
+/**
+ * Every store keeper standing in a town or a room off one: [{ npc, map, town }]. Kept with the stamps of the map files
+ * it was made from, and made again when any of those changes (a keeper moved, a room added).
+ */
 export function storeKeepers() {
-  if (keepers) return keepers;
-  const file = path.join(config.data, 'cache', 'stores-1.json');
-  try { keepers = JSON.parse(fs.readFileSync(file, 'utf8')); return keepers; } catch { /* build it */ }
-  const idx = portalIndex(), items = storeItems(), out = [];
+  const rev = mapsRev();
+  if (keepers && keptAt === rev) return keepers;
+  const files = mapFiles(), same = (maps) => maps.every(([id, stamp]) => (files.get(id)?.stamp || '') === stamp);
+  const file = path.join(config.data, 'cache', 'stores-2.json');
+  if (!keepers) { try { const k = JSON.parse(fs.readFileSync(file, 'utf8')); keepers = k.keepers; keptFrom = k.maps; } catch { /* build it */ } }
+  if (keepers && keptFrom && same(keptFrom)) { keptAt = rev; return keepers; }
+  const idx = portalIndex(), items = storeItems(), out = [], from = new Set();
   for (const town of TOWNS) {
     // the town and the rooms off it (their ids follow the town's), up to two portals in
     const seen = new Set([town]);
@@ -48,13 +55,15 @@ export function storeKeepers() {
       frontier = next;
     }
     for (const id of seen) {
+      from.add(id);
       const map = getMap(id);
       for (const n of map?.npcs || []) if (items.has(n.id) && !n.hide) out.push({ npc: n.id, map: id, town });
     }
   }
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  writeWhole(file, JSON.stringify(out));
-  keepers = out;
+  keepers = out; keptAt = rev;
+  keptFrom = [...from].map((id) => [id, files.get(id)?.stamp || '']);
+  // (with no store data to go by there are no keepers to keep: found out again once there is)
+  if (items.size) { try { writeWhole(file, JSON.stringify({ maps: keptFrom, keepers })); } catch { /* kept in memory only */ } }
   return out;
 }
 

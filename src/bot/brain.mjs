@@ -18,6 +18,7 @@ import { an } from './runs.mjs';
 import { jobStep } from '../world/jobs.mjs';
 import { TOWN_SCROLLS, scrollTakes } from '../world/scrolls.mjs';
 import { itemName } from '../world/items.mjs';
+import { noteTrouble } from '../world/trouble.mjs';
 
 const FM_ENTRANCE = 910000000;
 export const rand = (a, b) => a + Math.random() * (b - a);
@@ -248,7 +249,23 @@ export class Brain {
       if (scroll) yield* this.readScroll(scroll);
       if (this.map.id === target) return true;
       for (let hops = 0; hops < 40 && this.map.id !== target; hops++) {
-        let route = routeBetween(this.map.id, target, [...avoid, ...shy].filter((m) => m !== target && m !== this.map.id), 40, this.bot.def.fmFrom);
+        // (portals of this map the ways round it don't lead to from where it stands are left out: see canReach)
+        const shut = this.shutHere();
+        let route = routeBetween(this.map.id, target, [...avoid, ...shy].filter((m) => m !== target && m !== this.map.id), 40, this.bot.def.fmFrom, shut);
+        if (shut.size) {
+          const open = routeBetween(this.map.id, target, [...avoid, ...shy].filter((m) => m !== target && m !== this.map.id), 40, this.bot.def.fmFrom);
+          // (no way but by portals it can't get to from where it stands: out of there first, as a player would get
+          // out, and planned again from wherever that leaves it)
+          if (open?.length && !route?.length) {
+            if (yield* this.wayOut()) continue;
+            return false;
+          }
+          // (a way round them that is far longer than the way through is not set off on: left for now)
+          if (open?.length && route.length > open.length * 2 + 4) {
+            if (Date.now() - (this.roundSaidAt || 0) > 10 * 60000) { this.roundSaidAt = Date.now(); this.bot.log(`the way round from ${this.map.name} to map ${target} is too long (${route.length} maps for ${open.length}): not for now`, 'warn'); }
+            return false;
+          }
+        }
         // (in the Free Market not knowing where it came in from, as one in it since before that was noted: out the way
         // the server lets it out, and planned again from wherever that is)
         if (!route?.length && inFm(this.map.id) && !inFm(target) && !this.bot.def.fmFrom) {
@@ -260,7 +277,7 @@ export class Brain {
         let braving = false;
         const hard = (r) => r.some((h) => h.portal.tm !== target && (this.risky(h.portal.tm) || this.wellAbove(h.portal.tm)));
         if (route?.length && shy.length && hard(route)) {
-          const plain = routeBetween(this.map.id, target, avoid.filter((m) => m !== target && m !== this.map.id), 40, this.bot.def.fmFrom);
+          const plain = routeBetween(this.map.id, target, avoid.filter((m) => m !== target && m !== this.map.id), 40, this.bot.def.fmFrom, shut);
           if (plain?.length && !hard(plain)) {
             const past = plain.filter((h) => shy.includes(h.portal.tm)).map((h) => getMap(h.portal.tm)?.name || h.portal.tm);
             if (!this.braved) this.bot.log(`going through ${past.join(', ')} after all: the way round has tougher monsters`, 'warn');
@@ -275,7 +292,7 @@ export class Brain {
         // (the only way is through a map it keeps dying on: through it after all, healed up first, when it has the
         // potions to keep itself up on the way; with none, not for now)
         if (!route?.length) {
-          const kept = shy.length && routeBetween(this.map.id, target, avoid.filter((m) => m !== target), 40, this.bot.def.fmFrom);
+          const kept = shy.length && routeBetween(this.map.id, target, avoid.filter((m) => m !== target), 40, this.bot.def.fmFrom, shut);
           if (kept && (this.bot.combat?.potionCount?.() ?? 0) >= 20) {
             if (!this.braved) this.bot.log(`going through ${shy.map((m) => getMap(m)?.name || m).join(', ')} after all: the only way there`, 'warn');
             this.braved = true; braving = true; route = kept;
@@ -292,6 +309,10 @@ export class Brain {
             return false;
           }
         }
+        // (the ways round this map don't lead to that portal from where it stands, as on a map edited so, or off a
+        // ledge with no way back up: another way out of the map, where there is one)
+        const first = this.map.portalByName(route[0].portal.pn);
+        if (first && !this.canReach(first)) { this.shutOff(first); continue; }
         // (little HP left, as after dying: well again first, before setting off through monsters; nearly all of it
         // before a map it keeps dying on)
         if (hops === 0 || braving) yield* this.readyFor(route, braving ? 0.9 : 0.6);
@@ -509,7 +530,14 @@ export class Brain {
       const there = rope ? yield* this.climbTo(rope, p) : yield* this.walk(p.x, p.y, 6, 300);
       // (somewhere else meanwhile, as a ship that lands: that portal is no more)
       if (this.map !== was) return false;
-      if (!there && !(this.map.portalAt(this.body.x, this.body.y)?.pn === name)) { this.bot.log(`could not reach the portal ${name} on ${was.name}`, 'warn'); wayFailed(was.id, name); return false; }
+      if (!there && !(this.map.portalAt(this.body.x, this.body.y)?.pn === name)) {
+        this.bot.log(`could not reach the portal ${name} on ${was.name}`, 'warn');
+        wayFailed(was.id, name);
+        // (told apart for whoever looks after the maps: no way there at all, or a way it couldn't walk; one cut short
+        // by dying is neither)
+        if (!this.body.dead) noteTrouble(was, this.canReach(p) ? 'walk' : 'none', name, this.bot);
+        return false;
+      }
       yield* this.wait(rand(0.15, 0.7));
       // (the server lets no one through a portal before they have told it the map is loaded)
       for (let t = 0; this.bot.loadedMap !== was && this.map === was && t < 3;) t += yield {};
@@ -523,6 +551,7 @@ export class Brain {
       if (this.map === was) {
         this.bot.log(`the portal ${name} on ${was.name} did not take`, 'warn');
         wayFailed(was.id, name);
+        if (tries > 1) noteTrouble(was, 'refused', name, this.bot);
         if (tries > 1) this.portalRefused();
         return false;
       }
@@ -530,6 +559,64 @@ export class Brain {
       yield* this.wait(rand(0.6, 1.6));
       return true;
     } finally { this.keepPlan = keep; }
+  }
+  /**
+   * Whether the ways round the map lead from where it stands to a portal: the floor under the portal (or, for one
+   * hanging over nothing, the foot of the ladder or rope up to it) is one it can get to. True when it can't tell (in
+   * the air, on a rope, dead).
+   */
+  canReach(p) {
+    const nav = this.bot.walker?.nav, from = this.standsOn();
+    if (!nav || from === undefined) return true;
+    const rope = this.ropeTo(p), x = rope ? rope.x : p.x, y = rope ? rope.y2 : p.y;
+    const f = this.map.fh.below(x, y - 5, 2000) || this.map.fh.below(x, y - 200, 2000);
+    return !!f && nav.reachable(from).has(nav.platformAt(f));
+  }
+  /** The stretch of floor it stands on, or is coming down onto (the map's ways go from one to another); undefined on a rope, or dead. */
+  standsOn() {
+    const b = this.body, nav = this.bot.walker?.nav;
+    if (!nav || !b || b.dead || b.ladder) return undefined;
+    return nav.platformAt(b.fh || this.map.fh.below(b.x, b.y - 5, 600));
+  }
+  /** The portals of this map found out of reach from the stretch of floor it stands on: a Set of "map:portal" (route.mjs). */
+  shutHere() {
+    const nav = this.bot.walker?.nav, at = this.standsOn();
+    // (somewhere else since, on this map or another: what is in reach from there is found out afresh)
+    if (!this.shut || this.shut.map !== this.map || (at !== undefined && !nav.reachable(this.shut.from).has(at))) this.shut = { map: this.map, from: at, set: new Set() };
+    if (this.shut.from === undefined) this.shut.from = at;
+    return this.shut.set;
+  }
+  shutOff(p) {
+    const set = this.shutHere(), k = `${this.map.id}:${p.pn}`;
+    if (set.has(k)) return;
+    set.add(k);
+    this.bot.log(`no way to the portal ${p.pn} from where it stands on ${this.map.name}: looking for another way`, 'warn');
+    noteTrouble(this.map, 'none', p.pn, this.bot);
+  }
+  /**
+   * Boxed in: the ways round the map lead from where it stands to none of the portals it would leave by (a map edited
+   * so, a ledge with no way off). Out as a player gets out of such a spot: by a return scroll if it carries one; else
+   * by changing channel, which puts it at the map's nearest starting point (once in a while). True when it is
+   * somewhere else to plan from. With neither it stays, and says so once in a while.
+   */
+  *wayOut() {
+    const bot = this.bot, here = this.map, x = this.body.x, y = this.body.y;
+    if (!pqFor(here.id) && !this.following && Date.now() >= (this.noScrollUntil || 0)) {
+      const id = TOWN_SCROLLS.find((s) => bot.count(s) > 0 && scrollTakes(s, here) !== null);
+      if (id && (yield* this.readScroll({ id, to: scrollTakes(id, here), why: 'no way out on foot' }))) return true;
+    }
+    const n = bot.service?.channelCount || 1;
+    if (n > 1 && Date.now() - (this.boxedCcAt || 0) > 10 * 60000 && this.canChangeChannel()) {
+      this.boxedCcAt = Date.now();
+      const to = (bot.channel + 1 + Math.floor(Math.random() * (n - 1))) % n;
+      if ((yield* this.toChannel(to, `no way out on foot from where it stands on ${here.name}`)) && (this.map !== here || Math.hypot(this.body.x - x, this.body.y - y) > 40)) return true;
+    }
+    if (Date.now() - (this.boxedSaidAt || 0) > 10 * 60000) {
+      this.boxedSaidAt = Date.now();
+      bot.log(`boxed in on ${here.name} at ${Math.round(x)},${Math.round(y)}: the ways round it lead from here to none of the portals out`, 'warn');
+    }
+    noteTrouble(here, 'boxed', '', bot);
+    return false;
   }
   /** The ladder or rope up to a portal that hangs over nothing (no floor within 60px under it), or null. */
   ropeTo(p) {

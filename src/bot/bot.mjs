@@ -478,12 +478,13 @@ export class Bot {
     // in steps no longer than a game frame's (1/30 s), whatever the beat: the bot decides (and the physics runs) as
     // often as a player's game does, so a takeoff point is hit where it was planned
     let left = dt;
-    while (left > 1e-6 && this.body) {
+    while (left > 1e-6 && this.body && this.map) {
       const s = Math.min(left, 1 / 30);
       left -= s;
       const inp = this.avoidDeadly(this.brain?.tick?.(s) || {});
-      // (its plan may have taken it out of the game, or onto another map being loaded: no body to move then)
-      if (!this.body) break;
+      // (its plan may have taken it out of the game, or off this map to another being loaded or another channel: no
+      // body to move then, nor a plan to step on until it is somewhere)
+      if (!this.body || !this.map) break;
       if (inp.portal) { this.useInnerPortal(inp.portal); continue; }
       this.body.step(s, inp);
     }

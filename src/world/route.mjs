@@ -49,34 +49,40 @@ export const portalsRev = () => { ways.all(); return ways.changes; };
 
 /**
  * Portals a bot found the ways round their map lead to from none of the places one comes onto it (a ledge nothing
- * leads up to, on a map edited so): "map:portal" -> until when. No route is planned through one, and what lies only
- * beyond it is out of reach (no training there, no quests), until its map's file changes or half a day has passed;
- * then it is found out again.
+ * leads up to, on a map edited so): map -> (portal -> until when). No route is planned through one, and what lies
+ * only beyond it is out of reach (no training there, no quests), until its map's file changes or half a day has
+ * passed; then it is found out again. Kept by map, as CUT_WAYS are: a route asks at every map it passes, and for
+ * nearly all of them there is nothing to look through.
  */
 const DEAD_WAYS = new Map();
 const waysListeners = [];
-const deadWay = (map, pn) => { const k = `${map}:${pn}`, until = DEAD_WAYS.get(k); if (until === undefined) return false; if (until > Date.now()) return true; DEAD_WAYS.delete(k); return false; };
 /** `fn()` is called when a portal is found dead, or one is taken up again: what was worked out from the ways between maps is worked out again. */
 export function onWaysChanged(fn) { waysListeners.push(fn); }
 const waysChanged = () => { for (const fn of waysListeners) { try { fn(); } catch { /* theirs */ } } };
 export function wayDead(map, pn, ms = 12 * 3600000) {
-  const k = `${map}:${pn}`, had = deadWay(map, pn);
-  DEAD_WAYS.set(k, Date.now() + ms);
+  map = Number(map);
+  const now = Date.now(), on = DEAD_WAYS.get(map) || new Map(), had = on.get(pn) > now;
+  on.set(pn, now + ms);
+  DEAD_WAYS.set(map, on);
   if (!had) waysChanged();
 }
 /**
  * Portals a bot found the ways round their map don't lead to from some of the places one comes onto it (a map that
- * goes one way: in at the bottom, the door at the top out of reach): "map:portal" -> { from: the portals one comes in
- * by that don't lead to it, until }. A route that comes onto the map by one of those isn't planned on through that
- * portal: the bots go the way that does lead there, and stop walking into the dead end. Kept as DEAD_WAYS are.
+ * goes one way: in at the bottom, the door at the top out of reach): map -> (portal -> { from: the portals one comes
+ * in by that don't lead to it, until }). A route that comes onto the map by one of those isn't planned on through
+ * that portal: the bots go the way that does lead there, and stop walking into the dead end. Kept as DEAD_WAYS are.
  */
 const CUT_WAYS = new Map();
-export function wayCut(map, pn, arrivals, ms = 12 * 3600000) { if (arrivals.length) CUT_WAYS.set(`${map}:${pn}`, { from: new Set(arrivals), until: Date.now() + ms }); }
-const cutWay = (map, pn, arrival, now) => { const c = CUT_WAYS.get(`${map}:${pn}`); return !!c && c.until > now && c.from.has(arrival); };
+export function wayCut(map, pn, arrivals, ms = 12 * 3600000) {
+  if (!arrivals.length) return;
+  map = Number(map);
+  const on = CUT_WAYS.get(map) || new Map();
+  on.set(pn, { from: new Set(arrivals), until: Date.now() + ms });
+  CUT_WAYS.set(map, on);
+}
 onMapsChanged((ids) => {
   let n = 0;
-  for (const k of [...DEAD_WAYS.keys()]) if (ids.includes(Number(k.split(':')[0]))) { DEAD_WAYS.delete(k); n++; }
-  for (const k of [...CUT_WAYS.keys()]) if (ids.includes(Number(k.split(':')[0]))) CUT_WAYS.delete(k);
+  for (const id of ids) { if (DEAD_WAYS.delete(id)) n++; CUT_WAYS.delete(id); }
   if (n) waysChanged();
 });
 
@@ -92,7 +98,8 @@ export const inFm = (map) => map >= 910000000 && map <= 910000022;
 export function waysFrom(m, start, fmExit = null, dead = false) {
   let list = portalIndex().get(m) || [];
   // (portals found dead are no way on, unless `dead` says to give them too: see DEAD_WAYS)
-  if (!dead && DEAD_WAYS.size && list.some((p) => DEAD_WAYS.has(`${m}:${p.pn}`))) list = list.filter((p) => !deadWay(m, p.pn));
+  const none = dead ? undefined : DEAD_WAYS.get(m);
+  if (none) { const now = Date.now(); list = list.filter((p) => !(none.get(p.pn) > now)); }
   if (m !== ENTRANCE) return list;
   const out = [];
   for (const p of list) {
@@ -144,9 +151,9 @@ function findRoute(from, to, avoid, most, fmExit, roundBad, shut, own) {
     const next = [];
     for (const m of frontier) {
       // (the portal it comes onto this map by: some of the map's portals may be out of reach from there)
-      const came = CUT_WAYS.size && m !== from ? prev.get(m)?.portal.tn : null;
+      const cuts = m !== from ? CUT_WAYS.get(m) : undefined, came = cuts ? prev.get(m)?.portal.tn : null;
       for (const p of waysFrom(m, from, fmExit, own && m === from)) {
-        if (came && cutWay(m, p.pn, came, now)) continue;
+        if (cuts) { const c = cuts.get(p.pn); if (c && c.until > now && c.from.has(came)) continue; }
         if (prev.has(p.tm) || (skip.has(p.tm) && p.tm !== to) || !idx.has(p.tm) || (roundBad && badWay(m, p, now)) || shut?.has(`${m}:${p.pn}`)) continue;
         prev.set(p.tm, { map: m, portal: p });
         if (p.tm === to) {

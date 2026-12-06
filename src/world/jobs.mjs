@@ -117,8 +117,10 @@ export function wantedJob(bot) {
     return d.wantJob;
   }
   if (d.wantJob) return d.wantJob;
-  if (onMapleIsland(d.startMap ?? -1)) { d.wantJob = chooseJob(); bot.service?.store?.save?.(); return d.wantJob; }
-  return null;
+  // (a beginner with none chosen - one from Maple Island, or made before bots chose one - picks one, as players do;
+  // one set to stay a beginner (wantJob null, above) stays one)
+  d.wantJob = chooseJob(); bot.service?.store?.save?.();
+  return d.wantJob;
 }
 /** A job to want, and its branch: as players pick them, more or less evenly. */
 export function chooseJob(cls = pick(JOB_CLASSES)) {

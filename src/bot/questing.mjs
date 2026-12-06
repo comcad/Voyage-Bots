@@ -7,6 +7,8 @@ import { startable, botQuests, countsFor, jobBit, QUEST_DOORS } from '../world/q
 import { routeBetween } from '../world/route.mjs';
 import { mobKind } from '../world/mobs.mjs';
 import { mapName } from '../world/maps.mjs';
+import { mapInfo } from '../world/mapinfo.mjs';
+import { roomOn } from './brain.mjs';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const QUEST_MINUTES = 45;   // gives up on one that takes longer
@@ -28,6 +30,22 @@ export const Questing = (Base) => class extends Base {
     for (const m of maps) { const d = this.hops(m); if (d < bd) { bd = d; best = m; } }
     return best;
   }
+  /** How many are on a map on its channel now (bots and people), and how many its monsters make room for. */
+  crowdAt(m) { const svc = this.bot.service; return svc?.crowdOn ? svc.crowdOn(m, this.bot.channel) : 0; }
+  roomAt(m) { return roomOn({ mobSpawns: { length: mapInfo(m)?.n || 0 } }); }
+  /**
+   * Where to hunt a quest's monsters: the nearest of their maps with room for one more, as a player moves on from a
+   * map others are already camping; with every one full, the nearest.
+   */
+  huntingMap(maps) {
+    const open = maps.filter((m) => this.crowdAt(m) < this.roomAt(m));
+    return this.nearest(open.length ? open : maps);
+  }
+  /** Whether the map it hunts on has more hunters than its monsters make room for, with another of `maps` that has room. */
+  crowdedOut(maps) {
+    const here = this.map.id;
+    return this.crowdAt(here) > this.roomAt(here) + 1 && maps.some((m) => m !== here && this.crowdAt(m) < this.roomAt(m));
+  }
 
   /**
    * A quest to do now: first one it has started that can be finished now (one that waited on others, or was left part
@@ -43,7 +61,8 @@ export const Questing = (Base) => class extends Base {
       && q.end.maps.some((m) => this.hops(m) < Infinity));
     if (ready.length) return ready[0];
     const options = startable(level, job, recs)
-      .filter((q) => only(q) && !this.badQuests.has(q.id) && q.lvmin >= level - 30 && this.questFits(q, level))
+      // (not one asking for hundreds of kills: left to those who hunt there anyway)
+      .filter((q) => only(q) && !this.badQuests.has(q.id) && q.lvmin >= level - 30 && this.questFits(q, level) && !q.mobs.some((m) => m.count > 300))
       .map((q) => ({ q, d: Math.min(...q.start.maps.map((m) => this.hops(m))) }))
       .filter((o) => o.d < 12)
       .sort((a, b) => a.d - b.d);
@@ -160,8 +179,11 @@ export const Questing = (Base) => class extends Base {
         if (++tries > 3) return giveUp('could not get through its door');
         continue;
       }
-      if (!maps.includes(this.map.id)) {
-        const to = this.nearest(maps);
+      // (on a map already full of hunters: on to one with room)
+      const crowded = maps.includes(this.map.id) && this.crowdedOut(maps);
+      if (crowded) bot.log(`too many hunting on ${this.map.name}: on to another map for "${name}"`);
+      if (!maps.includes(this.map.id) || crowded) {
+        const to = this.huntingMap(crowded ? maps.filter((x) => x !== this.map.id) : maps);
         bot.setActivity(`going to hunt for "${name}"`);
         if (!to || !(yield* this.travel(to))) { if (++tries > 3) return giveUp('could not get to the hunting map'); continue; }
       }

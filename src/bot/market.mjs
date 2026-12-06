@@ -68,6 +68,11 @@ const round = (n) => { const step = n >= 10000 ? 1000 : n >= 1000 ? 100 : 10; re
 const HP_POTIONS = [2000000, 2000001, 2000002, 2000004, 2000005, 2001000, 2001001, 2001002, 2002000, 2022000, 2022003];
 const MP_POTIONS = [2000003, 2000006];
 const USED_UP = new Set([...HP_POTIONS, ...MP_POTIONS]);
+/**
+ * What it can spend on something it wants: its mesos less what it keeps back for potions (2,000 and 200 a level), as a
+ * player never spends their pot money; potions themselves come out of all of it.
+ */
+export const purse = (bot, id = 0) => Math.max(0, (bot.meso || 0) - (USED_UP.has(id) ? 200 : 2000 + 200 * (bot.stats?.level || 1)));
 const DAY = 86400000;
 const isAmmoId = (id) => [206, 207, 233].includes(Math.floor(id / 10000));
 
@@ -211,13 +216,13 @@ export class MarketBoard {
    * can pay for, priced from what the market has been paying (a little more when prices are rising).
    */
   advertise(bot) {
-    const sells = sellable(bot), wants = wanted(bot).filter((g) => bot.meso >= g.value);
+    const sells = sellable(bot), wants = wanted(bot).filter((g) => purse(bot, g.id) >= g.value);
     const side = sells.length && (!wants.length || Math.random() < 0.65) ? 'S' : wants.length ? 'B' : null;
     if (!side) return null;
     const pickd = pick(side === 'S' ? sells : wants), g = good(pickd.id), { trend } = priceOf(g.id);
     const lean = Math.min(1.15, Math.max(0.9, trend));
     const price = round(g.value * lean * (side === 'S' ? rand(1.0, 1.25) : rand(0.8, 1.0)));
-    const qty = side === 'S' ? (g.set ? 1 : Math.min(pickd.qty, Math.max(1, Math.round(rand(10, 100))))) : (g.set ? 1 : Math.max(1, Math.min(Math.round(rand(5, 50)), Math.floor(bot.meso / price))));
+    const qty = side === 'S' ? (g.set ? 1 : Math.min(pickd.qty, Math.max(1, Math.round(rand(10, 100))))) : (g.set ? 1 : Math.max(1, Math.min(Math.round(rand(5, 50)), Math.floor(purse(bot, g.id) / price))));
     const ad = { bot: bot.id, name: bot.name, side, id: g.id, qty, price, map: bot.map?.id, channel: bot.channel, at: Date.now() };
     this.ads.set(`${bot.id}:${side}:${g.id}`, ad);
     const each = g.value < 100000 && qty > 1 ? ' ea' : '';

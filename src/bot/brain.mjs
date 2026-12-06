@@ -78,12 +78,23 @@ export class Brain {
     if (!w.goTo(x, y, near)) return false;
     let t = 0, dt = 1 / 30, paused = this.pausedAt || 0, lookAt = 0, fights = 0;
     for (;;) {
-      let foe = null;
+      let foe = null, tired = false;
       while (w.state === 'walking' && t < most) {
         const keys = w.tick(dt);
-        // (a few times a second: a monster in the way is fought off, not walked through)
-        if (t >= lookAt && fights < 6) { lookAt = t + 0.25; foe = this.inTheWay(keys.dir); if (foe) break; }
+        // (a few times a second: a monster in the way is fought off, not walked through; low with no potions, a stop
+        // to get its HP back)
+        if (t >= lookAt) {
+          lookAt = t + 0.25;
+          if ((tired = this.needsRest())) break;
+          if (fights < 6 && (foe = this.inTheWay(keys.dir))) break;
+        }
         dt = yield keys; t += dt;
+      }
+      if (tired) {
+        w.stop();
+        yield* this.restUp();
+        if (this.bot.walker === w && this.body && !this.body.dead && w.goTo(x, y, near)) continue;
+        break;
       }
       if (foe) {
         fights++;
@@ -98,6 +109,36 @@ export class Brain {
     }
     if (w.state === 'walking') w.stop();
     return w.state === 'arrived';
+  }
+  /**
+   * Low on HP with no potions to drink, out on a field: a stop to get its HP back before going on (not again for three
+   * minutes after one, nor in a town, a party quest or on a rope).
+   */
+  needsRest() {
+    const bot = this.bot, s = bot.stats, m = this.map, b = this.body;
+    if (!s.maxHp || s.hp >= s.maxHp * 0.5 || !m || !b || b.dead || !b.fh || b.ladder || m.town || pqFor(m.id)) return false;
+    if (Date.now() - (this.restedAt || 0) < 3 * 60000 || (bot.combat?.potionCount?.() ?? 1) > 0) return false;
+    return true;
+  }
+  /**
+   * Getting its HP back where it stands, as a player with no potions sits it out: still (on its chair if it has one)
+   * until most of it is back or four minutes pass; a monster that comes at it is fought off.
+   */
+  *restUp() {
+    const bot = this.bot, s = bot.stats, c = bot.combat, was = bot.activity;
+    this.restedAt = Date.now();
+    bot.setActivity('out of potions: getting its HP back');
+    const chair = c.find(3, (id) => Math.floor(id / 10000) === 301);
+    let seated = false;
+    for (let t = 0; t < 240 && s.hp < s.maxHp * 0.8 && c.potionCount() === 0 && this.body && !this.body.dead;) {
+      const foe = c.hitBy && this.body.now - c.hitBy.at < 2000 ? bot.mobs.get(c.hitBy.oid) : null;
+      if (foe) { if (seated) { bot.ch?.cancelChair(-1); seated = false; } yield* this.fendOff(foe, 8); t += 1; continue; }
+      if (!seated && chair && this.body.fh && !this.body.vx) { bot.ch?.useChair(chair.id); seated = true; }
+      yield* this.wait(1); t += 1;
+    }
+    if (seated) bot.ch?.cancelChair(-1);
+    this.restedAt = Date.now();
+    if (was) bot.setActivity(was);
   }
   /**
    * Whether it fights off monsters in its way as it walks: on a field with monsters about, with something to attack

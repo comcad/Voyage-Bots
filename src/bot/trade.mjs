@@ -11,7 +11,7 @@ import { findItem, itemInfo, itemName } from '../world/items.mjs';
 import { valueOf } from '../world/prices.mjs';
 import { answer } from './chat.mjs';
 import { notePrice } from '../world/prices.mjs';
-import { noteBought, noteSold, wouldWant, spare, priceWords, good, sellable } from './market.mjs';
+import { noteBought, noteSold, wouldWant, spare, priceWords, good, sellable, purse } from './market.mjs';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const later = (ms, fn) => setTimeout(fn, ms);
@@ -79,7 +79,8 @@ export class TradeDesk {
   agreeParsed(name, give, get, { open = true, minutes = 3, gift = false } = {}) {
     const bot = this.bot;
     for (const i of give.items) if (bot.count(i.id) < i.qty || itemInfo(i.id).tradeBlock || itemInfo(i.id).quest) return { ok: false, why: 'missing' };
-    if (give.meso > (bot.meso || 0)) return { ok: false, why: 'broke' };
+    // (not its potion money, unless it is potions it pays for)
+    if (give.meso > (bot.meso || 0) || (give.meso > 0 && !gift && give.meso > Math.min(...(get.items.length ? get.items.map((i) => purse(bot, i.id)) : [bot.meso || 0])))) return { ok: false, why: 'broke' };
     // only what it can spare goes (not its own potions, ammunition, quest items, the gear it works toward or something
     // it just bought); only what it needs or wants comes, unless it gives nothing for it
     for (const i of give.items) if (spare(bot, i.id) < i.qty) return { ok: false, why: 'needs it' };

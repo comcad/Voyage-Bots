@@ -299,7 +299,7 @@ export class Bot {
     // dead: the death notice's OK after a person's moment, back to town
     if (s.hp === 0 && wasAlive && this.body) {
       this.body.dead = true;
-      this.log('died', 'warn');
+      this.log(`died: ${this.combat?.deathNote?.() || ''} (level ${this.stats.level}, ${this.stats.maxHp} HP at most, on ${this.map?.name})`, 'warn');
       this.diedHere();
       this.setActivity('dead');
       this.reviveSoon(3000 + Math.random() * 4000);

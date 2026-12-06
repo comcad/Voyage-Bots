@@ -239,6 +239,7 @@ export class Combat {
       bot.ch?.takeDamage({ damage, mobId: m.id, oid: m.oid, direction: m.x > b.x ? 1 : 0 });
       this.hitUntil = b.now + 1500;
       this.hitBy = { oid: m.oid, at: b.now };
+      this.hurt(`monster ${m.id} (level ${m.kind.level})`, damage);
       b.alert();
       // a blow that hurts throws you away from the monster (a miss doesn't); climbing up, it doesn't knock you off
       if (damage > 0 && !(b.ladder && dy < 0)) this.thrown(m.x > b.x ? -1 : 1);
@@ -266,6 +267,7 @@ export class Combat {
       if (d > 0) {
         const disease = Number(info.disease) && Number(info.level) ? ((Number(info.disease) & 0xff) << 8) | (Number(info.level) & 0xff) : 0;
         bot.ch?.takeObstacleDamage(d, disease);
+        this.hurt('a trap', d);
         const dir = Number(info.dir) || 0;
         let vx, vy;
         if (dir) { const a = ((90 - dir * 30) * Math.PI) / 180; vx = Math.round(Math.cos(a) * KNOCKBACK); vy = -Math.round(Math.sin(a) * KNOCKBACK); if (traps[i].flip) vx = -vx; }
@@ -281,6 +283,19 @@ export class Combat {
       return true;
     }
     return false;
+  }
+
+  /** A blow taken, kept for a while: what a death is put down to (Bot.on_stats). */
+  hurt(by, dmg) {
+    const now = this.bot.body?.now || 0;
+    this.hurts = (this.hurts || []).filter((h) => now - h.at < 15000);
+    this.hurts.push({ by, dmg, at: now });
+  }
+  /** What its last blows were, for the death notice in its log. */
+  deathNote() {
+    const now = this.bot.body?.now || 0, recent = (this.hurts || []).filter((h) => now - h.at < 15000);
+    const total = recent.reduce((s, h) => s + h.dmg, 0), last = recent[recent.length - 1];
+    return `${recent.length} blows in its last 15s (${total} HP)${last ? `, the last from ${last.by} for ${last.dmg}` : ''}; ${this.potionCount()} HP potions left`;
   }
 
   /**

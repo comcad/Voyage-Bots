@@ -5,6 +5,13 @@
  * picking up drops, and going back to town after dying.
  */
 import { readAsset } from '../world/maps.mjs';
+import { trapsOf, trapBox } from '../world/traps.mjs';
+import { shotBlocked } from '../world/shots.mjs';
+
+/** How hard a blow throws you, each way (px/s). */
+const KNOCKBACK = 270;
+/** The body monsters and traps touch: 44 by 65 round the feet, as the game takes a standing character. */
+const bodyAt = (x, y) => ({ left: Math.round(x) - 22, right: Math.round(x) + 22, top: Math.round(y) - 65, bottom: Math.round(y) });
 
 /** Body action ids the attack packet carries (the game's action list). */
 const ACTION_ID = { magic1: 49, swingO1: 5, swingO2: 6, swingO3: 7, swingOF: 8, swingT1: 9, swingT2: 10, swingT3: 11, swingTF: 12, swingP1: 13, swingP2: 14, swingPF: 15,
@@ -144,14 +151,26 @@ export class Combat {
     return { x1, x2, top: b.y - 70, bottom: b.y + 10 };
   }
 
-  /** The monsters in reach in front, nearest first (`count` at most). */
+  /**
+   * The monsters in reach in front, nearest first (`count` at most). A shot or a spell's ball stops at the ground or
+   * a wall on its line, so one behind either is out of its reach.
+   */
   targets(kind, count = 1, range = 0) {
     const box = this.reach(kind, range), b = this.bot.body, out = [];
     for (const m of this.bot.mobs.values()) {
       const mb = m.box();
       if (Math.max(mb.left, box.x1) < Math.min(mb.right, box.x2) && Math.max(mb.top, box.top) < Math.min(mb.bottom, box.bottom)) out.push(m);
     }
-    return out.sort((p, q) => Math.abs(p.x - b.x) - Math.abs(q.x - b.x)).slice(0, count);
+    out.sort((p, q) => Math.abs(p.x - b.x) - Math.abs(q.x - b.x));
+    if (kind !== 'ranged' && kind !== 'magic') return out.slice(0, count);
+    const open = [];
+    for (const m of out) { if (!this.blockedTo(m)) open.push(m); if (open.length >= count) break; }
+    return open;
+  }
+  /** Whether a shot from where it stands toward the monster would be stopped by the ground or a wall first. */
+  blockedTo(m, x = this.bot.body.x, y = this.bot.body.y, zMass = this.bot.body.zMass) {
+    const map = this.bot.map;
+    return !!map && shotBlocked(map.fh, x, y, m.box(), zMass || 0);
   }
   target(kind) { return this.targets(kind, 1)[0] || null; }
 
@@ -198,11 +217,19 @@ export class Combat {
     return ms;
   }
 
-  /** A monster's body against ours, as the game checks each step: TAKE_DAMAGE, then 2s when nothing touches us. */
+  /**
+   * A trap, then a monster's body, against ours, as the game checks each step: TAKE_DAMAGE and a throw, then 1.5s
+   * when nothing hurts us.
+   */
   touches() {
     const bot = this.bot, b = bot.body;
+    // (how far it moved since the last look: a trap with no way of its own throws you on the way you were going)
+    const last = this.lastPos || { x: b.x, y: b.y }, dx = b.x - last.x, dy = b.y - last.y;
+    this.lastPos = { x: b.x, y: b.y };
+    if (this.trapMap !== bot.map) { this.trapMap = bot.map; this.trapT0 = b.now; }
     if (b.dead || b.now < this.hitUntil) return;
-    const me = { left: b.x - 12, right: b.x + 12, top: b.y - 60, bottom: b.y };
+    const me = bodyAt(b.x, b.y);
+    if (this.trapped(me, dx, dy)) return;
     for (const m of bot.mobs.values()) {
       if (!m.kind.bodyAttack) continue;
       const mb = m.box();
@@ -211,9 +238,74 @@ export class Combat {
       if (process.env.VB_DEBUG && bot.stats.hp - damage < bot.stats.maxHp * 0.5) bot.log(`debug: touched by ${m.id} for ${damage}, hp ${bot.stats.hp}/${bot.stats.maxHp}, potions ${this.potionCount()}`);
       bot.ch?.takeDamage({ damage, mobId: m.id, oid: m.oid, direction: m.x > b.x ? 1 : 0 });
       this.hitUntil = b.now + 1500;
+      this.hitBy = { oid: m.oid, at: b.now };
       b.alert();
+      // a blow that hurts throws you away from the monster (a miss doesn't); climbing up, it doesn't knock you off
+      if (damage > 0 && !(b.ladder && dy < 0)) this.thrown(m.x > b.x ? -1 : 1);
       return;
     }
+  }
+
+  /**
+   * A trap touching our body hurts us: its damage (over 10: give or take a tenth), or with forceHP everything above
+   * that; thrown along its dir (90 - dir x 30 degrees, mirrored when the trap is), or on the way we were moving when it
+   * has none. Sent as TAKE_DAMAGE -3 with its disease. Whether one touched us (a harmless one too).
+   */
+  trapped(me, dx, dy) {
+    const bot = this.bot, b = bot.body, traps = trapsOf(bot.map);
+    if (!traps.length) return false;
+    const t = b.now - (this.trapT0 || 0);
+    for (let i = traps.length - 1; i >= 0; i--) {
+      const r = trapBox(traps[i], t);
+      if (!r || !(me.left < r.right && r.left < me.right && me.top < r.bottom && r.top < me.bottom)) continue;
+      const info = traps[i].info;
+      let d = Number(info.damage) || 0;
+      if (d > 10) { const k = Math.trunc(d / 10); d = d - k + Math.floor(Math.random() * (k * 2 + 1)); }
+      const force = info.forceHP === undefined ? -1 : Number(info.forceHP), hp = bot.stats.hp || 0;
+      if (force >= 0) d = force < hp ? hp - force : hp;
+      if (d > 0) {
+        const disease = Number(info.disease) && Number(info.level) ? ((Number(info.disease) & 0xff) << 8) | (Number(info.level) & 0xff) : 0;
+        bot.ch?.takeObstacleDamage(d, disease);
+        const dir = Number(info.dir) || 0;
+        let vx, vy;
+        if (dir) { const a = ((90 - dir * 30) * Math.PI) / 180; vx = Math.round(Math.cos(a) * KNOCKBACK); vy = -Math.round(Math.sin(a) * KNOCKBACK); if (traps[i].flip) vx = -vx; }
+        else { vx = dx < 0 ? -KNOCKBACK : dx > 0 ? KNOCKBACK : 0; vy = dy < 1 ? -KNOCKBACK : 0; }
+        if (vx || vy) {
+          if (vy < 0 && b.fh) b.y = Math.floor(b.y - 1);
+          if (vy < 0) { b.fh = null; b.ladder = null; }
+          b.vx = vx; if (vy) b.vy = vy;
+        }
+        this.hitUntil = b.now + 1500;
+        b.alert();
+      }
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Thrown by a monster's blow (`way` -1 left, 1 right): 270 each way added to how it was already moving, up to 270
+   * (walking into the monster throws you back less), off the floor or rope.
+   */
+  thrown(way) {
+    const b = this.bot.body, impact = (v, k) => (k > 0 ? (v < k ? Math.min(v + k, k) : v) : (v > k ? Math.max(v + k, k) : v));
+    if (b.seat) return;
+    if (b.fh) b.y = Math.floor(b.y - 1);
+    b.fh = null; b.ladder = null;
+    b.vx = impact(b.vx || 0, way * KNOCKBACK); b.vy = impact(b.vy || 0, -KNOCKBACK);
+  }
+
+  /** About how many of its attacks a monster takes to fall (from its HP left and the attack's average blow). */
+  hitsToKill(m) {
+    const s = this.style();
+    if (!s) return Infinity;
+    const d = s.data, lines = d ? d.lines : 1;
+    let max = this.maxDamage(s.cat, s.pose);
+    if (s.kind === 'magic') max = this.magicMax(d?.mad);
+    else if (s.luck) max = Math.max(1, Math.floor(this.stat('luk') * 5 * Math.ceil(this.worn('watk') / 100) * (d?.damage || 100) / 100));
+    else if (d) max = Math.max(1, Math.floor((max * d.damage) / 100));
+    const hp = (m.kind.maxHp || 1) * Math.max(1, m.hpPct ?? 100) / 100;
+    return Math.ceil(hp / Math.max(1, max * 0.75 * lines));
   }
 
   /**

@@ -43,14 +43,15 @@ export const Fighting = (Base) => class extends Base {
   shoots() { const s = this.bot.combat.style(); return !!s && (s.kind === 'ranged' || s.kind === 'magic'); }
 
   /**
-   * Where a bot that shoots can hit a monster it can't walk to: a floor it can reach, level with the monster (an
-   * attack reaches 70px up and 10 down), 60-380px to one side; the nearest to it. Or null.
+   * Where a bot that shoots can hit a monster: a floor it can reach, level with the monster (an attack reaches 70px up
+   * and 10 down), 60-380px to one side, with no ground or wall between (a shot stops at either); the nearest to it.
+   * Or null.
    */
   firingSpot(m) {
     if (!this.shoots()) return null;
     const nav = navFor(this.map, this.body), from = nav.platformAt(this.body.fh);
     if (from === undefined) return null;
-    const mb = m.box();
+    const mb = m.box(), c = this.bot.combat;
     let best = null, bd = Infinity;
     for (const pid of nav.reachable(from)) {
       for (const f of nav.platforms[pid].floors) {
@@ -59,7 +60,7 @@ export const Fighting = (Base) => class extends Base {
           const y = f.y1 + ((f.y2 - f.y1) * (x - f.x1)) / (f.x2 - f.x1), dx = Math.abs(x - m.x);
           if (dx < 60 || dx > 380 || !(Math.max(mb.top, y - 70) < Math.min(mb.bottom, y + 10))) continue;
           const d = Math.hypot(x - this.body.x, y - this.body.y);
-          if (d < bd) { bd = d; best = { x, y }; }
+          if (d < bd && !c.blockedTo(m, x, y, f.zMass)) { bd = d; best = { x, y }; }
         }
       }
     }
@@ -173,7 +174,7 @@ export const Fighting = (Base) => class extends Base {
   }
   *fightOn(m, most = 40) {
     const bot = this.bot, c = bot.combat;
-    let t = 0;
+    let t = 0, blockedGoes = 0;
     if (this.lowAndDry()) { yield* this.rest(); return false; }
     while (t < most && bot.mobs.get(m.oid)) {
       if (this.lowAndDry()) { yield* this.rest(); return false; }
@@ -197,6 +198,17 @@ export const Fighting = (Base) => class extends Base {
       const ranged = s.kind === 'ranged' || s.kind === 'magic', want = ranged ? rand(120, 260) : rand(28, 50);
       // (in reach only standing on a floor: nobody swings from a rope)
       const dx = m.x - this.body.x, inReach = !!this.body.fh && !this.body.ladder && Math.abs(dx) <= (ranged ? 380 : 62) && Math.abs(m.y - this.body.y) < 60;
+      // (within a shot of it but with the ground or a wall between: to a spot with a clear shot, or up to it)
+      if (inReach && ranged && c.blockedTo(m)) {
+        // (three goes at it, then another one: a spot that looked clear may not be from where it stops)
+        if (++blockedGoes > 3) { (this.passOver ??= new Map()).set(m.oid, Date.now() + 20000); return false; }
+        const spot = this.firingSpot(m), t0 = this.body.now;
+        const ok = spot ? yield* this.walk(spot.x, spot.y, 10, 20) : yield* this.walk(m.x, m.y, 40, 20);
+        if (this.body.now === t0) t += yield {};
+        t += (this.body.now - t0) / 1000;
+        if (!ok && bot.mobs.get(m.oid)) return false;
+        continue;
+      }
       if (!inReach) {
         // on another platform: there first, on one plan (re-aimed every second, a long way up ropes never gets done)
         const nav = navFor(this.map, this.body), mf = m.fh || this.map.fh.below(m.x, m.y - 5, 60);

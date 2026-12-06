@@ -381,6 +381,10 @@ export class ChannelSession {
   takeDamage({ damage, mobId, oid, direction = 0, from = -1 }) {
     this.send(new Writer(C.TAKE_DAMAGE).int(Date.now() | 0).byte(from).byte(0).int(damage).int(mobId).int(oid).byte(direction).byte(0).byte(0).byte(0));
   }
+  /** TAKE_DAMAGE from a trap (-3): no element, the damage, its disease (skill << 8 | level), then 0. */
+  takeObstacleDamage(damage, disease = 0) {
+    this.send(new Writer(C.TAKE_DAMAGE).int(Date.now() | 0).byte(-3).byte(0).int(damage).short(disease).byte(0));
+  }
   /**
    * An attack (close range, ranged or magic) with a skill (0: the plain one): the monsters struck with each line's
    * damage, the action and facing, the speed; a close-range one ends with where you stand.

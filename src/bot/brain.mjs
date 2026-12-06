@@ -76,15 +76,104 @@ export class Brain {
     const w = this.bot.walker;
     this.walkingTo = { x: Math.round(x), y: Math.round(y), at: Date.now() };
     if (!w.goTo(x, y, near)) return false;
-    let t = 0, dt = 1 / 30, paused = this.pausedAt || 0;
+    let t = 0, dt = 1 / 30, paused = this.pausedAt || 0, lookAt = 0, fights = 0;
     for (;;) {
-      while (w.state === 'walking' && t < most) { dt = yield w.tick(dt); t += dt; }
+      let foe = null;
+      while (w.state === 'walking' && t < most) {
+        const keys = w.tick(dt);
+        // (a few times a second: a monster in the way is fought off, not walked through)
+        if (t >= lookAt && fights < 6) { lookAt = t + 0.25; foe = this.inTheWay(keys.dir); if (foe) break; }
+        dt = yield keys; t += dt;
+      }
+      if (foe) {
+        fights++;
+        w.stop();
+        yield* this.fendOff(foe);
+        if (this.bot.walker === w && this.body && !this.body.dead && w.goTo(x, y, near)) continue;
+        break;
+      }
       // (stopped on the way to talk with someone: on again once the talk is over)
       if (w.state !== 'arrived' && t < most && (this.pausedAt || 0) > paused && this.bot.walker === w) { paused = this.pausedAt; if (w.goTo(x, y, near)) continue; }
       break;
     }
     if (w.state === 'walking') w.stop();
     return w.state === 'arrived';
+  }
+  /**
+   * Whether it fights off monsters in its way as it walks: on a field with monsters about, with something to attack
+   * with, and not in a party quest's or a boss's map (those plans fight as they need), nor with little HP and no
+   * potions left (then it hurries on).
+   */
+  defendsOnTheWay() {
+    const bot = this.bot, b = this.body, m = this.map;
+    if (!m || !b || b.dead || !b.fh || b.ladder || !bot.mobs?.size || m.town || inFm(m.id) || AFLOAT.has(m.id) || pqFor(m.id)) return false;
+    const s = bot.stats, c = bot.combat;
+    if (!c?.style()) return false;
+    if (s.maxHp && s.hp < s.maxHp * 0.3 && c.potionCount() === 0) return false;
+    for (const mob of bot.mobs.values()) if (mob.kind.boss) return false;
+    return true;
+  }
+  /**
+   * A monster in its way as it walks (going `dir`): its body starting close ahead (a swing's reach and a bit, further
+   * for one that shoots), level with it and nothing in between; or one that has just hurt it, close by. One with a body
+   * that hurts, that it isn't keeping clear of, and that a few of its attacks bring down. The nearest, or null.
+   */
+  inTheWay(dir) {
+    if (!this.defendsOnTheWay()) return null;
+    const bot = this.bot, b = this.body, c = bot.combat, s = c.style();
+    const way = dir || (b.facingRight ? 1 : -1), ranged = s.kind === 'ranged' || s.kind === 'magic', ahead = ranged ? 200 : 90;
+    const hurt = c.hitBy && b.now - c.hitBy.at < 3000 ? c.hitBy.oid : null;
+    let best = null, bd = Infinity;
+    for (const m of bot.mobs.values()) {
+      if (!m.kind.bodyAttack || c.deadly(m)) continue;
+      const mb = m.box();
+      if (!(Math.max(mb.top, b.y - 70) < Math.min(mb.bottom, b.y + 10))) continue;
+      const gap = way > 0 ? mb.left - b.x : b.x - mb.right;
+      const d = Math.abs(m.x - b.x);
+      if (!(gap < ahead && gap > -40) && !(m.oid === hurt && d < 160)) continue;
+      if (d >= bd || c.hitsToKill(m) > 12 || c.blockedTo(m)) continue;
+      best = m; bd = d;
+    }
+    return best;
+  }
+  /**
+   * Fights off a monster in its way, as a player passing through does: turned to it, attacking whenever it can, a step
+   * or two closer when it is out of reach; for a few seconds at most, and not after it once it has gone off.
+   */
+  *fendOff(m, most = 10) {
+    const bot = this.bot, c = bot.combat, w = bot.walker;
+    let t = 0;
+    while (t < most && bot.mobs.get(m.oid) && this.body && !this.body.dead) {
+      const b = this.body, s = c.style();
+      if (!s) break;
+      // (thrown into the air by a blow: down again first)
+      if (!b.fh || b.ladder) { t += yield {}; continue; }
+      const ranged = s.kind === 'ranged' || s.kind === 'magic', dx = m.x - b.x;
+      // (gone off, or behind a wall now: no longer in the way)
+      if (Math.abs(dx) > (ranged ? 320 : 200) || Math.abs(m.y - b.y) > 80 || c.blockedTo(m)) break;
+      if ((dx > 0) !== b.facingRight && Math.abs(dx) > 4) { yield* this.face(m.x); t += 0.07; continue; }
+      if (c.targets(s.kind, 6).includes(m)) {
+        if (c.ready) {
+          if (chance(0.15)) { const p = rand(0.1, 0.4); yield* this.wait(p); t += p; }
+          c.swing();
+        }
+        t += yield {};
+        continue;
+      }
+      // out of reach (or behind a wall for a shot): a step closer on its floor
+      const want = ranged ? rand(110, 200) : rand(28, 48), side = Math.sign(b.x - m.x) || 1;
+      if (!w.goTo(m.x + side * want, m.y, 10)) break;
+      let u = 0, dt = 1 / 30;
+      while (w.state === 'walking' && u < 0.8) { dt = yield w.tick(dt); u += dt; t += dt; }
+      if (w.state === 'walking') w.stop();
+      if (u === 0) t += yield {};
+    }
+    if (w.state === 'walking') w.stop();
+    const killed = !bot.mobs.get(m.oid);
+    // (said once a map, not at every monster)
+    if (killed && this.map && this.foughtOn !== this.map.id) { this.foughtOn = this.map.id; bot.log(`fought off a monster in its way on ${this.map.name}`); }
+    if (killed) yield* this.wait(rand(0.3, 0.7));
+    return killed;
   }
   /**
    * Goes to another map through its portals, walking to each and taking it; over the sea by ship (voyage) where there

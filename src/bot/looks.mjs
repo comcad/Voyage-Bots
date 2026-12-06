@@ -134,19 +134,29 @@ export function jobFor(cls, level, branchJob = null) {
 }
 const branchOf = (cls, job) => (CLASSES[cls].branches.find((b) => b.job === job || b.job + 1 === job) || CLASSES[cls].branches[0]);
 
+/** Whether an equip is made for this gender (0 male, 1 female): the id's thousands digit says so (0 or 1), weapons aside. */
+export const forGender = (id, gender) => { if (Math.floor(id / 10000) >= 130) return true; const g = Math.floor(id / 1000) % 10; return g > 1 || g === gender; };
+
 /**
- * A body of gear for a level and job: one item for each slot it fills, near its level. No cash items: a new bot has
- * its creation look and nothing bought for show.
+ * A body of gear for a level and job: one item for each slot it fills, near its level, made for its gender. No cash
+ * items: a new bot has its creation look and nothing bought for show. Under level 10 nothing (a new character's
+ * clothes are as good as anything there is for it); and from 10, the clothes and weapon only where something of level
+ * 10 or more fits, the look it was made with staying in the rest (see makeSetup).
  */
-function gearFor(cls, job, level, stats) {
+function gearFor(cls, job, level, stats, gender = 0) {
   const all = equipIndex(), c = CLASSES[cls], mask = c.mask;
-  const fits = (e) => !e.cash && e.lv <= level && (e.job === 0 || (e.job & mask) || (mask === 0 && e.job === 0)) && e.str <= stats.str && e.dex <= stats.dex && e.int <= stats.int && e.luk <= stats.luk;
+  if (level < 10) return { equipped: [], weapon: null, ammo: null };
+  // (nothing that turns its wearer into something else)
+  const fits = (e) => !e.cash && e.lv <= level && forGender(e.id, gender) && !/^transform/i.test(e.name) && (e.job === 0 || (e.job & mask) || (mask === 0 && e.job === 0)) && e.str <= stats.str && e.dex <= stats.dex && e.int <= stats.int && e.luk <= stats.luk;
   // near its level: from 20 levels under it (or anything when there is nothing there)
   const near = (list) => { const n = list.filter((e) => e.lv >= level - 20); return n.length ? n : list; };
   const out = [];
+  // (what the creation look already has - clothes, shoes, a weapon - only for something of level 10 or more)
+  const looked = new Set([104, 105, 106, 107]);
   const choose = (kinds, p = 1) => {
     if (!chance(p)) return null;
-    const list = near(all.filter((e) => kinds.includes(e.kind) && fits(e)));
+    const better = (e) => !(looked.has(e.kind) || e.kind >= 130) || e.lv >= 10;
+    const list = near(all.filter((e) => kinds.includes(e.kind) && fits(e) && better(e)));
     if (!list.length) return null;
     const e = pick(list);
     out.push(e.id);
@@ -206,7 +216,7 @@ export const ammoItems = (weaponId) => ammoBag(weaponId && AMMO_FOR[Math.floor(w
  * Everything the server's bot setup sets for a new bot: its level, job, stats (spent the way that class spends them),
  * HP and MP, gear, potions (and stars, arrows or bullets), mesos, and the map it starts on.
  */
-export function makeSetup({ cls = 'beginner', level = 1, job = null, map = 100000000, potions = 0, mobility = false, gender = 0 }) {
+export function makeSetup({ cls = 'beginner', level = 1, job = null, map = 100000000, potions = 0, mobility = false, gender = 0, starter = null }) {
   level = Math.max(1, Math.min(200, Math.round(level)));
   job ??= jobFor(cls, level);
   const c = CLASSES[cls] || CLASSES.beginner;
@@ -219,7 +229,15 @@ export function makeSetup({ cls = 'beginner', level = 1, job = null, map = 10000
   stats[main] += ap - (stats[second] - 4);
   const maxHp = Math.min(30000, Math.round(c.hp[1] + c.hp[0] * (level - 1) * (0.9 + Math.random() * 0.2)));
   const maxMp = Math.min(30000, Math.round(c.mp[1] + c.mp[0] * (level - 1) * (0.9 + Math.random() * 0.2)));
-  const gear = gearFor(cls, job, level, stats);
+  const gear = gearFor(cls, job, level, stats, gender);
+  // (what it wears replaces everything: the look it was made with stays wherever the level gave nothing better)
+  if (starter) {
+    const has = (kinds) => gear.equipped.some((id) => kinds.includes(Math.floor(id / 10000)));
+    if (starter.top && !has([104, 105])) gear.equipped.push(starter.top);
+    if (starter.bottom && !has([105, 106])) gear.equipped.push(starter.bottom);
+    if (starter.shoes && !has([107])) gear.equipped.push(starter.shoes);
+    if (starter.weapon && !gear.weapon) gear.equipped.push(starter.weapon);
+  }
   const items = [];
   const hpPot = level < 20 ? 2000000 : level < 40 ? 2000001 : 2000002, mpPot = level < 30 ? 2000003 : 2000006;
   // (`potions`: at least that many HP potions, as a player brings to a party quest)

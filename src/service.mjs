@@ -387,7 +387,7 @@ export class BotService {
     else if (w === 'none') def.wantJob = null;
     else def.wantJob = chooseJob(JOB_CLASSES.includes(w) ? w : undefined);
     // (helpers, and some of the others, wear the pieces that give jump: a party quest's climbs ask for it)
-    def.setup = makeSetup({ cls, level, job, map: startMap, potions: def.role === 'helper' || def.role === 'leader' ? 150 : 0, mobility: def.role === 'helper' || def.role === 'leader' || Math.random() < 0.3, gender });
+    def.setup = makeSetup({ cls, level, job, map: startMap, potions: def.role === 'helper' || def.role === 'leader' ? 150 : 0, mobility: def.role === 'helper' || def.role === 'leader' || Math.random() < 0.3, gender, starter: def.starter });
     // (a merchant starts like anyone of its level: what it sells it gets by playing and trading, what it buys is what
     // it needs or wants, as for anyone)
     // (its face, hair, skin and clothes are the ones character creation offers, as a new player's: nothing beyond them)

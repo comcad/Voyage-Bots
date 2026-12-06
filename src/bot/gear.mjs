@@ -42,9 +42,9 @@ export function canWear(bot, e, level = bot.stats.level || 1, stats = bot.stats)
   // reqJob: 0 anyone, else the classes' bits (a beginner only what anyone can wear)
   if (e.job < 0 ? f.mask !== 0 : e.job !== 0 && !(e.job & f.mask)) return false;
   if (isWeapon(e.id) && !f.weapons.includes(e.kind)) return false;
-  // (tops, overalls and bottoms are made for one gender: the id's thousands digit says which)
+  // (gear other than weapons may be made for one gender: the id's thousands digit says which)
   const g = Math.floor(e.id / 1000) % 10, gender = bot.stats.gender ?? bot.def.gender ?? 0;
-  if ([104, 105, 106].includes(e.kind) && (g === 0 || g === 1) && g !== gender) return false;
+  if (e.kind < 130 && (g === 0 || g === 1) && g !== gender) return false;
   return (e.str || 0) <= (stats.str || 0) && (e.dex || 0) <= (stats.dex || 0) && (e.int || 0) <= (stats.int || 0) && (e.luk || 0) <= (stats.luk || 0);
 }
 

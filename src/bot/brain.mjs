@@ -75,13 +75,15 @@ export class Brain {
   *wait(sec) { let t = 0; while (t < sec) t += yield {}; }
   /** Walks to (x, y); true once there, false when there is no way. */
   *walk(x, y, near = 8, most = 90) {
-    const w = this.bot.walker;
+    const w = this.bot.walker, map = this.map;
     this.walkingTo = { x: Math.round(x), y: Math.round(y), at: Date.now() };
     if (!w.goTo(x, y, near)) return false;
     let t = 0, dt = 1 / 30, paused = this.pausedAt || 0, lookAt = 0, fights = 0;
+    // (on again after a stop only on the same map: one that died meanwhile is back in town, where the point means nothing)
+    const goOn = () => this.bot.walker === w && this.map === map && this.body && !this.body.dead && w.goTo(x, y, near);
     for (;;) {
       let foe = null, tired = false;
-      while (w.state === 'walking' && t < most) {
+      while (w.state === 'walking' && t < most && this.map === map) {
         const keys = w.tick(dt);
         // (a few times a second: a monster in the way is fought off, not walked through; low with no potions, a stop
         // to get its HP back)
@@ -95,22 +97,22 @@ export class Brain {
       if (tired) {
         w.stop();
         yield* this.restUp();
-        if (this.bot.walker === w && this.body && !this.body.dead && w.goTo(x, y, near)) continue;
+        if (goOn()) continue;
         break;
       }
       if (foe) {
         fights++;
         w.stop();
         yield* this.fendOff(foe);
-        if (this.bot.walker === w && this.body && !this.body.dead && w.goTo(x, y, near)) continue;
+        if (goOn()) continue;
         break;
       }
       // (stopped on the way to talk with someone: on again once the talk is over)
-      if (w.state !== 'arrived' && t < most && (this.pausedAt || 0) > paused && this.bot.walker === w) { paused = this.pausedAt; if (w.goTo(x, y, near)) continue; }
+      if (w.state !== 'arrived' && t < most && (this.pausedAt || 0) > paused) { paused = this.pausedAt; if (goOn()) continue; }
       break;
     }
     if (w.state === 'walking') w.stop();
-    return w.state === 'arrived';
+    return w.state === 'arrived' && this.map === map;
   }
   /**
    * Low on HP with no potions to drink, out on a field: a stop to get its HP back before going on (not again for three
@@ -253,6 +255,18 @@ export class Brain {
           const exit = portalIndex().get(FM_ENTRANCE)?.find((p) => p.script === 'market00');
           route = this.map.id === FM_ENTRANCE ? (exit ? [{ map: FM_ENTRANCE, portal: exit }] : null) : routeBetween(this.map.id, FM_ENTRANCE);
         }
+        // (a way round maps it keeps dying on that leads through tougher monsters than theirs, as round an easy field it
+        // died on with no potions by way of a dungeon: the plain way after all, healed up first)
+        let braving = false;
+        const hard = (r) => r.some((h) => h.portal.tm !== target && (this.risky(h.portal.tm) || this.wellAbove(h.portal.tm)));
+        if (route?.length && shy.length && hard(route)) {
+          const plain = routeBetween(this.map.id, target, avoid.filter((m) => m !== target && m !== this.map.id), 40, this.bot.def.fmFrom);
+          if (plain?.length && !hard(plain)) {
+            const past = plain.filter((h) => shy.includes(h.portal.tm)).map((h) => getMap(h.portal.tm)?.name || h.portal.tm);
+            if (!this.braved) this.bot.log(`going through ${past.join(', ')} after all: the way round has tougher monsters`, 'warn');
+            this.braved = true; braving = true; route = plain;
+          }
+        }
         // (no way on foot: over the sea, by the ships, rides and gates it can pay for)
         if (!route?.length && !this.voyaging) {
           const went = yield* this.voyage(target, [...avoid, ...shy]);
@@ -260,7 +274,6 @@ export class Brain {
         }
         // (the only way is through a map it keeps dying on: through it after all, healed up first, when it has the
         // potions to keep itself up on the way; with none, not for now)
-        let braving = false;
         if (!route?.length) {
           const kept = shy.length && routeBetween(this.map.id, target, avoid.filter((m) => m !== target), 40, this.bot.def.fmFrom);
           if (kept && (this.bot.combat?.potionCount?.() ?? 0) >= 20) {

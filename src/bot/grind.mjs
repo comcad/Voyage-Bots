@@ -145,12 +145,16 @@ export const Fighting = (Base) => class extends Base {
     const sp = this.map.portals.find((p) => p.pt === 0);
     if (sp) yield* this.walk(sp.x, sp.y, 25, 40);
     const chair = bot.combat.find(3, (id) => Math.floor(id / 10000) === 301);
-    const seated = !!(chair && this.body.fh && !this.body.vx);
+    let seated = !!(chair && this.body.fh && !this.body.vx);
     if (seated) bot.ch?.useChair(chair.id);
-    for (let t = 0; t < 240 && s.hp < s.maxHp * 0.8 && bot.combat.potionCount() === 0 && !this.body.dead; t += 5) {
+    // (standing still gives back little: up to fifteen minutes; a monster that comes at it fought off)
+    for (let t = 0; t < 900 && s.hp < s.maxHp * 0.8 && bot.combat.potionCount() === 0 && !this.body.dead; t += 1) {
+      const c = bot.combat, foe = c.hitBy && this.body.now - c.hitBy.at < 2000 ? bot.mobs.get(c.hitBy.oid) : null;
+      // (each with a beat after it: a fight or a pick-up that came to nothing at once never spins)
+      if (foe) { if (seated) { bot.ch?.cancelChair(-1); seated = false; } yield* this.fendOff(foe, 8); yield* this.wait(0.5); continue; }
       // (potions a party member dropped for it, picked up)
-      if (bot.combat.drops(400).length) { if (seated) bot.ch?.cancelChair(-1); yield* this.loot(400); if (seated && bot.combat.potionCount() === 0) bot.ch?.useChair(chair.id); continue; }
-      yield* this.wait(5);
+      if (bot.combat.drops(400).length) { if (seated) bot.ch?.cancelChair(-1); yield* this.loot(400); if (seated && bot.combat.potionCount() === 0) bot.ch?.useChair(chair.id); yield* this.wait(0.5); continue; }
+      yield* this.wait(1);
     }
     if (seated) bot.ch?.cancelChair(-1);
   }
@@ -429,7 +433,9 @@ export class GrindBrain extends HiredMerchanting(Questing(Shopping(Fighting(Town
       { const g = bot.wardrobe?.storeTrip(); if (g) yield* this.buyGear(g); }
       if (chance(0.45)) { const q = this.pickQuest(); if (q) { yield* this.doQuest(q); continue; } }
       // where to train: anywhere it can walk to (staying on where it is, mostly, when that is one)
-      const level = bot.stats.level || bot.def.level || 1;
+      // (broke with no potions: somewhere well under its level, earning its potion money back before going where it hurts)
+      const broke = bot.combat.potionCount() === 0 && (bot.meso || 0) < 2000 + 200 * (bot.stats.level || 1);
+      const level = Math.max(1, (bot.stats.level || bot.def.level || 1) - (broke ? 8 : 0));
       const maps = trainingSpots(level, this.map.id, this.keepAway(), bot.def.fmFrom);
       // (nowhere to train from here: about where it is a while, until its day moves it on)
       if (!maps.length) { bot.setActivity('no map fits its level'); yield* this.idle(rand(60, 180)); continue; }

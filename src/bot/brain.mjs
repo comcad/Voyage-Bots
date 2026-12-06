@@ -122,7 +122,8 @@ export class Brain {
   }
   /**
    * Getting its HP back where it stands, as a player with no potions sits it out: still (on its chair if it has one)
-   * until most of it is back or four minutes pass; a monster that comes at it is fought off.
+   * until most of it is back (standing still gives back little: fifteen minutes at most); a monster that comes at it
+   * is fought off.
    */
   *restUp() {
     const bot = this.bot, s = bot.stats, c = bot.combat, was = bot.activity;
@@ -130,9 +131,9 @@ export class Brain {
     bot.setActivity('out of potions: getting its HP back');
     const chair = c.find(3, (id) => Math.floor(id / 10000) === 301);
     let seated = false;
-    for (let t = 0; t < 240 && s.hp < s.maxHp * 0.8 && c.potionCount() === 0 && this.body && !this.body.dead;) {
+    for (let t = 0; t < 900 && s.hp < s.maxHp * 0.8 && c.potionCount() === 0 && this.body && !this.body.dead;) {
       const foe = c.hitBy && this.body.now - c.hitBy.at < 2000 ? bot.mobs.get(c.hitBy.oid) : null;
-      if (foe) { if (seated) { bot.ch?.cancelChair(-1); seated = false; } yield* this.fendOff(foe, 8); t += 1; continue; }
+      if (foe) { if (seated) { bot.ch?.cancelChair(-1); seated = false; } yield* this.fendOff(foe, 8); yield* this.wait(0.5); t += 1; continue; }
       if (!seated && chair && this.body.fh && !this.body.vx) { bot.ch?.useChair(chair.id); seated = true; }
       yield* this.wait(1); t += 1;
     }

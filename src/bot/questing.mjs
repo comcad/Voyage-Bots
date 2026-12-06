@@ -24,6 +24,17 @@ export const Questing = (Base) => class extends Base {
     const r = routeBetween(this.map.id, to, this.settings.keepOut || []);
     return r ? r.length : Infinity;
   }
+  /** Whether it can get to a map without going through one whose monsters could kill it in a few touches (risky). */
+  safeTo(to) {
+    if (to === this.map.id) return true;
+    const r = routeBetween(this.map.id, to, this.settings.keepOut || []);
+    return !!r && r.every((h) => h.portal.tm === to || !this.risky(h.portal.tm));
+  }
+  /** A quest whose NPCs and hunting maps it can get to that way (one of each kind's maps). */
+  questSafe(q) {
+    const any = (maps) => !maps.length || maps.some((m) => this.safeTo(m));
+    return any(q.start.maps) && any(q.end.maps) && q.mobs.every((m) => any(m.maps)) && q.items.filter((i) => !i.given).every((i) => any(i.maps));
+  }
   /** The nearest of some maps. */
   nearest(maps) {
     let best = null, bd = Infinity;
@@ -59,13 +70,19 @@ export const Questing = (Base) => class extends Base {
     const recs = bot.quests || {};
     const ready = botQuests().filter((q) => recs[q.id]?.status === 1 && only(q) && !this.badQuests.has(q.id) && !this.questLeft(q).some((l) => l.kind === 'quest')
       && q.end.maps.some((m) => this.hops(m) < Infinity));
-    if (ready.length) return ready[0];
+    // (none it can only get to through monsters that would soon kill it: the low-level quests of a town past them)
+    const safeReady = ready.find((q) => this.questSafe(q));
+    if (safeReady) return safeReady;
     const options = startable(level, job, recs)
       // (not one asking for hundreds of kills: left to those who hunt there anyway)
       .filter((q) => only(q) && !this.badQuests.has(q.id) && q.lvmin >= level - 30 && this.questFits(q, level) && !q.mobs.some((m) => m.count > 300))
       .map((q) => ({ q, d: Math.min(...q.start.maps.map((m) => this.hops(m))) }))
       .filter((o) => o.d < 12)
       .sort((a, b) => a.d - b.d);
+    // (the nearest dozen looked at for a safe way there, at most)
+    let kept = 0;
+    for (let n = 0; kept < options.length && n < 12; n++) { if (this.questSafe(options[kept].q)) kept++; else options.splice(kept, 1); }
+    options.splice(kept);
     if (!options.length) return null;
     if (inOrder) {
       const endHops = (q) => Math.min(...q.end.maps.map((m) => this.hops(m)));

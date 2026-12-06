@@ -435,8 +435,10 @@ export class GrindBrain extends HiredMerchanting(Questing(Shopping(Fighting(Town
       if (!maps.length) { bot.setActivity('no map fits its level'); yield* this.idle(rand(60, 180)); continue; }
       // (not one full on every channel, when there are others)
       const open = maps.filter((m) => !this.fullEverywhere(m.id));
-      const here = open.find((m) => m.id === this.map.id);
-      const spot = here && chance(0.7) ? here : pick((open.length ? open : maps).slice(0, 6));
+      // (nor one it can only get to through monsters that would kill it in a few touches, when there are others)
+      const pool0 = open.length ? open : maps, safe = pool0.slice(0, 10).filter((m) => this.safeTo(m.id)), pool = safe.length ? safe : pool0;
+      const here = pool.find((m) => m.id === this.map.id);
+      const spot = here && chance(0.7) ? here : pick(pool.slice(0, 6));
       if (spot.id !== this.map.id) {
         // (crowded on this channel: over to one where it has room first, as players do before they set off)
         const to = this.roomierChannel(spot.id);

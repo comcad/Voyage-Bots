@@ -441,12 +441,14 @@ export function navFor(map, who = null) {
   let g = graphs.get(key);
   if (g) return g;
   const file = navFile(map.id, speed, jump);
+  const t1 = Date.now();
   try { g = new NavGraph(map, { speed, jump }, JSON.parse(fs.readFileSync(file, 'utf8'))); } catch { g = null; }
+  if (g && Date.now() - t1 > 60 && !process.env.VB_NAV_WORKER) console.warn(`[nav] ${map.id} (${speed}/${jump}) read from the disk in ${Date.now() - t1} ms`);
   if (!g) {
     const t0 = Date.now();
     g = new NavGraph(map, { speed, jump });
     const ms = Date.now() - t0;
-    if (ms > 200 && !process.env.VB_NAV_WORKER) console.warn(`[nav] ${map.id} (${speed}/${jump}) found in ${ms} ms`);
+    if (ms > 60 && !process.env.VB_NAV_WORKER) console.warn(`[nav] ${map.id} (${speed}/${jump}) found in ${ms} ms`);
     keep(file, g.edges);
   }
   graphs.set(key, g);

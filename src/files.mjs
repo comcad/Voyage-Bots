@@ -7,8 +7,10 @@ import path from 'node:path';
 import { threadId } from 'node:worker_threads';
 
 export function writeWhole(file, text) {
+  const t0 = Date.now();
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}-${threadId}.tmp`;
   fs.writeFileSync(tmp, text);
   fs.renameSync(tmp, file);
+  if (Date.now() - t0 > 50) console.warn(`[slow] thread ${threadId}: writing ${path.basename(file)} (${Math.round(text.length / 1024)} KB) took ${Date.now() - t0} ms`);
 }

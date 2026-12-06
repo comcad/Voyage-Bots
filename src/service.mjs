@@ -4,6 +4,7 @@
  * can), orders from the page, and the daily life that logs bots in and out by themselves.
  */
 import crypto from 'node:crypto';
+import { threadId } from 'node:worker_threads';
 import { Store } from './store.mjs';
 import { serverApi } from './serverapi.mjs';
 import { Bot } from './bot/bot.mjs';
@@ -247,11 +248,18 @@ export class BotService {
     let last = 0;
     this.timer = setInterval(() => {
       const now = performance.now();
+      // (a beat that came late: the thread was held up - said, a few seconds apart at most, to find what holds it)
+      const gap = now - (this.beatAt || now);
+      this.beatAt = now;
+      if (gap > 150 && now - (this.stallSaid || 0) > 5000) { this.stallSaid = now; console.warn(`[beat] thread ${threadId}: ${Math.round(gap)} ms between beats`); }
       for (const b of this.bots.values()) {
         if (b.state !== 'online') continue;
         const every = b.watched ? WATCHED_MS : ALONE_MS;
         if (now - b.lastTick >= every) {
+          const t0 = performance.now();
           try { b.tick(now); } catch (e) { b.log(`step failed: ${e.stack || e.message}`, 'error'); b.lastTick = now; }
+          const took = performance.now() - t0;
+          if (took > 60) console.warn(`[slow] thread ${threadId}: ${b.name}'s step took ${Math.round(took)} ms (${b.activity || '?'}, ${b.map?.name || '?'})`);
         }
       }
       // what changed goes to the page twice a second

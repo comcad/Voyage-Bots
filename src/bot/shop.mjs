@@ -63,8 +63,11 @@ export const Shopping = (Base) => class extends Base {
     if ((bot.meso || 0) < 300 || !bot.inventory || Date.now() < (bot.noShopUntil || 0)) return false;
     return c.potionCount() < this.wantPotions() * 0.5 || (ammo !== null && ammo < 400) || this.needsShopping();
   }
-  /** So low it should stop hunting and go now. */
-  outOfSupplies() { const c = this.bot.combat, ammo = c.ammoCount(); return c.potionCount() < 5 || (ammo !== null && ammo < 30); }
+  /** So low it should stop hunting and go now (a magician with no mana potions and too little MP for a spell too). */
+  outOfSupplies() {
+    const c = this.bot.combat, ammo = c.ammoCount(), spell = this.isMage() ? c.skillMp() : null;
+    return c.potionCount() < 5 || (ammo !== null && ammo < 30) || (spell !== null && c.manaCount() < 1 && (this.bot.stats.mp || 0) < spell);
+  }
 
   /**
    * The store to go to: the potion store of the nearest town it can walk to (this one, when it is in a town), or null

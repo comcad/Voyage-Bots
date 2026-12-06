@@ -56,7 +56,7 @@ export class Mob {
       : { left: this.x + lt[0], right: this.x + rb[0], top: this.y + lt[1], bottom: this.y + rb[1] };
   }
 
-  /** Someone else's move for it: it is where the path ends. */
+  /** Someone else's move for it: it is where the path ends (where it starts, for a path with no point in it). */
   moved(start, moves) {
     for (let i = moves.length - 1; i >= 0; i--) {
       const m = moves[i];
@@ -67,6 +67,13 @@ export class Mob {
         return;
       }
     }
+    if (start && start.x !== undefined) this.placeAt(start.x, start.y);
+  }
+  /** Where the server says it is (a spawn, or its control handed over): there, on its floor. */
+  placeAt(x, y, fh = 0, facingRight = undefined) {
+    this.x = x; this.y = y;
+    this.fh = (fh && this.map.fh.get(fh)) || this.map.fh.below(x, y - 5, 60) || this.fh;
+    if (facingRight !== undefined) this.facingRight = !!facingRight;
   }
 
   get walkSpeed() { return (PHYS.walk * Math.max(10, this.kind.speed)) / 100; }
@@ -121,22 +128,41 @@ export class MobField {
   values() { return this.list.values(); }
   get size() { return this.list.size; }
 
-  spawn(d) { if (!this.bot.map) return; const m = this.list.get(d.oid) || new Mob(d, this.bot.map); this.list.set(d.oid, m); return m; }
+  /**
+   * A monster as the server shows it: one it already knew is put where the server says it is (its own copy may have
+   * gone astray, as one walked on a path the server never took).
+   */
+  spawn(d) {
+    if (!this.bot.map) return;
+    let m = this.list.get(d.oid);
+    if (m) m.placeAt(d.x, d.y, d.fh, d.facingRight);
+    else { m = new Mob(d, this.bot.map); this.list.set(d.oid, m); }
+    return m;
+  }
   control(d) { const m = this.spawn(d); if (!m) return; m.controlled = true; m.moveWait = false; m.movedOnce = false; m.playUntil = 0; }
   stopControl(oid) { const m = this.list.get(oid); if (m) m.controlled = false; }
   moved(oid, start, moves) { const m = this.list.get(oid); if (m && !m.controlled) m.moved(start, moves); }
   answered(oid) { const m = this.list.get(oid); if (m) m.moveWait = false; }
   killed(oid) { this.list.delete(oid); }
 
-  /** The bot's beat: each monster it controls plans its next path once the last has played and been answered. */
+  /**
+   * The bot's beat: each monster it controls plans its next path once the last has played and been answered. One whose
+   * path goes unanswered for 3s is not ours (the server answers its controller's every path and drops anyone else's
+   * without a word): it is taken as someone else's again, so their paths move it here, not the one we made up.
+   */
   tick(now) {
     const ch = this.bot.ch;
     if (!ch) return;
     for (const m of this.list.values()) {
+      if (m.controlled && m.moveWait && now - (m.sentAt || now) > 3000) {
+        m.controlled = false; m.moveWait = false;
+        this.lost = (this.lost || 0) + 1;
+        continue;
+      }
       if (!m.controlled || m.moveWait || now < m.playUntil || !m.kind.canMove || m.kind.flying) continue;
       const { start, moves, ms } = m.plan();
       ch.moveMob(m.oid, start, moves, { nibbles: m.nibbles() });
-      m.moveWait = true;
+      m.moveWait = true; m.sentAt = now;
       m.playUntil = now + ms;
     }
   }

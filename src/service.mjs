@@ -266,6 +266,14 @@ export class BotService {
           if (took > 60) console.warn(`[slow] thread ${threadId}: ${b.name}'s step took ${Math.round(took)} ms (${b.activity || '?'}, ${b.map?.name || '?'})`);
         }
       }
+      // (every five minutes, how many monsters this thread's bots stopped taking as theirs when the server never
+      // answered their paths: the server had another controller for them)
+      if (now - (this.lostAt || (this.lostAt = now)) > 300000) {
+        this.lostAt = now;
+        let lost = 0;
+        for (const b of this.bots.values()) if (b.mobs?.lost) { lost += b.mobs.lost; b.mobs.lost = 0; }
+        if (lost) console.log(`[mobs] thread ${threadId}: ${lost} monsters' control given up unanswered in 5 min`);
+      }
       // what changed goes to the page twice a second
       if (now - last > 500) {
         last = now;

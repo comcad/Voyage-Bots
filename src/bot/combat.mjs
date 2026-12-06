@@ -348,9 +348,11 @@ export class Combat {
     if (b.dead) return;
     const boss = [...bot.mobs.values()].some((m) => m.kind?.boss);
     if (now - this.potionAt > (boss ? 600 : 900)) {
-      // (a party-quest helper drinks sooner: its dying can end the quest for everyone; with a boss about, sooner still,
-      // as one of its blows can take more than half; under half, the strongest it has first)
-      if (s.maxHp && s.hp < s.maxHp * (boss ? 0.8 : this.bot.def.role === 'helper' ? 0.6 : 0.45)) {
+      // (a party-quest helper drinks sooner: its dying can end the quest for everyone; so does one on its way from map
+      // to map, walking through monsters it isn't there to fight; with a boss about, sooner still, as one of its blows
+      // can take more than half; under half, the strongest it has first)
+      const travelling = !!this.bot.brain?.keepPlan && this.bot.brain?.travellingTo != null;
+      if (s.maxHp && s.hp < s.maxHp * (boss ? 0.8 : this.bot.def.role === 'helper' || travelling ? 0.6 : 0.45)) {
         const low = s.hp < s.maxHp * 0.5;
         const pot = (low && (this.find(2, (id) => id === 2000005) || this.find(2, (id) => id === 2000004))) || this.find(2, (id) => HP_POTIONS.has(id) && id !== 2000004 && id !== 2000005) || this.find(2, (id) => HP_POTIONS.has(id));
         if (pot) { bot.ch?.useItem(pot.slot, pot.id); this.potionAt = now; this.usedOne(pot); return; }

@@ -119,6 +119,7 @@ export class MobField {
   clear() { this.list.clear(); }
   get(oid) { return this.list.get(oid); }
   values() { return this.list.values(); }
+  get size() { return this.list.size; }
 
   spawn(d) { if (!this.bot.map) return; const m = this.list.get(d.oid) || new Mob(d, this.bot.map); this.list.set(d.oid, m); return m; }
   control(d) { const m = this.spawn(d); if (!m) return; m.controlled = true; m.moveWait = false; m.movedOnce = false; m.playUntil = 0; }

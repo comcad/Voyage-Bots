@@ -10,7 +10,7 @@ import { voyage, canWalk, gateTo, AFLOAT } from '../world/ships.mjs';
 import { mobKind } from '../world/mobs.mjs';
 import { line, answer, asks, proposes, typingDelay, nameIn, TALK_X } from './chat.mjs';
 import { stockValue } from './market.mjs';
-import { nextRole, stintFor, WHY } from './day.mjs';
+import { nextRole, stintFor, WHY, marketFull } from './day.mjs';
 import { routeBetween, inFm, portalIndex } from '../world/route.mjs';
 import { pqFor, pqByKey } from '../pq/index.mjs';
 import { an } from './runs.mjs';
@@ -71,8 +71,13 @@ export class Brain {
   *walk(x, y, near = 8, most = 90) {
     const w = this.bot.walker;
     if (!w.goTo(x, y, near)) return false;
-    let t = 0, dt = 1 / 30;
-    while (w.state === 'walking' && t < most) { dt = yield w.tick(dt); t += dt; }
+    let t = 0, dt = 1 / 30, paused = this.pausedAt || 0;
+    for (;;) {
+      while (w.state === 'walking' && t < most) { dt = yield w.tick(dt); t += dt; }
+      // (stopped on the way to talk with someone: on again once the talk is over)
+      if (w.state !== 'arrived' && t < most && (this.pausedAt || 0) > paused && this.bot.walker === w) { paused = this.pausedAt; if (w.goTo(x, y, near)) continue; }
+      break;
+    }
     if (w.state === 'walking') w.stop();
     return w.state === 'arrived';
   }
@@ -516,8 +521,10 @@ export class Brain {
       // that is over)
       if (base !== 'helper' && !(d.lookingFor && Date.now() < d.lookingFor.until)) return next('back from the party');
     } else {
-      if (base === 'merchant' && value >= 100000) return to('merchant', 0, 'back to the market with things to sell');
-      if (value >= 150000 && chance(0.5)) return to('merchant', rand(20, 40), 'a bag of things worth selling: off to the Free Market');
+      // (to the market with things to sell: not straight back after leaving it, and not while it is as full as it gets)
+      const back = Date.now() - (d.leftMarket || 0) > 30 * 60000 && !marketFull(bot);
+      if (back && base === 'merchant' && value >= 100000) return to('merchant', 0, 'back to the market with things to sell');
+      if (back && value >= 150000 && chance(0.5)) return to('merchant', rand(20, 40), 'a bag of things worth selling: off to the Free Market');
     }
     // a party quest of its level short of people looking for a party at its NPC: off to look for one there now and
     // then, whatever it is doing (runs.pqWanted: not every bot at once, not one that looked or ran one lately)
@@ -600,6 +607,7 @@ export class Brain {
   *talking() {
     const bot = this.bot;
     bot.walker?.stop();
+    this.pausedAt = Date.now();
     let withId = null, quiet = 0, patience = rand(12, 20);
     while (quiet < patience) {
       const lines = this.chatQueue.splice(0);
@@ -798,8 +806,11 @@ export class Brain {
  * odd thing when someone is there to hear it, and goes a bit quiet ("afk") once in a while.
  */
 export class TownBrain extends Brain {
-  /** About town it stops for anyone who walks up and talks, unless it is going somewhere or following someone. */
-  stopsToTalk() { return !this.keepPlan && !this.following && !this.body?.dead; }
+  /**
+   * About town it stops for anyone who walks up and talks, on its way somewhere too (it goes on after), unless it is
+   * following someone, aboard a ship or on a party quest's maps.
+   */
+  stopsToTalk() { const m = this.map?.id; return !!m && !this.following && !this.body?.dead && !this.voyaging && !AFLOAT.has(m) && !pqFor(m); }
 
   *main() {
     const bot = this.bot;

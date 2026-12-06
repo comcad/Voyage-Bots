@@ -16,6 +16,17 @@ export function stintFor(role) {
   return a + Math.random() * (b - a);
 }
 
+/**
+ * The share of the bots in the game the Free Market fills up to: crowded, but not everyone. Past it, no more take up
+ * trading there until some have left (nobody is sent out).
+ */
+const MARKET_SHARE = 0.45;
+/** Whether the Free Market is as full as it gets (as this one's thread sees it: the threads mix alike). */
+export function marketFull(bot) {
+  const all = [...(bot.service?.bots?.values?.() || [])].filter((b) => b.state === 'online');
+  return all.length >= 8 && all.filter((b) => b.def.role === 'merchant').length > all.length * MARKET_SHARE;
+}
+
 /** Why it takes up a role, for its log. */
 export const WHY = {
   grinder: 'out to hunt for a while',
@@ -33,8 +44,9 @@ export function nextRole(bot) {
   const w = {
     grinder: 3 + (meso < 20000 ? 2 : 0),
     townsperson: 2,
-    // (the market with something to sell, or mesos to buy with; one with neither would only turn round again)
-    merchant: value >= 50000 ? 4 : value >= 15000 ? 1.5 : base === 'merchant' && meso >= 50000 ? 1 : 0,
+    // (the market with something to sell, or mesos to buy with; one with neither would only turn round again; not
+    // while it is as full as it gets)
+    merchant: marketFull(bot) ? 0 : value >= 50000 ? 4 : value >= 15000 ? 1.5 : base === 'merchant' && meso >= 50000 ? 1 : 0,
     helper: base === 'helper' ? 2 : 0,
   };
   if (w[base]) w[base] *= 2;

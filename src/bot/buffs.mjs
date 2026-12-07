@@ -90,6 +90,16 @@ export class Buffs {
   cleared() { this.until.clear(); this.pending = null; }
   /** The server gave a buff: the cast it was waiting on took. */
   given() { this.pending = null; }
+  /**
+   * The server took a buff off. One of its own running out about now is that; anything else, out on its own, is
+   * something that stripped it (a monster's dispel takes them all), so all are seen to again. In a party the others'
+   * buffs on it come and go too, and it goes by its own count.
+   */
+  gone() {
+    const now = Date.now();
+    for (const until of this.until.values()) if (Math.abs(until - now) < 5000) return;
+    if (!this.bot.party) this.until.clear();
+  }
   on(id) { return (this.until.get(id) || 0) > Date.now(); }
   /** What a booster that is on adds to the attack's speed (its skill's x, -2: two steps quicker), else 0. */
   boost() {

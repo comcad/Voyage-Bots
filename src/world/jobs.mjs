@@ -172,7 +172,21 @@ export function apTarget(bot) {
 
 // ---------------------------------------------------------------- SP
 const books = new Map();
-/** A skill book's skills: id -> { max, req: {id: level}, attack, passive, buff }. */
+/**
+ * The weapons a warrior's skill goes with (weapon types), where its name says so - "Sword Mastery", "Final Attack :
+ * Axe", "Flame Charge: BW" - or its data names one; null for a skill that goes with any. A warrior's book is split in
+ * two this way, and a player takes the half for the weapon they hold.
+ */
+const WEAPON_WORDS = [[/\bSword\b/i, [130, 140]], [/\bAxe\b/i, [131, 141]], [/\bBW\b/, [132, 142]], [/\bSpear\b/i, [143]], [/\bPole ?Arm\b/i, [144]]];
+function weaponsFor(book, id, node) {
+  if (Math.floor(book / 100) !== 1) return null;
+  const cat = Number(node.weapon) || 0;
+  if (cat) return [100 + cat];
+  const name = skillName(id) || '';
+  for (const [re, types] of WEAPON_WORDS) if (re.test(name)) return types;
+  return null;
+}
+/** A skill book's skills: id -> { max, req: {id: level}, attack, passive, buff, weapons }. */
 export function skillBook(book) {
   if (books.has(book)) return books.get(book);
   const node = readAsset(`Skill/${String(book).padStart(3, '0')}.img.json`)?.skill || {};
@@ -184,7 +198,8 @@ export function skillBook(book) {
     const attack = !!(Number(l1.damage) || Number(l1.mad));
     const buff = !!Number(l1.time);
     out.set(id, { id, max: Object.keys(v.level).length, req: Object.fromEntries(Object.entries(v.req || {}).map(([a, b]) => [Number(a), Number(b)])),
-      attack, buff, passive: !attack && !buff && !Number(l1.mpCon), invisible: !!Number(v.invisible), master: Number(v.masterLevel) || 0 });
+      attack, buff, passive: !attack && !buff && !Number(l1.mpCon), invisible: !!Number(v.invisible), master: Number(v.masterLevel) || 0,
+      weapons: weaponsFor(book, id, v) });
   }
   books.set(book, out);
   return out;
@@ -213,9 +228,10 @@ const FIRST_PLANS = {
  * the book, then what helps without casting, then its other attacks, then the buffs, each with what it asks for
  * first. [[id, level], ...].
  */
-export function bookPlan(book, attacks = [], masters = {}, buffs = []) {
+export function bookPlan(book, attacks = [], masters = {}, buffs = [], weapon = 0) {
   const sk = skillBook(book), plan = [];
-  const usable = (s) => !s.invisible && (book % 10 !== 2 || (masters[s.id] || 0) > 0);
+  // (not one for a weapon it doesn't hold: a sword's fighter leaves Axe Mastery be)
+  const usable = (s) => !s.invisible && (book % 10 !== 2 || (masters[s.id] || 0) > 0) && (!weapon || !s.weapons || s.weapons.includes(weapon));
   const top = (s) => (book % 10 === 2 ? Math.min(s.max, masters[s.id] || 0) : s.max);
   const add = (id, lv, seen = new Set()) => {
     const s = sk.get(id);
@@ -239,14 +255,14 @@ export function bookPlan(book, attacks = [], masters = {}, buffs = []) {
   return plan;
 }
 /** Its whole SP order for its job now: its own book's, then the earlier books' (the first job's from FIRST_PLANS). */
-export function spPlan(job, want, attacks = [], masters = {}, buffs = []) {
+export function spPlan(job, want, attacks = [], masters = {}, buffs = [], weapon = 0) {
   const out = [];
   for (const book of jobBooks(job)) {
     if (book % 100 === 0) {
       const key = FIRST_PLANS[book] ? book : (want?.branch && FIRST_PLANS[want.branch]) ? want.branch : FIRST_PLANS[book + 10] ? book + 10 : null;
       if (key) { out.push(...FIRST_PLANS[key]); continue; }
     }
-    out.push(...bookPlan(book, attacks, masters, buffs));
+    out.push(...bookPlan(book, attacks, masters, buffs, weapon));
   }
   return out;
 }
@@ -255,7 +271,8 @@ export function spTarget(bot, attacks = [], buffs = []) {
   const s = bot.stats || {}, job = s.job || 0;
   if (!(s.sp > 0) || !job) return null;
   const have = bot.skills || {};
-  for (const [id, lv] of spPlan(job, bot.def?.wantJob, attacks, bot.masters || {}, buffs)) {
+  const worn = bot.inventory?.equipped?.[-11], weapon = worn ? Math.floor(worn.id / 10000) : 0;
+  for (const [id, lv] of spPlan(job, bot.def?.wantJob, attacks, bot.masters || {}, buffs, weapon)) {
     if ((have[id] || 0) >= lv) continue;
     const book = Math.floor(id / 10000), info = skillBook(book).get(id);
     if (!info) continue;

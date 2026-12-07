@@ -261,6 +261,7 @@ export class ChannelSession {
       else { this.emit('shopBox', { owner, oid: 0 }); this.emit('gameBox', { owner, oid: 0 }); }
     });
     on(S.GIVE_BUFF, () => this.emit('buffGiven'));
+    on(S.CANCEL_BUFF, () => this.emit('buffGone'));
     on(S.DAMAGE_PLAYER, (r) => { const id = r.int(), from = r.byte(), damage = r.int(); this.emit('playerDamaged', { id, from, damage }); });
     // social
     on(S.WHISPER, (r) => { const flag = r.ubyte(); if (flag === 0x12) this.emit('whisper', { from: r.string(), channel: r.ubyte(), gm: r.bool(), text: r.string() }); });

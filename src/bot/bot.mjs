@@ -363,6 +363,7 @@ export class Bot {
     this.snapTimer = setTimeout(() => { this.snapTimer = null; if (this.inventory) this.memory.snapshot(); }, 3000);
   }
   on_buffGiven() { this.buffs.given(); }
+  on_buffGone() { this.buffs.gone(); }
   /** The server's answer to sitting on a map seat (its id) or standing up (-1), as the client takes it. */
   on_cancelChair(seat) {
     const b = this.body;

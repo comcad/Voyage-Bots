@@ -11,6 +11,7 @@ import { setChatHook } from './bot/chat.mjs';
 import { jobName } from './bot/looks.mjs';
 import { mapName } from './world/maps.mjs';
 import { fit, voiceWords } from './bot/voice.mjs';
+import { gameSet } from './bot/minigame.mjs';
 
 export const PROVIDERS = {
   anthropic: { name: 'Claude API', url: '', model: 'claude-opus-5-5', key: true },
@@ -34,7 +35,7 @@ const ROLE_WORDS = {
   helper: 'You are looking for a party to do party quests (Kerning, Ludibrium, Orbis) and gladly join whoever asks you to party.',
   grinder: 'You are busy training to level up; you chat while you train.',
   merchant: 'You hang out in the Free Market buying and selling: you call out what you sell and want (S>item / B>item), haggle a little, and trade through the trade window when the price is right.',
-  hangout: 'You are taking it easy in Henesys and Henesys Market: chilling with people, sitting around, chatting, and playing Omok and Match Cards with anyone up for a game.',
+  hangout: 'You are taking it easy in Henesys and Henesys Market: hanging out, sitting around and chatting with whoever is about.',
 };
 
 /** A steady series of numbers from a bot's name: its made-up life outside the game stays the same from day to day. */
@@ -73,12 +74,29 @@ const GAME_TOPICS = ['a drop you got, or one you keep not getting', 'how levelin
   'which class is the most fun', 'a quest that is annoying you', 'how crowded the training spots are', 'what you would buy with a million mesos', 'a funny thing you saw someone do'];
 const LIFE_TOPICS = ['what you ate today', 'music you have been listening to', 'a show or movie you are watching', 'your plans for the weekend', 'the weather where you are', 'being tired',
   'how school or work went today', 'another game you play', 'how late it is where you are'];
+const GAME_TALK = /omok|match ?cards?|mini ?games?/i;
+/**
+ * Mini games in a chat: players seldom talk about them, so the model leaves them be unless asked to one, or the thing
+ * it could bring up is a game it played; now and then one who came to hang out and carries a set asks someone over to
+ * a game when it walks up to them (a chat of two, where a yes is carried out).
+ */
+function gameWords(bot, ctx, topic) {
+  if (bot.table || GAME_TALK.test(topic)) return '';
+  const set = gameSet(bot);
+  if (set && ctx.opener && !ctx.talkOnly && !ctx.limited && bot.def.role === 'hangout' && Math.random() < 0.15) {
+    return `You have ${set === 'omok' ? 'an Omok set' : 'Match Cards'} on you: you could ask them to a game.`;
+  }
+  return 'Players seldom talk about Omok or Match Cards: don\'t bring them up yourself, only answer if someone asks you to a game.';
+}
+
 /**
  * Something a bot could bring up in a chat, so chats wander as players' do: what happened to it in the game lately
  * (its own memory), the game in general, or its life outside the game.
  */
 function topicFor(bot) {
-  const r = Math.random(), did = bot.memory?.did?.slice(-12) || [];
+  const r = Math.random(), all = bot.memory?.did?.slice(-12) || [];
+  // (a game of Omok or Match Cards it played comes up now and then, not every time it has played one)
+  const did = Math.random() < 0.2 ? all : all.filter((d) => !GAME_TALK.test(d.text));
   if (r < 0.4 && did.length) return `something that happened to you in the game lately: ${pickOf(did).text}`;
   if (r < 0.7) return pickOf(GAME_TOPICS);
   const l = lifeOf(bot), own = [`that you ${l.lately}`, `that you ${l.hobby}`, l.pet ? `your ${l.pet.replace(/^(a|an|two) /, '')}` : 'what you ate today', `how much you love ${l.food}`];
@@ -205,6 +223,7 @@ export class Llm {
     const never = (this.service.settings.keepOut || []).map((id) => mapName(id)).filter(Boolean);
     const peer = [ctx.peer ? `${ctx.name} is a level ${ctx.peer.level} ${ctx.peer.job}.` : '', bot.memory?.about(ctx.name) || '',
       bot.friends?.is(ctx.name) ? `${ctx.name} is a friend of yours: you are glad to see them, and often train together.` : ''].filter(Boolean).join(' ');
+    const topic = ctx.peer || ctx.group?.length || ctx.opener ? topicFor(bot) : '';
     const prompt = [
       history ? `Recent chat around you (yours included):\n${history}\n` : '',
       said,
@@ -219,9 +238,10 @@ export class Llm {
       ctx.limited ? 'You can agree to train or party together ("train" or "party"). For anything else they ask (a trade, a game, going somewhere else) say maybe later and keep "do" as "nothing".' : '',
       ctx.group?.length ? `You are standing in a knot of players with ${ctx.group.join(' and ')}, all chatting together: say one short line to the group, answering what was just said or bringing up something of your own; you don't have to answer every line.` : '',
       // (chats between players wander: something to bring up, and no greeting or saying the same again)
-      ctx.peer || ctx.group?.length || ctx.opener ? `Something you could bring up if the chat needs something new: ${topicFor(bot)}.` : '',
+      topic ? `Something you could bring up if the chat needs something new: ${topic}.` : '',
+      gameWords(bot, ctx, topic),
       'Don\'t greet again once you have (no "hey" or "lol hey" after the first line), don\'t repeat words or phrases from the chat above or from your own lines (like "just chillin"), and don\'t only agree: add something new (a little story, an opinion, news, or a question). Changing the subject is fine.',
-      ctx.talkOnly ? 'You are chatting where you stand (not setting off anywhere or trading just now, so "do" stays "nothing"; if they ask you along or to trade, say maybe later). Talk about anything, not about chilling.' : '',
+      ctx.talkOnly ? 'You are chatting where you stand (not setting off anywhere, trading or playing a game just now, so "do" stays "nothing"; if they ask you along, to a game or to trade, say maybe later). Talk about anything, not about chilling.' : '',
       ctx.peer ? '"end": true when the chat is over (you said bye, or there is nothing more to say); a chat between players is a few lines, not long. Say yes or no to what they ask as you really would: you may be busy, or not feel like it.' : '',
     ].filter((l, i) => l || i === 3).join('\n');
     try {

@@ -27,6 +27,8 @@ export const OMOK_SETS = [
 ];
 const ALL_OMOK = Array.from({ length: 12 }, (_, i) => 4080000 + i);
 const PIECES = [4030000, 4030001, 4030010, 4030011];
+/** The game set a bot carries, as players call it: 'match cards', 'omok' or null. */
+export const gameSet = (bot) => (bot.count?.(MATCH_CARDS) > 0 ? 'match cards' : ALL_OMOK.some((id) => bot.count?.(id) > 0) ? 'omok' : null);
 export const CASEY = 1012008, GAME_PARK = 100000203;
 /** Where hangers-out spend their time: Henesys and Henesys Market. */
 export const HANGOUTS = [100000000, 100000100];

@@ -48,7 +48,7 @@ export const WHY = {
   townsperson: 'time to hang around town for a while',
   merchant: 'off to the Free Market to trade for a while',
   helper: 'about town to help with party quests for a while',
-  hangout: 'off to Henesys to hang out and play mini games for a while',
+  hangout: 'off to Henesys to hang out for a while',
 };
 
 /**

@@ -16,7 +16,7 @@ import { mapName, getMap } from '../world/maps.mjs';
 import { findPlace } from '../world/places.mjs';
 import { sellable, wanted, priceWords, good, isFm } from './market.mjs';
 import { pqFor } from '../pq/index.mjs';
-import { HANGOUTS, MATCH_CARDS } from './minigame.mjs';
+import { HANGOUTS, gameSet } from './minigame.mjs';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
@@ -74,7 +74,7 @@ const YES_GAME = ['sure', 'ok :)', 'ya sure', 'k', 'sure why not', 'yes lets go'
 const NO_GAME = ['nah im good', 'maybe later', 'not rn', 'im ok ty'];
 const OK_GAME = ['k opening a room', 'ok sec', 'k making a room', 'kk'];
 /** A bot's game set, as the chat sees it: 'omok', 'match cards' or null. */
-const setOf = (bot) => (bot.count?.(MATCH_CARDS) > 0 ? 'match cards' : [...Array(12).keys()].some((i) => bot.count?.(4080000 + i) > 0) ? 'omok' : null);
+const setOf = gameSet;
 /** Hangers-out chat more: a few minutes between chats, not ten or more; and so does anyone where they hang out. */
 const restFor = (bot) => (bot.def.role === 'hangout' ? rand(2, 5) : HANGOUTS.includes(bot.map?.id) ? rand(4, 9) : rand(...BOT_REST)) * 60000;
 /** How long before the same two chat again: friends sooner. */

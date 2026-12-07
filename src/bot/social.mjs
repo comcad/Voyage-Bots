@@ -39,6 +39,16 @@ const SMALL_TALK = [
   [['a', ['so laggy today lol', 'this bgm never gets old', '{map} is busy today', 'anyone else bored lol']], ['b', ['ikr', 'lol ya', 'true', 'same']], ['a', ['lol', ':P', 'xD']]],
   [['a', ['hey {b}', 'hi', 'yo']], ['b', ['hey', 'hi :)', 'sup']], ['a', ['wyd', 'what u up to', 'u busy?']], ['b', ['just chilling', 'bout to train', 'nothing much', 'waiting for a party']], ['a', ['same lol', 'nice', 'k cya around']], ['b', ['cya', 'later', ':)']]],
 ];
+/** A knot of three or four with the model off: what whoever's turn it is says, turn by turn (the last for the rest). */
+const GROUP_TALK = [
+  ['hi guys', 'hey all', 'sup everyone', 'yo', 'heya', 'hi hi'],
+  ['hey', 'hi', 'yo', 'sup', 'heya :)', 'hii'],
+  ['hey', 'hi :)', 'whats up', 'sup', 'o/'],
+  ['what lvl is everyone', 'anyone training later?', 'so bored lol', '{map} is busy today', 'anyone doing pq today?', 'what r u guys up to'],
+  ['{lv} here', 'im {lv}', 'maybe later', 'lol same', 'nothing much', 'just chilling'],
+  ['nice', 'lol', 'same', 'cool', 'ya', ':)', 'ikr'],
+  ['k cya', 'gl all', 'later', 'lol', ':P', 'cya around'],
+];
 const ASK_PARTY = ['wanna party up and train?', 'u wanna train together?', 'wanna duo for a bit?', 'lf someone to train with, u down?'];
 const YES_PARTY = ['sure', 'ok lets go', 'ya sure', 'sure why not', 'k'];
 const NO_PARTY = ['nah im good', 'maybe later', 'sorry going afk soon', 'im ok solo ty'];
@@ -107,12 +117,22 @@ export class SocialBoard {
     const near = [...this.service.bots.values()].filter((o) => o !== bot && o.map?.id === bot.map.id && o.channel === bot.channel && this.free(o)
       && now > (this.pairRest.get(pairKey(bot, o)) || 0)
       && ((dx(o) < NEAR_X && Math.abs(o.body.y - bot.body.y) < NEAR_Y) || (pal(o) && !bot.body.seat && dx(o) < FRIEND_X)));
-    if (near.length) { const pals = near.filter(pal); this.start(bot, pals.length && chance(0.75) ? pick(pals) : pick(near)); return true; }
+    // (where people gather it is a knot of three or four now and then, not only two)
+    const size = this.groupSize(bot);
+    if (near.length) {
+      const pals = near.filter(pal), b = pals.length && chance(0.75) ? pick(pals) : pick(near);
+      if (size > 2) {
+        const more = [...this.service.bots.values()].filter((o) => o !== bot && o !== b && o.map?.id === bot.map.id && o.channel === bot.channel && this.free(o)
+          && Math.abs(o.body.x - b.body.x) < NEAR_X * 0.75 && Math.abs(o.body.y - b.body.y) < NEAR_Y).slice(0, size - 2);
+        this.startGroup(bot, [b, ...more], size).catch((e) => this.service.log?.(`bot chat: ${e.message}`, 'warn'));
+      } else this.start(bot, b);
+      return true;
+    }
     // (nobody of its own thread near and free: one of another thread's, found by the main thread, which sees them all;
     // looked for now and then, and the chat starts when the answer comes)
     if (this.service.hub?.chatPartners && now > (this.remoteLook.get(bot.id) || 0)) {
       this.remoteLook.set(bot.id, now + rand(15, 30) * 1000);
-      this.startRemote(bot).catch((e) => this.service.log?.(`bot chat: ${e.message}`, 'warn'));
+      (size > 2 ? this.startGroup(bot, [], size) : this.startRemote(bot)).catch((e) => this.service.log?.(`bot chat: ${e.message}`, 'warn'));
     }
     return false;
   }
@@ -123,6 +143,82 @@ export class SocialBoard {
     for (const o of this.service.bots.values()) if (o.state === 'online' && o.map?.id === a.map.id && o.channel === a.channel) here++;
     here = Math.max(here, this.service.crowdOn?.(a.map.id, a.channel) || 0);
     this.mapRest.set(`${a.channel}:${a.map.id}`, now + (here >= 8 ? rand(8, 25) * 1000 : rand(...MAP_REST) * 60000));
+  }
+
+  /** How many a chat it starts is for: two mostly; three or four where people gather (Henesys, its market, the Free Market). */
+  groupSize(bot) {
+    const busyPlace = HANGOUTS.includes(bot.map?.id) || isFm(bot.map?.id);
+    if (!chance(busyPlace ? 0.45 : 0.2)) return 2;
+    return chance(0.35) ? 4 : 3;
+  }
+
+  /**
+   * A chat of three or four standing together, as a knot of players in town talks: one walks up and starts, then the
+   * others come in turn about, the quieter ones sooner, a few lines in all. Talk only (nothing is agreed in a crowd).
+   * Those of this thread speak here; another thread's are asked of it line by line, as in a chat of two. With too few
+   * about for a knot it is a chat of two all the same.
+   */
+  async startGroup(a, locals, size) {
+    const hub = this.service.hub, llm = this.service.llm;
+    const members = [{ bot: a }, ...locals.map((bot) => ({ bot }))];
+    for (const m of members) this.busy.add(m.bot.id);
+    const convo = { done: false, cut: false };
+    let began = false;
+    try {
+      // (others standing near that belong to other threads, asked in)
+      if (members.length < size && hub?.chatPartners) {
+        const now = Date.now();
+        const near = (await hub.chatPartners(a)).filter((o) => !o.far && a.others?.has(o.charId) && now > (this.pairRest.get(pairKey(a, o)) || 0));
+        for (const o of near) {
+          if (members.length >= size) break;
+          if ((await hub.remote(o.id, 'open', { id: a.id, name: a.name, charId: a.charId }))?.ok) members.push({ remote: o, bot: stubOf(a, o) });
+        }
+      }
+      if (members.length < 2 || !this.free(a, true)) return;
+      began = true;
+      const now = Date.now(), names = members.map((m) => m.bot.name), first = members[1].bot;
+      this.restMap(a, now);
+      for (const m of members.slice(1)) this.pairRest.set(pairKey(a, m.bot), now + pairWait(a, m.bot.name));
+      a.brain.holdFor?.(first, convo, true);
+      for (const m of members.slice(1)) if (!m.remote) m.bot.brain.holdFor?.(a, convo, false);
+      a.log(`chatting with ${names.slice(1).join(' and ')}`);
+      if (!(await this.arrive(a, first, convo))) return;
+      const peer = (x) => ({ level: x.stats.level || x.def.level || 1, job: jobName(x.stats.job ?? x.def.job ?? 0) });
+      const on = (m) => !convo.cut && m.bot.state === 'online' && (m.bot === a || this.together(a, m.bot));
+      const model = this.modelOn(), said = new Map(members.map((m) => [m, 0]));
+      const v = { alv: a.stats.level || 1, map: (a.map?.name || 'here').toLowerCase() };
+      let last = null, heard = '';
+      for (let turn = 0, most = Math.round(rand(members.length + 2, members.length * 2 + 2)); turn < most && !convo.cut; turn++) {
+        // (who speaks: the one who walked up first; then one of the others still there, whoever has said least)
+        const there = members.filter(on);
+        if (there.length < 2 || !there.includes(members[0])) break;
+        const m = turn === 0 ? members[0] : there.filter((x) => x !== last).sort((x, y) => said.get(x) - said.get(y) + rand(-0.6, 0.6))[0];
+        const to = last || members[1], group = names.filter((n) => n !== m.bot.name);
+        const scripted = model ? null : fill(pick(GROUP_TALK[Math.min(turn, GROUP_TALK.length - 1)]), { ...v, lv: m.bot.stats.level || 1 });
+        let out = null;
+        if (m.remote) out = await hub.remote(m.remote.id, 'turn', scripted ? { say: scripted } : { from: to.bot.name, heard, peer: peer(to.bot), group, talkOnly: true }, 30000);
+        else if (scripted) { await sleep(typingDelay(scripted) * rand(0.6, 0.9)); if (on(m)) { m.bot.say(scripted); out = { line: scripted }; } }
+        else {
+          const asked = Date.now();
+          out = await llm.reply(m.bot, { name: to.bot.name, text: heard, near: true, opener: turn === 0, share: 0.5, talkOnly: true, group, peer: peer(to.bot) });
+          if (out?.line) { await sleep(Math.max(400, typingDelay(out.line) * rand(0.5, 0.8) - (Date.now() - asked))); if (on(m)) m.bot.say(out.line); else out = null; }
+        }
+        if (!out?.line) { if (turn === 0) break; said.set(m, said.get(m) + 1); continue; }
+        said.set(m, said.get(m) + 1); last = m; heard = out.line;
+        // (not ended by the first to say so: a knot of people goes on a little)
+        if (out.end && turn >= members.length) break;
+      }
+      await sleep(rand(1200, 2500));
+    } finally {
+      convo.done = true;
+      for (const m of members) {
+        if (m.remote) { hub.remote(m.remote.id, 'close', {}); continue; }
+        this.busy.delete(m.bot.id);
+        if (!began) continue;
+        this.botRest.set(m.bot.id, Date.now() + restFor(m.bot));
+        for (const o of members) if (o !== m) m.bot.memory?.met(o.bot.name, 'chatted');
+      }
+    }
   }
 
   /** The one who walks over, there (or as near as it gets in half a minute): the chat waits for that. */
@@ -272,7 +368,7 @@ export class SocialBoard {
     if (line) await sleep(typingDelay(line) * rand(0.6, 0.9));
     else {
       const asked = Date.now();
-      const out = await this.service.llm.reply(b, { name: x.from, text: x.heard || '', near: true, share: 0.5, limited: true, peer: x.peer });
+      const out = await this.service.llm.reply(b, { name: x.from, text: x.heard || '', near: true, share: 0.5, limited: !x.talkOnly, talkOnly: !!x.talkOnly, group: x.group, peer: x.peer });
       if (!out?.line) return null;
       line = out.line; end = !!out.end;
       convo.said = { do: out.do, place: out.place };

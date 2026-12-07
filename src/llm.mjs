@@ -164,6 +164,7 @@ export class Llm {
       '"place": the map named for "go" or "train", as they called it ("ellinia", "ant tunnel"), else "".',
       `You are level ${level}: turn down hunting spots far too strong or too weak for you.${level < 10 ? ' Under level 10 you cannot be in a party yet (the game won\'t let you), so say so if asked.' : ''}${never.length ? ` You never go to ${never.join(', ')}, nor anywhere you can only get to through it.` : ''}`,
       ctx.limited ? 'You can agree to train or party together ("train" or "party"). For anything else they ask (a trade, a game, going somewhere else) say maybe later and keep "do" as "nothing".' : '',
+      ctx.group?.length ? `You are standing in a knot of players with ${ctx.group.join(' and ')}, all chatting together: say one short line to the group, on what was just said or something of your own; you don't have to answer every line.` : '',
       ctx.talkOnly ? 'This is small talk where you stand: you are not going anywhere or trading just now, so "do" stays "nothing"; if they ask you along or to trade, say maybe later.' : '',
       ctx.peer ? '"end": true when the chat is over (you said bye, or there is nothing more to say); a chat between players is a few lines, not long. Say yes or no to what they ask as you really would: you may be busy, or not feel like it.' : '',
     ].filter((l, i) => l || i === 3).join('\n');

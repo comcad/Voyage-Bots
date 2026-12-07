@@ -11,10 +11,13 @@ import { keeps as marketKeeps, noteSold, isFm, purse } from './market.mjs';
 import { isTownScroll, scrollTown } from '../world/scrolls.mjs';
 import { priceOf } from '../world/prices.mjs';
 import { pqFor } from '../pq/index.mjs';
+import { SHIPS } from '../world/ships.mjs';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 /** Kinds of item never dropped as junk: return scrolls, scrolls, skill and mastery books. */
 const NEVER_JUNK = new Set([203, 204, 228, 229]);
+/** Tickets for the ships and trains: worth their fare to the one carrying them, whatever a store gives for one. */
+const TICKETS = new Set(SHIPS.map((s) => s.ticket));
 
 /** Each town's store: the map it is on and its keeper. */
 export const STORES = {
@@ -104,7 +107,7 @@ export const Shopping = (Base) => class extends Base {
         // (scrolls and skill books are worth something to someone, whatever a store gives for them; anything else is
         // worth what a store gives or what players pay for it, whichever is more)
         const info = itemInfo(id), pr = priceOf(id), each = Math.max(info.price || 0, pr.known ? pr.each : 0);
-        if (info.cash || info.quest || NEVER_JUNK.has(Math.floor(id / 10000))) continue;
+        if (info.cash || info.quest || NEVER_JUNK.has(Math.floor(id / 10000)) || TICKETS.has(id)) continue;
         let over = list.reduce((n, s) => n + s.qty, 0) - (keep.get(id) || 0);
         for (const s of list.sort((a, b) => a.qty - b.qty)) {
           const qty = Math.min(s.qty, over);

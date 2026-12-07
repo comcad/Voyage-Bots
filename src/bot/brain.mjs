@@ -918,6 +918,8 @@ export class Brain {
     if (now - (this.talkedTo.get(from) || 0) < 1500) return;
     this.talkedTo.set(from, now);
     // (with a language model its answer says what it agrees to; without one the role's own requests come first)
+    // (a person's line about guilds: joining its guild, it joining theirs, which it is in - its guild answers that)
+    if (!fromBot && bot.guildMind?.asked(from, text, kind)) return;
     const model = !!bot.service?.llm?.cfg?.enabled;
     if (!model && await this.request(from, text, kind)) return;
     if (kind === 'map' && !fromBot && this.stopsToTalk()) {

@@ -18,6 +18,7 @@ import { Memory } from './memory.mjs';
 import { Wardrobe } from './gear.mjs';
 import { Growth } from './growth.mjs';
 import { Friends } from './friends.mjs';
+import { GuildMind } from './guilds.mjs';
 import { classOf } from './looks.mjs';
 import { bossById, bossesOn } from '../world/bosses.mjs';
 import { inFm } from '../world/route.mjs';
@@ -42,6 +43,7 @@ export class Bot {
     this.wardrobe = new Wardrobe(this); // putting on better gear as it gets it
     this.growth = new Growth(this);     // its AP and SP spent as they come
     this.friends = new Friends(this);   // who it counts as a friend, and its buddy list
+    this.guildMind = new GuildMind(this);   // its guild, and what it does about guilds (guilds.mjs)
     this.merchants = new Map();  // the hired merchants on the map: object id -> { owner, name, title, x, y }
     this.nx = null;              // NX: { credit, points, prepaid }, when last asked
     this.mobs = new MobField(this);   // the monsters on the map (some controlled by this bot)
@@ -141,6 +143,7 @@ export class Bot {
   /** Logs out the way a player does: closing the game (the server saves and logs the character out). */
   stop(why = 'logged out') {
     if (this.state === 'offline') return;
+    this.guildMind?.stop();
     if (this.inventory) { this.def.potions = this.combat.potionCount(); this.def.ammo = this.combat.ammoCount(); }
     // what it was doing and the chat around it, kept for when it logs back in: a task's time left doesn't run out while
     // it is away (the server keeps the map it was on)
@@ -177,6 +180,7 @@ export class Bot {
       setTimeout(() => { if (this.inventory) this.memory.snapshot(); }, 0);
       this.wardrobe.soon(8000 + Math.random() * 8000);
       this.growth.soon(10000 + Math.random() * 8000);
+      this.guildMind.start();
     }
     this.channel = e.channel;
     this.fieldChanged(e);
@@ -237,6 +241,8 @@ export class Bot {
 
   // ------------------------------------------------------------------ what the server tells us
   event(name, a) {
+    // (a guild's founding, whispered between bots, is the guild's business, not chat to answer)
+    if (name === 'whisper' && this.guildMind?.whisper(a[0])) return;
     const fn = this['on_' + name];
     if (fn) { try { fn.apply(this, a); } catch (e) { this.log(`event ${name} failed: ${e.message}`, 'error'); } }
     this.brain?.event?.(name, a);
@@ -283,7 +289,7 @@ export class Bot {
   }
   on_disconnected() { if (this.state !== 'offline') { this.ch = null; this.stop('the server closed the connection'); } }
   on_changeChannel(addr) { this.pendingChannel?.(addr); }
-  on_spawnPlayer(p) { this.others.set(p.id, { id: p.id, name: p.name, level: p.level, job: p.job, x: p.x, y: p.y, fh: p.fh, bot: this.service?.isBot?.(p.id) ?? false, seen: Date.now(), since: Date.now(), shop: p.shop || null, game: p.game ? { ...p.game, since: Date.now() } : null }); }
+  on_spawnPlayer(p) { this.others.set(p.id, { id: p.id, name: p.name, level: p.level, job: p.job, x: p.x, y: p.y, fh: p.fh, bot: this.service?.isBot?.(p.id) ?? false, seen: Date.now(), since: Date.now(), guild: p.guild || '', shop: p.shop || null, game: p.game ? { ...p.game, since: Date.now() } : null }); }
   /** A game room's box over someone on the map: put up, changed (someone sat down, a game on) or taken down. */
   on_gameBox(b) {
     const o = this.others.get(b.owner);
@@ -308,6 +314,10 @@ export class Bot {
   }
   /** A personal shop put up or taken down over someone on the map. */
   on_shopBox(b) { const o = this.others.get(b.owner); if (o) o.shop = b.oid ? { oid: b.oid, title: b.title } : null; }
+  /** Its guild's news (guilds.mjs), someone's guild name changed, a line in guild chat. */
+  on_guild(e) { this.guildMind.on(e); }
+  on_guildName(e) { const o = this.others.get(e.id); if (o) o.guild = e.name; }
+  on_groupChat(m) { if (m?.mode === 2) this.guildMind.chat(m); }
   on_removePlayer(id) { this.others.delete(id); }
   on_movePlayer(id, moves) {
     const o = this.others.get(id);

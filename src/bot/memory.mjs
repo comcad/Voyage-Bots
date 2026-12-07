@@ -92,6 +92,8 @@ export class Memory {
       for (const n of names.slice(0, names.length - PEOPLE)) delete this.people[n];
     }
     this.touch();
+    // (enough of that makes a friend)
+    this.bot.friends?.met(k, how);
   }
   /** What it remembers of someone, in words, or ''. */
   about(name) {

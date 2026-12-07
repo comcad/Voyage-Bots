@@ -17,6 +17,7 @@ import { TradeDesk } from './trade.mjs';
 import { Memory } from './memory.mjs';
 import { Wardrobe } from './gear.mjs';
 import { Growth } from './growth.mjs';
+import { Friends } from './friends.mjs';
 import { classOf } from './looks.mjs';
 import { bossById, bossesOn } from '../world/bosses.mjs';
 import { inFm } from '../world/route.mjs';
@@ -40,6 +41,7 @@ export class Bot {
     this.memory = new Memory(this);     // what it said and did, where it stands, who it knows, the gear it is after
     this.wardrobe = new Wardrobe(this); // putting on better gear as it gets it
     this.growth = new Growth(this);     // its AP and SP spent as they come
+    this.friends = new Friends(this);   // who it counts as a friend, and its buddy list
     this.merchants = new Map();  // the hired merchants on the map: object id -> { owner, name, title, x, y }
     this.nx = null;              // NX: { credit, points, prepaid }, when last asked
     this.mobs = new MobField(this);   // the monsters on the map (some controlled by this bot)
@@ -362,6 +364,8 @@ export class Bot {
     if (this.snapTimer) return;
     this.snapTimer = setTimeout(() => { this.snapTimer = null; if (this.inventory) this.memory.snapshot(); }, 3000);
   }
+  on_buddies(list) { this.friends.listed(list); }
+  on_buddyRequest(q) { this.friends.requested(q); }
   on_buffGiven() { this.buffs.given(); }
   on_buffGone() { this.buffs.gone(); }
   /** The server's answer to sitting on a map seat (its id) or standing up (-1), as the client takes it. */

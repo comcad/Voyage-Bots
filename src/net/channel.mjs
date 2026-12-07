@@ -265,7 +265,40 @@ export class ChannelSession {
     on(S.DAMAGE_PLAYER, (r) => { const id = r.int(), from = r.byte(), damage = r.int(); this.emit('playerDamaged', { id, from, damage }); });
     // social
     on(S.WHISPER, (r) => { const flag = r.ubyte(); if (flag === 0x12) this.emit('whisper', { from: r.string(), channel: r.ubyte(), gm: r.bool(), text: r.string() }); });
+    // the buddy list: the whole list (each a 39-byte record: id, name, whether its request still waits, channel,
+    // group), or a request from someone (who, then their record)
+    const fixed = (r, n) => { const b = r.bytes(n); let s = ''; for (const c of b) { if (!c) break; s += String.fromCharCode(c); } return s; };
+    const buddy = (r) => ({ id: r.int(), name: fixed(r, 13), pending: r.ubyte() === 1, channel: r.int(), group: fixed(r, 17) });
+    on(S.BUDDYLIST, (r) => {
+      const op = r.ubyte();
+      if (op === 7 || op === 10 || op === 0x12) { const list = []; for (let n = r.ubyte(); n > 0 && r.available >= 39; n--) list.push(buddy(r)); this.emit('buddies', list); }
+      else if (op === 9) { const id = r.int(), name = r.string(); this.emit('buddyRequest', { id, name }); }
+    });
     on(S.MULTICHAT, (r) => this.emit('groupChat', { mode: r.ubyte(), name: r.string(), text: r.string() }));
+    // guilds (GUILD_OPERATION's sub-ops): Heracle asking the name, a founding's agreement, an invitation, the guild
+    // itself, someone joining, leaving or expelled, the guild disbanded, a member's level or job, a member on or off;
+    // any other is a bare result code (0x1C the name is taken, 0x24 someone disagreed...)
+    const guildMember = (r) => ({ name: r.padded(13), job: r.int(), level: r.int(), rank: r.int(), online: r.int() === 1 });
+    on(S.GUILD_OPERATION, (r) => {
+      const op = r.ubyte(), e = (kind, d = {}) => this.emit('guild', { kind, ...d });
+      if (op === 0x01) e('askName');
+      else if (op === 0x03) { r.int(); e('agreement', { master: r.string(), name: r.string() }); }
+      else if (op === 0x05) e('invite', { id: r.int(), from: r.string() });
+      else if (op === 0x1A) {
+        if (!r.ubyte()) { e('info', { guild: null }); return; }
+        const g = { id: r.int(), name: r.string(), ranks: [r.string(), r.string(), r.string(), r.string(), r.string()] };
+        const ids = Array.from({ length: r.ubyte() }, () => r.int());
+        g.members = ids.map((id) => { const m = { id, ...guildMember(r) }; r.int(); r.int(); return m; });
+        g.capacity = r.int();
+        e('info', { guild: g });
+      } else if (op === 0x27) { const gid = r.int(), id = r.int(); e('join', { gid, member: { id, ...guildMember(r) } }); }
+      else if (op === 0x2C || op === 0x2F) e(op === 0x2F ? 'expel' : 'leave', { gid: r.int(), id: r.int(), name: r.string() });
+      else if (op === 0x32) e('disband', { gid: r.int() });
+      else if (op === 0x3C) e('levelJob', { gid: r.int(), id: r.int(), level: r.int(), job: r.int() });
+      else if (op === 0x3D) e('online', { gid: r.int(), id: r.int(), online: r.bool() });
+      else e('message', { code: op });
+    });
+    on(S.GUILD_NAME_CHANGED, (r) => this.emit('guildName', { id: r.int(), name: r.string() }));
     on(S.PARTY_OPERATION, (r) => {
       const op = r.ubyte();
       if (op === 8) this.emit('party', { kind: 'created', id: r.int() });
@@ -355,6 +388,11 @@ export class ChannelSession {
   chat(text) { this.send(new Writer(C.GENERAL_CHAT).string(text).byte(0)); }
   whisper(name, text) { this.send(new Writer(C.WHISPER).byte(0x06).string(name).string(text)); }
   /** Party chat (type 1) to the other members. */
+  // guilds: an operation (2 create with the name, 5 invite a name, 6 join (guild id, own id), 7 leave (own id, name)),
+  // a founding's agreement (yes or no, own id), an invitation turned down (0x37 no, 0x36 busy with another)
+  guildOp(op, ...args) { const w = new Writer(C.GUILD_OPERATION).byte(op); for (const a of args) if (typeof a === 'string') w.string(a); else w.int(a); this.send(w); }
+  guildAgree(ok, charId) { this.send(new Writer(C.GUILD_OPERATION).byte(0x1E).int(charId).byte(ok ? 1 : 0)); }
+  guildDeny(from, me, code = 0x37) { this.send(new Writer(C.DENY_GUILD_REQUEST).byte(code).string(from).string(me)); }
   groupChat(type, text, recipients = []) { const w = new Writer(C.MULTI_CHAT).byte(type).byte(recipients.length); for (const id of recipients) w.int(id); this.send(w.string(text)); }
   partyCreate() { this.send(new Writer(C.PARTY_OPERATION).byte(1)); }
   partyLeave() { this.send(new Writer(C.PARTY_OPERATION).byte(2).byte(0)); }
@@ -362,6 +400,10 @@ export class ChannelSession {
   partyInvite(name) { this.send(new Writer(C.PARTY_OPERATION).byte(4).string(name)); }
   partyDeny(inviter, me, why) { this.send(new Writer(C.DENY_PARTY_REQUEST).byte(why).string(inviter).string(me)); }
   faceExpression(n) { this.send(new Writer(C.FACE_EXPRESSION).int(n)); }
+  /** The buddy list: ask someone (by name, into the default group), take a request (by character id), or turn one down / drop a buddy. */
+  buddyAdd(name, group = 'Default Group') { this.send(new Writer(C.BUDDYLIST_MODIFY).byte(1).string(name).string(group)); }
+  buddyAccept(cid) { this.send(new Writer(C.BUDDYLIST_MODIFY).byte(2).int(cid)); }
+  buddyDelete(cid) { this.send(new Writer(C.BUDDYLIST_MODIFY).byte(3).int(cid)); }
   /** A buff or other skill that is no attack, cast: the skill and the level it is at. */
   specialMove(skill, level) { this.send(new Writer(C.SPECIAL_MOVE).int(Date.now() | 0).int(skill).byte(level)); }
   /** A skill for its party (Heal): which members it reaches, a bit each in the party's order, then a short. */

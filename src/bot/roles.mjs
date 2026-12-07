@@ -796,6 +796,12 @@ export class Helper extends Orders(BossFighting(Shopping(Fighting(TownBrain)))) 
           yield* this.restock();
           continue;
         }
+        // (and room in its bag: a full etc tab takes no coupon or pass inside, and there is no store there either)
+        if (want && bot.freeSlots(4) < 2 && Date.now() - (this.pqRoomAt || 0) > 10 * 60000) {
+          this.pqRoomAt = Date.now();
+          yield* this.makeRoom?.(4, 2, an(pqByKey(want.key).info.short));
+          continue;
+        }
         if (want) { yield* this.lookForPq(want); continue; }
         // (out on a map with monsters, as after a boss hunt: back to its town to wait, as it doesn't hunt meanwhile)
         if (this.map.mobSpawns.length && !this.map.town && this.map.returnMap !== this.map.id) {

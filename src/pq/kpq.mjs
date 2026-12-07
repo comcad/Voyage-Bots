@@ -58,7 +58,7 @@ const kpq = {
       bot.log(`Kerning PQ stage ${s}`);
       if (s === 1) {
         // (a pass from each of the others; meanwhile it fights near where it stands: its kills drop coupons too)
-        const ok = yield* collect(brain, PASS, () => membersHere(brain).length - 1, 900, { reach: 500 });
+        const ok = yield* this.leadStage1(brain);
         bot.log(`stage 1: ${bot.count(PASS)} passes${ok ? '' : ' (not all)'}`);
         const p = yield* brain.talkTo(CLOTO, 120);
         if (p) yield* brain.answer(p, 1);
@@ -68,6 +68,7 @@ const kpq = {
         const ok = yield* checks(brain, CLOTO, mapId, { most: 900, done: (text) => /hurry on to the next stage/i.test(text) });
         if (!ok) return { ok: false, reached, why: `stage ${s} not solved` };
       } else {
+        if (bot.count(PASS) === 0 && bot.freeSlots(4) < 1) yield* brain.makeRoom?.(4, 1, 'the passes', [PASS]);
         const ok = yield* collect(brain, PASS, 10, 900, { reach: 500 });
         bot.log(`stage 5: ${bot.count(PASS)} passes${ok ? '' : ' (not all)'}`);
         if (!ok) return { ok: false, reached, why: 'stage 5: not ten passes' };
@@ -98,6 +99,44 @@ const kpq = {
     return { ok: true, reached: 5, why: 'cleared' };
   },
 
+  /**
+   * The leader's stage 1: a pass from each of the others, picked up wherever it lies (dropped at its feet by a bot, or
+   * by a person anywhere about); meanwhile it hunts the stage's monsters as the others do, at a spawn spot of its own,
+   * leaving the coupons to them. (It stood where it came in, fighting only what came within reach of it there: the
+   * monsters are all up the map.) True when it has the passes.
+   */
+  *leadStage1(brain) {
+    const bot = brain.bot, b = brain.body, since = Date.now(), need = () => membersHere(brain).length - 1;
+    let logged = Date.now();
+    brain.noLoot = new Set([COUPON]);
+    try {
+      while (brain.map.id === 103000800 && Date.now() - since < 900000) {
+        if (bot.count(PASS) >= need()) return true;
+        if (bot.count(PASS) === 0 && bot.freeSlots(4) < 1) yield* brain.makeRoom?.(4, 1, 'the passes', [PASS, COUPON]);
+        if (Date.now() - logged > 60000) { logged = Date.now(); bot.log(`stage 1: ${bot.count(PASS)} of ${need()} passes; ${bot.freeSlots(4)} etc slots free`); }
+        // a pass lying about, the nearest first
+        const d = [...bot.drops.values()].filter((x) => x.id === PASS && (x.tried || 0) < 6).sort((x, y) => Math.hypot(x.x - b.x, x.y - b.y) - Math.hypot(y.x - b.x, y.y - b.y))[0];
+        if (d) {
+          const had = bot.count(PASS);
+          if (!(yield* brain.walk(d.x, d.y, 6, 30))) { d.tried = (d.tried || 0) + 1; yield* brain.wait(0.5); continue; }
+          b.flush();
+          yield* brain.wait(rand(0.4, 0.7));
+          bot.combat.pickup(d);
+          for (let t = 0; t < 1.5 && bot.count(PASS) === had; ) t += yield* brain.waitFor(0.25);
+          if (bot.count(PASS) > had) bot.log(`picked up a pass (${bot.count(PASS)} of ${need()})`);
+          continue;
+        }
+        // the monsters meanwhile, a short while at a time: back for a pass soon after one is dropped
+        const spots = brain.campSpots();
+        if (spots.length) {
+          brain.leadSpot ??= Math.floor(Math.random() * Math.min(3, spots.length));
+          if (!(yield* brain.camp(spots[brain.leadSpot % spots.length], 8))) brain.leadSpot++;
+        } else { const m = brain.pickMob(); if (m) { yield* brain.fight(m, 8); yield* brain.loot(300); } else yield* brain.wait(1.5); }
+      }
+      return bot.count(PASS) >= need();
+    } finally { brain.noLoot = null; }
+  },
+
   *run(brain, lead, s) {
     const bot = brain.bot;
     // (on stage 1 the passes come from Cloto and lie on the floor only on their way to the leader: nobody else takes them)
@@ -126,6 +165,7 @@ const kpq = {
   *stage1(brain, lead) {
     const bot = brain.bot;
     let answer = null, passed = bot.count(PASS) > 0;
+    brain.roomTried = false; brain.kpqSaid = Date.now();
     yield* brain.wait(rand(1, 3));
     while (!passed && brain.map.id === 103000800) {
       // Cloto's question (asked again if the first talk got nothing)
@@ -148,6 +188,13 @@ const kpq = {
       const have = bot.count(COUPON);
       if (have < answer) {
         bot.setActivity(`KPQ: coupons ${have}/${answer}`);
+        // (room for them first: a full etc tab takes none)
+        if (have === 0 && bot.freeSlots(4) < 1 && !brain.roomTried) { brain.roomTried = true; yield* brain.makeRoom?.(4, 1, 'the coupons', [COUPON, PASS]); continue; }
+        if (Date.now() - (brain.kpqSaid || 0) > 60000) {
+          brain.kpqSaid = Date.now();
+          const near = [...bot.mobs.values()].filter((m) => Math.abs(m.x - brain.body.x) < 600 && Math.abs(m.y - brain.body.y) < 300).length;
+          bot.log(`stage 1: ${have} of ${answer} coupons; ${bot.freeSlots(4)} etc slots free; ${bot.mobs.size} monsters on the map, ${near} near; HP ${bot.stats.hp}/${bot.stats.maxHp}, ${bot.combat.potionCount()} potions`);
+        }
         if (bot.combat.drops(400).length) { yield* brain.loot(400); continue; }
         // the coupons the others brought it: left where it was, and it may have moved on since
         const gift = this.giftTest(brain);
@@ -277,6 +324,7 @@ const kpq = {
 
   *stage5(brain, lead) {
     const bot = brain.bot, since = Date.now();
+    brain.roomTried5 = false;
     // (only this stage's clear counts: the last stage's is still in the list)
     const clearedNow = () => (brain.effects || []).some((e) => e.at >= since && /clear/i.test(e.name));
     yield* brain.wait(rand(1, 2));
@@ -290,6 +338,7 @@ const kpq = {
         yield* brain.wait(3);
         continue;
       }
+      if (bot.count(PASS) === 0 && bot.freeSlots(4) < 1 && !brain.roomTried5) { brain.roomTried5 = true; yield* brain.makeRoom?.(4, 1, 'the passes', [PASS]); }
       if (bot.count(PASS) > 0 && chance(0.3)) { yield* this.givePasses(brain, lead); continue; }
       const m = brain.pickMob();
       if (m) { bot.setActivity('KPQ: fighting for passes'); yield* brain.fight(m, 25); yield* brain.loot(350); }

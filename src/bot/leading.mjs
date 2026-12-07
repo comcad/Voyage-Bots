@@ -286,6 +286,7 @@ export const Leading = (Base) => class extends Base {
     const other = taken && !forPerson ? this.freeChannel('pq', key) : null;
     if (taken && !forPerson && other === null) return { ok: false, why: 'another party is getting one up on every channel' };
     if (!here && this.needsShopping?.()) yield* this.restock();
+    if (bot.freeSlots(4) < 2) yield* this.makeRoom?.(4, 2, `the ${info.name}`);
     bot.setActivity(`off to get ${an(info.short)} up`);
     if (this.map.id !== info.recruit && !(yield* this.travel(info.recruit))) return { ok: false, why: `no way to ${mapName(info.recruit)}` };
     // (at the quest's NPC, the ones waiting there told where it is getting one up, as a player would, and over it goes)

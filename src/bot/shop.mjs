@@ -152,6 +152,42 @@ export const Shopping = (Base) => class extends Base {
     return list.length;
   }
 
+  /**
+   * Room in a tab of its bag for what a party quest has it carry (coupons, passes), as a player makes room before or
+   * during one: whole stacks dropped where it stands, the cheapest first (what a store or players give for them,
+   * whichever is more), what it keeps for its quests and goals last; never a quest's or cash item, a scroll or book,
+   * a ticket, or `spare` (the ids the stage itself needs). A full etc tab took every coupon and pass: the server
+   * hands nothing over to a full bag. True when `want` slots are free.
+   */
+  *makeRoom(tab = 4, want = 1, what = 'what it needs', spare = []) {
+    const bot = this.bot, b = this.body;
+    if (bot.freeSlots(tab) >= want) return true;
+    if (!this.map || isFm(this.map.id)) return false;
+    let u = 0; while ((!b.fh || b.ladder) && u < 2) u += yield {};
+    const keep = marketKeeps(bot), names = [];
+    bot.junked ??= new Map();
+    for (let n = 0; n < 6 && bot.freeSlots(tab) < want; n++) {
+      let best = null;
+      for (const [slot, it] of Object.entries(bot.inventory?.[tab] || {})) {
+        if (!it || Number(slot) <= 0 || spare.includes(it.id)) continue;
+        const info = itemInfo(it.id);
+        if (info.cash || info.quest || NEVER_JUNK.has(Math.floor(it.id / 10000)) || TICKETS.has(it.id)) continue;
+        const pr = priceOf(it.id), worth = Math.max(info.price || 0, pr.known ? pr.each : 0) * (it.qty || 1), kept = keep.has(it.id) ? 1 : 0;
+        if (!best || kept < best.kept || (kept === best.kept && worth < best.worth)) best = { slot: Number(slot), id: it.id, qty: it.qty || 1, worth, kept };
+      }
+      if (!best) break;
+      b.flush();
+      bot.ch?.moveItem(tab, best.slot, 0, best.qty);
+      bot.junked.set(best.id, Date.now() + 10 * 60000);
+      names.push(`${best.qty > 1 ? `${best.qty} ` : ''}${itemInfo(best.id).name}`);
+      // (the slot empties when the server's answer comes)
+      for (let t = 0; t < 1 && bot.inventory?.[tab]?.[best.slot]?.id === best.id; ) t += yield {};
+      for (let t = 0, w = rand(0.5, 1.1); t < w; ) t += yield {};
+    }
+    if (names.length) bot.log(`made room in its bag for ${what}: dropped ${names.join(', ')}`);
+    return bot.freeSlots(tab) >= want;
+  }
+
   /** To the store, the selling and the buying, and out again. True when it got to shop. */
   *restock() {
     const bot = this.bot, store = this.storeFor();

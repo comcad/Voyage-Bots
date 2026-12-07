@@ -49,6 +49,8 @@ const KEPT = [
 const KEPT_BY_ID = new Map(KEPT.map((k) => [k.id, k]));
 /** Shortest a buff has to last, at the level it has, to be worth keeping up (s). */
 const WORTH = 30;
+/** A cleric's Heal: cast on itself when hurt, reaching its party near it too. Worth it from half its HP a cast. */
+const HEAL = 2301002, HEAL_WORTH = 50;
 
 const levels = new Map(), poses = new Map();
 /** A buff's numbers at a level, from the skill data: how long it lasts (s), its MP and HP, a booster's speed, its pose. */
@@ -57,7 +59,8 @@ function buffLevel(id, lv) {
   if (!levels.has(key)) {
     const book = String(Math.floor(id / 10000)).padStart(3, '0'), node = readAsset(`Skill/${book}.img.json`)?.skill?.[String(id)], l = node?.level?.[String(lv)];
     const a = node?.action, pose = a ? String(typeof a === 'object' ? a['0'] ?? Object.values(a)[0] : a) : null;
-    levels.set(key, l ? { time: Number(l.time) || 0, mp: Number(l.mpCon) || 0, hp: Number(l.hpCon) || 0, x: Number(l.x) || 0, pose } : null);
+    levels.set(key, l ? { time: Number(l.time) || 0, mp: Number(l.mpCon) || 0, hp: Number(l.hpCon) || 0, x: Number(l.x) || 0, pose,
+      heals: Number(l.hp) || 0, lt: Array.isArray(l.lt) ? l.lt.map(Number) : null, rb: Array.isArray(l.rb) ? l.rb.map(Number) : null } : null);
   }
   return levels.get(key);
 }
@@ -117,6 +120,42 @@ export class Buffs {
       return { id: k.id, level: lv, d };
     }
     return null;
+  }
+  /**
+   * Heal, for one that has it: when it is hurt (under two thirds of its HP), with the MP for it, a cast at a time.
+   * { id, level, d, mask }, or null.
+   */
+  healDue() {
+    const bot = this.bot, lv = (bot.skills || {})[HEAL], s = bot.stats || {}, now = Date.now();
+    if (!lv || !s.maxHp || !(s.hp > 0) || s.hp >= s.maxHp * 0.65 || now < (this.healAt || 0)) return null;
+    const d = buffLevel(HEAL, lv);
+    if (!d || d.heals < HEAL_WORTH || (s.mp || 0) < d.mp) return null;
+    return { id: HEAL, level: lv, d, mask: this.partyMask(d) };
+  }
+  /**
+   * Whom of its party a party skill reaches, as the game's request says it: a bit a member in the party's order,
+   * its own always, another's when they stand in the skill's box around it; with no party, the top bit alone.
+   */
+  partyMask(d) {
+    const bot = this.bot, members = bot.party?.members, b = bot.body;
+    if (!members?.length || !b || !d.lt || !d.rb) return 0x80;
+    const [x1, x2] = b.facingRight ? [b.x - d.rb[0], b.x - d.lt[0]] : [b.x + d.lt[0], b.x + d.rb[0]];
+    let mask = 0;
+    for (let i = 0; i < 6; i++) {
+      mask <<= 1;
+      const m = members[i], o = m && bot.others?.get(m.id);
+      if (m && (m.id === bot.charId || (o && o.x >= x1 && o.x < x2 && o.y >= b.y + d.lt[1] && o.y < b.y + d.rb[1]))) mask |= 1;
+    }
+    return mask;
+  }
+  /** Casts the heal: the party request, its MP gone, the next not before its pose is over. How long that is (ms). */
+  heal({ id, level, d, mask }) {
+    const bot = this.bot, ms = poseMs(d.pose);
+    bot.ch?.partyMove(id, level, mask);
+    bot.stats.mp = Math.max(0, (bot.stats.mp || 0) - d.mp);
+    this.healAt = Date.now() + ms + 600;
+    if (bot.combat && bot.body) bot.combat.busyUntil = Math.max(bot.combat.busyUntil || 0, bot.body.now + ms);
+    return ms;
   }
   /** Casts one: the request sent, its MP and HP gone, its time counted from now. How long its pose keeps it (ms). */
   cast({ id, level, d }) {

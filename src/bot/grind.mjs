@@ -171,6 +171,9 @@ export const Fighting = (Base) => class extends Base {
    */
   *rest() {
     const bot = this.bot, s = bot.stats;
+    // (one that can heal itself does that first, and goes on when that has it back on its feet)
+    for (let n = 0; n < 3 && this.lowAndDry() && (yield* this.buffUp()); n++) yield* this.wait(0.4);
+    if (!this.lowAndDry()) return;
     bot.setActivity('out of potions: resting');
     // (in a party: asking the others for some, now and then; a party member's potions are taken, dropped or traded)
     if (bot.party?.members?.length > 1 && Date.now() - (this.askedPots || 0) > 4 * 60000) {
@@ -200,17 +203,21 @@ export const Fighting = (Base) => class extends Base {
    */
   *buffUp() {
     const bot = this.bot, bf = bot.buffs, b = this.body;
-    if (!bf || !b || b.dead || !b.fh || b.ladder) return;
+    if (!bf || !b || b.dead || !b.fh || b.ladder) return 0;
+    let cast = 0;
     for (let n = 0; n < 4; n++) {
-      const due = bf.due();
-      if (!due) return;
+      // (one that heals, hurt: that first)
+      const heal = bf.healDue(), due = heal ? null : bf.due();
+      if (!heal && !due) return cast;
       while (b.now < bot.combat.busyUntil) yield {};
-      if (!b.fh || b.ladder || b.dead) return;
+      if (!b.fh || b.ladder || b.dead) return cast;
       bot.walker?.stop();
-      const ms = bf.cast(due);
-      if (!this.buffSaid?.has(due.id)) { (this.buffSaid ??= new Set()).add(due.id); bot.log(`keeps ${skillName(due.id)} up (level ${due.level}, ${due.d.time} s)`); }
+      const ms = heal ? bf.heal(heal) : bf.cast(due), id = (heal || due).id;
+      cast++;
+      if (!this.buffSaid?.has(id)) { (this.buffSaid ??= new Set()).add(id); bot.log(heal ? `heals itself with ${skillName(id)} (level ${heal.level})` : `keeps ${skillName(id)} up (level ${due.level}, ${due.d.time} s)`); }
       yield* this.wait(ms / 1000 + rand(0.15, 0.4));
     }
+    return cast;
   }
   /** Goes at one monster until it is gone (or the time runs out): close in, face it, attack while it is in reach. */
   /**

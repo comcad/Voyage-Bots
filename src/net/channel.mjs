@@ -363,6 +363,8 @@ export class ChannelSession {
   faceExpression(n) { this.send(new Writer(C.FACE_EXPRESSION).int(n)); }
   /** A buff or other skill that is no attack, cast: the skill and the level it is at. */
   specialMove(skill, level) { this.send(new Writer(C.SPECIAL_MOVE).int(Date.now() | 0).int(skill).byte(level)); }
+  /** A skill for its party (Heal): which members it reaches, a bit each in the party's order, then a short. */
+  partyMove(skill, level, mask) { this.send(new Writer(C.SPECIAL_MOVE).int(Date.now() | 0).int(skill).byte(level).byte(mask).short(0)); }
   /** Sit on the map's seat `id`, or -1 to stand up. */
   cancelChair(id) { this.send(new Writer(C.CANCEL_CHAIR).short(id)); }
   useChair(itemId) { this.send(new Writer(C.USE_CHAIR).int(itemId)); }

@@ -169,7 +169,8 @@ export const Shopping = (Base) => class extends Base {
     for (let n = 0; n < 6 && bot.freeSlots(tab) < want; n++) {
       let best = null;
       for (const [slot, it] of Object.entries(bot.inventory?.[tab] || {})) {
-        if (!it || Number(slot) <= 0 || spare.includes(it.id)) continue;
+        // (nor a party quest's own items, 4001xxx: passes, coupons, pieces, keys)
+        if (!it || Number(slot) <= 0 || spare.includes(it.id) || (it.id >= 4001000 && it.id < 4002000)) continue;
         const info = itemInfo(it.id);
         if (info.cash || info.quest || NEVER_JUNK.has(Math.floor(it.id / 10000)) || TICKETS.has(it.id)) continue;
         const pr = priceOf(it.id), worth = Math.max(info.price || 0, pr.known ? pr.each : 0) * (it.qty || 1), kept = keep.has(it.id) ? 1 : 0;

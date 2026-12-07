@@ -22,7 +22,7 @@ import { registerPq } from './index.mjs';
 import { rand, chance } from '../bot/brain.mjs';
 import { reactorDone } from '../world/reactors.mjs';
 import { navFor } from '../world/nav.mjs';
-import { giveItems, clearedSince, helpersHere, membersHere, botOf, collect, checks } from './common.mjs';
+import { giveItems, clearedSince, helpersHere, membersHere, botOf, collect, watchFor, occupancyCounts } from './common.mjs';
 
 const CLOUD = 4001063, WALKWAY_PIECE = 4001050, CELLION_KEY = 4001074, LOUNGE_PIECE = 4001052, EAK = 2013001;
 const SEED = 4001053, PIXIE_DROP = 4001054, ROOT = 4001055, DARK_DROP = 4001074, MINERVA = 2013002, LP_FIRST = 4001056;
@@ -127,7 +127,7 @@ const opq = {
     if (!at(920010000)) return { ok: false, reached, why: 'not at the entrance' };
     bot.setActivity('leading the Orbis PQ: the entrance');
     // the entrance: the clouds the others bring, put down on Eak's light; his word; up into the tower
-    yield* collect(brain, CLOUD, 20, 420, { reach: 300 });
+    yield* collect(brain, CLOUD, 20, 420, { reach: 300, roam: true });
     const light = [...bot.reactors.values()].find((r) => r.id === EAK_LIGHT);
     if (light) yield* brain.workReactor(light, { until: () => [...bot.npcs.values()].some((x) => x.id === EAK), most: 30 });
     if ([...bot.npcs.values()].some((x) => x.id === EAK)) { yield* eak(); yield* brain.waitFor(3); }
@@ -136,7 +136,7 @@ const opq = {
     // the walkway: 30 pieces for Eak
     reached = 'walkway'; bot.setActivity('leading the Orbis PQ: the walkway');
     if (yield* room('in00', 920010200)) {
-      const ok = yield* collect(brain, WALKWAY_PIECE, 30, 900, { reach: 300 });
+      const ok = yield* collect(brain, WALKWAY_PIECE, 30, 900, { reach: 300, roam: true });
       bot.log(`walkway: ${bot.count(WALKWAY_PIECE)}/30 pieces${ok ? '' : ' (not all)'}`);
       yield* eak();
       yield* back();
@@ -162,14 +162,16 @@ const opq = {
     // the sealed room: three of the others on the platforms; Eak's word on each try; the box at the top
     reached = 'sealed room'; bot.setActivity('leading the Orbis PQ: the sealed room');
     if (yield* room('in03', 920010500)) {
-      const ok = yield* checks(brain, EAK, 920010500, { most: 900, onlyAsked: true, done: (t) => /right combination/i.test(t), onAnswer: word });
+      // (how many stand on each platform, as Eak counts them: three in all)
+      const rects = brain.map.areas.map((a) => ({ x: a.x1, y: a.y1, w: a.x2 - a.x1, h: a.y2 - a.y1 }));
+      const ok = yield* watchFor(brain, EAK, 920010500, () => occupancyCounts(brain, rects, 3), { most: 900, what: 'the platforms', done: (t) => /right combination/i.test(t), onAnswer: word });
       if (ok) yield* collect(brain, 4001047, 1, 300, { reach: 300 });
       yield* back();
     }
     // the lounge: 40 pieces from its four rooms
     reached = 'lounge'; bot.setActivity('leading the Orbis PQ: the lounge');
     if (yield* room('in04', 920010600)) {
-      const ok = yield* collect(brain, LOUNGE_PIECE, 40, 1200, { reach: 300 });
+      const ok = yield* collect(brain, LOUNGE_PIECE, 40, 1200, { reach: 300, roam: true });
       bot.log(`lounge: ${bot.count(LOUNGE_PIECE)}/40 pieces${ok ? '' : ' (not all)'}`);
       yield* eak();
       yield* back();
@@ -177,7 +179,12 @@ const opq = {
     // the climb: two of the others up to the levers; Eak's word on each try; the box at the bottom
     reached = 'climb'; bot.setActivity('leading the Orbis PQ: the climb');
     if (yield* room('in05', 920010700)) {
-      const ok = yield* checks(brain, EAK, 920010700, { most: 1200, onlyAsked: true, done: (t) => /right combination/i.test(t), onAnswer: word });
+      // (which levers are pushed: two)
+      const levers = () => {
+        const pushed = reactorsOf(bot, LEVER).sort((a, c) => Number(a.name || 0) - Number(c.name || 0)).map((r, i) => (r.state > 0 ? i + 1 : 0)).filter(Boolean);
+        return { key: pushed.join(' '), valid: pushed.length === 2 };
+      };
+      const ok = yield* watchFor(brain, EAK, 920010700, levers, { most: 1200, what: 'levers', done: (t) => /right combination/i.test(t), onAnswer: word });
       if (ok) yield* collect(brain, 4001049, 1, 300, { reach: 300 });
       yield* back();
     }
@@ -219,6 +226,8 @@ const opq = {
       yield* brain.waitFor(rand(3, 5));
       yield* this.talkThrough(brain, MINERVA, CENTER);
     }
+    // (the quest is cleared once Minerva is free: what is left is the prize, and a run cut short there counts as done)
+    if (reached === 'Minerva' && brain.run) brain.run.cleared = true;
     if (at(CLEAR)) { reached = 'prize'; yield* this.talkThrough(brain, MINERVA, CLEAR); }
     const ok = !stageOf(brain.map.id) && (reached === 'prize' || reached === 'Minerva');
     return { ok, reached, why: ok ? 'cleared' : `ended at ${reached}` };
@@ -462,6 +471,11 @@ const opq = {
         const comp = comps.find((c) => !tried(c) && mem.sealed.every((h) => fitsHint(h, c, same))) || comps.find((c) => !tried(c)) || comps[0];
         const key = comp.join('-');
         if (mem.sealedTry?.key !== key) { mem.sealedTry = { key, comp }; brain.speak(`platforms ${key}`, { party: true, now: true }); }
+      }
+      // (the first one's try, as it said it in party chat: the others of another thread know it only from that)
+      if (!first) {
+        const said = [...(brain.partySaid || [])].reverse().find((x) => x.name === standers[0].name && x.at >= since && /^platforms \d-\d-\d$/.test(x.text));
+        if (said) { const key = said.text.slice(10); if (mem.sealedTry?.key !== key) mem.sealedTry = { key, comp: key.split('-').map(Number) }; }
       }
       const cur = mem.sealedTry;
       if (!cur) { yield* brain.wait(1); continue; }

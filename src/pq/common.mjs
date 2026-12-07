@@ -46,15 +46,30 @@ export function botOf(brain, charId) {
  * close by, as a leader does. `near`: how far off a drop it goes for; `fight(m)`: which monsters it takes on;
  * `before()`: a step of the stage's own taken first each time (returning the seconds it took, or 0).
  */
-export function* collect(brain, itemId, want, most = 600, { near = Infinity, reach = 300, fight = () => true, before = null } = {}) {
+export function* collect(brain, itemId, want, most = 600, { near = Infinity, reach = 300, fight = () => true, before = null, roam = false } = {}) {
   const bot = brain.bot, b = brain.body;
   const need = () => (typeof want === 'function' ? want() : want);
   let t = 0;
   while (bot.count(itemId) < need() && t < most) {
     if (before) { const s = yield* before(); if (s) { t += s; continue; } }
-    const d = [...bot.drops.values()].find((x) => x.id === itemId && Math.abs(x.x - b.x) < near && Math.abs(x.y - b.y) < (near === Infinity ? Infinity : 200) && (x.tried || 0) < 8);
-    if (d) { const t0 = b.now; yield* brain.walk(d.x, d.y, 6, 10); yield* brain.wait(0.3); bot.combat.pickup(d); yield* brain.wait(0.5); t += (b.now - t0) / 1000 + 0.8; continue; }
-    const m = brain.pickMob((q) => fight(q) && Math.abs(q.x - b.x) < reach && Math.abs(q.y - b.y) < (reach > 300 ? 200 : 120));
+    // (room for it first: a full etc tab took no pass at all)
+    if (itemId >= 4000000 && bot.count(itemId) === 0 && bot.freeSlots?.(4) < 1 && !brain.collectRoomFor?.has(itemId)) {
+      (brain.collectRoomFor ??= new Set()).add(itemId);
+      const t0 = b.now; yield* brain.makeRoom?.(4, 1, 'what it collects', [itemId]); t += (b.now - t0) / 1000 + 0.1;
+      continue;
+    }
+    // (one anywhere it can get to, the nearest first; picked up from where it stands as the server has it)
+    const d = [...bot.drops.values()].filter((x) => x.id === itemId && Math.abs(x.x - b.x) < near && Math.abs(x.y - b.y) < (near === Infinity ? Infinity : 200) && (x.tried || 0) < 8)
+      .sort((x, y) => Math.hypot(x.x - b.x, x.y - b.y) - Math.hypot(y.x - b.x, y.y - b.y))[0];
+    if (d) {
+      const t0 = b.now, there = yield* brain.walk(d.x, d.y, 6, 30);
+      if (!there) d.tried = (d.tried || 0) + 1;
+      else { b.flush(); yield* brain.wait(0.3); bot.combat.pickup(d); yield* brain.wait(0.5); }
+      t += (b.now - t0) / 1000 + 0.8; continue;
+    }
+    // what is close by fought, as a leader does; roaming, out after the stage's monsters too (it stood where it came in,
+    // with the monsters all up the map)
+    const m = brain.pickMob((q) => fight(q) && Math.abs(q.x - b.x) < reach && Math.abs(q.y - b.y) < (reach > 300 ? 200 : 120)) || (roam ? brain.pickMob(fight) : null);
     if (m) { const t0 = b.now; yield* brain.fight(m, 8); t += (b.now - t0) / 1000 + 0.1; }
     else t += yield* brain.waitFor(1);
   }
@@ -141,25 +156,45 @@ export function occupancy(brain, rects, count, members = membersHere(brain)) {
  * about again. Until `done(text)`, the stage's clear, or `most` seconds. (It asked only when called, or after a minute
  * and a half: a person trying ropes of their own went unchecked.)
  */
-export function* watchSpots(brain, npcId, mapId, rects, count, { most = 900, done = () => false } = {}) {
+export function* watchSpots(brain, npcId, mapId, rects, count, opts = {}) {
+  return yield* watchFor(brain, npcId, mapId, () => occupancy(brain, rects, count), { what: 'spots', ...opts });
+}
+
+/** How many of the party stand in each of a stage's rectangles (a person too): { counts, key, valid (`total` in all) }. */
+export function occupancyCounts(brain, rects, total, members = membersHere(brain)) {
+  const o = occupancy(brain, rects, total, members), sum = o.counts.reduce((a, c) => a + c, 0);
+  return { counts: o.counts, key: o.counts.join('-'), valid: sum === total };
+}
+
+/**
+ * The leader's watch on a puzzle stage: `look()` says what the party has made of it now ({ key, valid } - who stands
+ * on which spot, how many on each platform, which levers are pushed); whenever that has held a moment as something
+ * new and whole, it asks the NPC, as a leader watching does, and also whenever someone calls for a check (a person's
+ * "try again" too). An arrangement the NPC turned down is not asked about again. `onAnswer(text)`: its word to the
+ * party on each try. Until `done(text)`, the stage's clear, or `most` seconds.
+ */
+export function* watchFor(brain, npcId, mapId, look, { most = 900, done = () => false, onAnswer = null, what = 'it' } = {}) {
   const bot = brain.bot, since = Date.now(), wrong = new Set();
-  let asked = brain.checkAsked || 0, shape = '', shapeAt = Date.now(), lastKey = null, lastTalk = 0;
+  let asked = brain.checkAsked || 0, shape = null, shapeAt = Date.now(), lastKey = null, lastTalk = 0;
   while (brain.map.id === mapId && Date.now() - since < most * 1000) {
     if (clearedSince(brain, since)) return true;
-    const o = occupancy(brain, rects, count), s = o.counts.join('');
-    if (s !== shape) { shape = s; shapeAt = Date.now(); }
+    const o = look();
+    if (o.key !== shape) { shape = o.key; shapeAt = Date.now(); }
     const called = (brain.checkAsked || 0) > asked;
     const settled = o.valid && Date.now() - shapeAt > 2000 && !wrong.has(o.key) && o.key !== lastKey;
     if ((called || settled) && Date.now() - lastTalk > 3000) {
       asked = brain.checkAsked || 0; lastKey = o.key; lastTalk = Date.now();
-      if (!called) bot.log(`asking about spots ${o.key.split(',').map((i) => Number(i) + 1).join(' ')}`);
+      if (!called) bot.log(`asking about ${what} ${o.key}`);
       const wrongs = brain.wrongCount || 0;
       const p = yield* brain.talkTo(npcId, 60), text = (p?.text || '').replace(/#\w/g, '');
       if (p) yield* brain.answer(p, 1);
+      if (!p) { lastKey = null; continue; }
       if (done(text)) return true;
+      onAnswer?.(text);
       for (let t = 0; t < 2 && (brain.wrongCount || 0) === wrongs && !clearedSince(brain, since); ) t += yield* brain.waitFor(0.25);
       if (clearedSince(brain, since)) return true;
-      if (o.valid && ((brain.wrongCount || 0) !== wrongs || /haven't found|different combination/i.test(text))) wrong.add(o.key);
+      // (turned down, unless the answer says it didn't count - "there needs to be exactly 3")
+      if (o.valid && !/exactly|needs? to be/i.test(text)) wrong.add(o.key);
       continue;
     }
     yield* brain.waitFor(0.5);

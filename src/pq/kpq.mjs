@@ -76,7 +76,7 @@ const kpq = {
         if (!ok) return { ok: false, reached, why: `stage ${s} not solved` };
       } else {
         if (bot.count(PASS) === 0 && bot.freeSlots(4) < 1) yield* brain.makeRoom?.(4, 1, 'the passes', [PASS]);
-        const ok = yield* collect(brain, PASS, 10, 900, { reach: 500 });
+        const ok = yield* collect(brain, PASS, 10, 900, { reach: 500, roam: true });
         bot.log(`stage 5: ${bot.count(PASS)} passes${ok ? '' : ' (not all)'}`);
         if (!ok) return { ok: false, reached, why: 'stage 5: not ten passes' };
         let p = yield* brain.talkTo(CLOTO, 120);

@@ -825,7 +825,11 @@ export class Helper extends Orders(BossFighting(Shopping(Fighting(TownBrain)))) 
       if (this.leaderOffline()) { bot.log(`left ${lead.name}'s party: they are offline`); bot.ch?.partyLeave(); this.offlineSince = 0; yield* this.wait(2); continue; }
       // in a party: a party quest's stage when we are in one, a boss hunt's boss when it is here, else with the leader
       const pq = pqFor(this.map.id);
-      if (pq) { yield* pq.run(this, lead); continue; }
+      if (pq) {
+        // (room in its bag for what the stage has it pick up, once a map: a full etc tab takes none of it)
+        if (bot.freeSlots(4) < 2 && this.pqRoomMap !== this.map.id) { this.pqRoomMap = this.map.id; yield* this.makeRoom?.(4, 2, `the ${pq.name}`); }
+        yield* pq.run(this, lead); continue;
+      }
       // (its leader gone over to another channel - a quieter one, or where the boss is up -: over there too)
       const away = () => { const l = this.leader(); return !!l && l.channel >= 0 && l.channel !== bot.channel; };
       if (away() && (yield* this.toChannel(lead.channel, `with ${lead.name}, on channel ${lead.channel + 1}`))) continue;

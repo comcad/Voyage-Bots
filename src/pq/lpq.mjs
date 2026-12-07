@@ -19,7 +19,7 @@ import { registerPq } from './index.mjs';
 import { rand, chance } from '../bot/brain.mjs';
 import { line } from '../bot/chat.mjs';
 import { reactorDone } from '../world/reactors.mjs';
-import { helpersHere, giveItems, standOnSpots, clearedSince, collect, checks } from './common.mjs';
+import { helpersHere, giveItems, standOnSpots, clearedSince, collect, watchSpots } from './common.mjs';
 
 const PASS = 4001022, KEY = 4001023, ROMBOT_DROP = 4001156;
 const TRAP = 2200002, STONE7 = 2201002, STONE9 = 2201003;
@@ -41,6 +41,8 @@ function stageOf(id) {
   return null;
 }
 const stageMap = (n) => FIRST + (n - 1) * 100;
+/** The map's areas as the stage's sign counts who stands in them (java.awt.Rectangle: x, y, width, height). */
+const areaRects = (map) => map.areas.map((a) => ({ x: a.x1, y: a.y1, w: a.x2 - a.x1, h: a.y2 - a.y1 }));
 
 /** The boxes left to break here (those a hit breaks; not the trap unless asked, not the stones items go on). */
 function boxes(bot, withTrap = false) {
@@ -79,7 +81,7 @@ const lpq = {
       bot.log(`Ludibrium PQ stage ${n}`);
       if (PASSES[n]) {
         yield* sign(n);
-        const ok = yield* collect(brain, PASS, PASSES[n], 1500, { near: 600, reach: 300, before: trap });
+        const ok = yield* collect(brain, PASS, PASSES[n], 1500, { reach: 300, roam: true, before: trap });
         bot.log(`stage ${n}: ${bot.count(PASS)}/${PASSES[n]} passes${ok ? '' : ' (not all)'}`);
         if (brain.map.id === 922010201) { yield* brain.takePortal('out00'); yield* brain.waitFor(2); }
         if (!ok) return { ok: false, reached, why: `stage ${n}: not all the passes` };
@@ -89,13 +91,16 @@ const lpq = {
         continue;
       } else if (n === 8) {
         yield* sign(8);
-        const ok = yield* checks(brain, SIGN[8], stageMap(8), { most: 1800, done: (text) => /hurry/i.test(text) });
+        const ok = yield* watchSpots(brain, SIGN[8], stageMap(8), areaRects(brain.map), 5, { most: 1800, done: (text) => /hurry/i.test(text) });
         if (!ok) return { ok: false, reached, why: 'stage 8 not solved' };
       } else if (n === 9) {
         yield* sign(9);
-        const ok = yield* collect(brain, KEY, 1, 1500, { near: 600, reach: 300 });
+        // (Alishar's: not roaming after him - the leader down ends the quest for everyone)
+        const ok = yield* collect(brain, KEY, 1, 1500, { reach: 300 });
         if (!ok) return { ok: false, reached, why: "stage 9: no key from Alishar" };
         yield* sign(9);
+        // (the quest is cleared: the bonus and the prize are left, and a run cut short there counts as done)
+        if (brain.run) brain.run.cleared = true;
         for (let t = 0; t < 20 && brain.map.id === stageMap(9);) t += yield* brain.waitFor(1);
         break;
       }
@@ -273,7 +278,7 @@ const lpq = {
       const x = Math.round((a.x1 + a.x2) / 2), f = map.fh.below(x, a.y1, Math.max(40, a.y2 - a.y1 + 20));
       return { x, y: f ? Math.round(f.y1 + ((f.y2 - f.y1) * (x - f.x1)) / ((f.x2 - f.x1) || 1)) : a.y2 };
     });
-    yield* standOnSpots(brain, lead, { mapId: stageMap(8), spots, count: 5, word: 'box', stand: (spot) => brain.walk(spot.x, spot.y, 4, 40) });
+    yield* standOnSpots(brain, lead, { mapId: stageMap(8), spots, count: 5, word: 'box', stand: (spot) => brain.walk(spot.x, spot.y, 4, 40), rects: areaRects(map) });
   },
 
   /**

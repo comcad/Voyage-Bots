@@ -12,7 +12,7 @@
 import { registerPq } from './index.mjs';
 import { rand, chance } from '../bot/brain.mjs';
 import { line } from '../bot/chat.mjs';
-import { membersHere, giveItems, standOnSpots, collect, checks } from './common.mjs';
+import { membersHere, giveItems, standOnSpots, collect, watchSpots } from './common.mjs';
 
 const LAKELIS = 9020000, CLOTO = 9020001, NELLA = 9020002, COUPON = 4001007, PASS = 4001008;
 const STAGES = { 103000800: 1, 103000801: 2, 103000802: 3, 103000803: 4, 103000804: 5, 103000805: 'bonus', 103000890: 'exit' };
@@ -29,6 +29,13 @@ const SPOTS = {
   4: [{ x: 927, y: -236 }, { x: 894, y: -184 }, { x: 963, y: -184 }, { x: 862, y: -132 }, { x: 927, y: -132 }, { x: 998, y: -132 }],
 };
 const SPOT_WORDS = { 2: 'rope', 3: 'platform', 4: 'barrel' };
+/** Cloto's rectangles for the same spots, as its script counts who stands where: { x, y, w, h }. */
+const RECTS = {
+  2: [[-755, -132, 4, 218], [-721, -340, 4, 166], [-586, -326, 4, 150], [-483, -181, 4, 222]],
+  3: [[608, -180, 140, 50], [791, -117, 140, 45], [958, -180, 140, 50], [876, -238, 140, 45], [702, -238, 140, 45]],
+  4: [[910, -236, 35, 5], [877, -184, 35, 5], [946, -184, 35, 5], [845, -132, 35, 5], [910, -132, 35, 5], [981, -132, 35, 5]],
+};
+for (const k of Object.keys(RECTS)) RECTS[k] = RECTS[k].map(([x, y, w, h]) => ({ x, y, w, h }));
 
 const kpq = {
   name: 'Kerning PQ',
@@ -65,7 +72,7 @@ const kpq = {
       } else if (s <= 4) {
         const p = yield* brain.talkTo(CLOTO, 120);
         if (p) yield* brain.answer(p, 1);
-        const ok = yield* checks(brain, CLOTO, mapId, { most: 900, done: (text) => /hurry on to the next stage/i.test(text) });
+        const ok = yield* watchSpots(brain, CLOTO, mapId, RECTS[s], 3, { most: 900, done: (text) => /hurry on to the next stage/i.test(text) });
         if (!ok) return { ok: false, reached, why: `stage ${s} not solved` };
       } else {
         if (bot.count(PASS) === 0 && bot.freeSlots(4) < 1) yield* brain.makeRoom?.(4, 1, 'the passes', [PASS]);
@@ -312,7 +319,7 @@ const kpq = {
   /** Stages 2-4: three members on the right three of the ropes, platforms or barrels; the leader checks. */
   *spots(brain, lead, stage) {
     yield* standOnSpots(brain, lead, {
-      mapId: 103000800 + stage - 1, spots: SPOTS[stage], count: 3, word: SPOT_WORDS[stage], ask: ['ok check', `${lead.name} talk to cloto`],
+      mapId: 103000800 + stage - 1, spots: SPOTS[stage], count: 3, word: SPOT_WORDS[stage], ask: ['ok check', `${lead.name} talk to cloto`], rects: RECTS[stage],
       stand: (spot) => (spot.rope !== undefined ? this.holdRope(brain, spot) : brain.walk(spot.x, spot.y, 4, 30)),
     });
   },

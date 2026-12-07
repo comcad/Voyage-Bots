@@ -114,13 +114,153 @@ export function* giveItems(brain, lead, itemId, word = 'pass') {
   }
 }
 
+/** Inside one of a stage's rectangles, as the stage's script has them ({ x, y, w, h }, a java.awt.Rectangle)? */
+const inRect = (r, x, y) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+
+/**
+ * Who of the party stands on which of a stage's spots, as its NPC counts them, by each one's place as last seen (a
+ * person's too): { counts, spotOf: Map(character id -> spot), key (the spots taken, in order), valid (exactly `count`
+ * spots taken, one on each) }.
+ */
+export function occupancy(brain, rects, count, members = membersHere(brain)) {
+  const bot = brain.bot, counts = rects.map(() => 0), spotOf = new Map();
+  for (const m of members) {
+    const p = m.id === bot.charId ? brain.body : bot.others.get(m.id) || [...bot.others.values()].find((o) => o.id === m.id);
+    if (!p) continue;
+    const i = rects.findIndex((r) => inRect(r, p.x, p.y));
+    if (i >= 0) { counts[i]++; spotOf.set(m.id, i); }
+  }
+  const taken = counts.map((c, i) => (c ? i : -1)).filter((i) => i >= 0);
+  return { counts, spotOf, key: taken.join(','), valid: taken.length === count && counts.every((c) => c <= 1) };
+}
+
+/**
+ * The leader's side of a stage of spots whose places it can see (the NPC's rectangles): it asks the NPC whenever the
+ * party has stood still a moment on a new arrangement of exactly `count` spots - whoever moved, a person as much as a
+ * bot, as a leader watching the ropes does - and whenever someone calls for a check; one found wrong is not asked
+ * about again. Until `done(text)`, the stage's clear, or `most` seconds. (It asked only when called, or after a minute
+ * and a half: a person trying ropes of their own went unchecked.)
+ */
+export function* watchSpots(brain, npcId, mapId, rects, count, { most = 900, done = () => false } = {}) {
+  const bot = brain.bot, since = Date.now(), wrong = new Set();
+  let asked = brain.checkAsked || 0, shape = '', shapeAt = Date.now(), lastKey = null, lastTalk = 0;
+  while (brain.map.id === mapId && Date.now() - since < most * 1000) {
+    if (clearedSince(brain, since)) return true;
+    const o = occupancy(brain, rects, count), s = o.counts.join('');
+    if (s !== shape) { shape = s; shapeAt = Date.now(); }
+    const called = (brain.checkAsked || 0) > asked;
+    const settled = o.valid && Date.now() - shapeAt > 2000 && !wrong.has(o.key) && o.key !== lastKey;
+    if ((called || settled) && Date.now() - lastTalk > 3000) {
+      asked = brain.checkAsked || 0; lastKey = o.key; lastTalk = Date.now();
+      if (!called) bot.log(`asking about spots ${o.key.split(',').map((i) => Number(i) + 1).join(' ')}`);
+      const wrongs = brain.wrongCount || 0;
+      const p = yield* brain.talkTo(npcId, 60), text = (p?.text || '').replace(/#\w/g, '');
+      if (p) yield* brain.answer(p, 1);
+      if (done(text)) return true;
+      for (let t = 0; t < 2 && (brain.wrongCount || 0) === wrongs && !clearedSince(brain, since); ) t += yield* brain.waitFor(0.25);
+      if (clearedSince(brain, since)) return true;
+      if (o.valid && ((brain.wrongCount || 0) !== wrongs || /haven't found|different combination/i.test(text))) wrong.add(o.key);
+      continue;
+    }
+    yield* brain.waitFor(0.5);
+  }
+  return clearedSince(brain, since);
+}
+
+/**
+ * A stage of spots where the places are seen (the NPC's rectangles): the first bot among those standing plans each
+ * try - a person who has settled on a spot keeps it, the rest go to a combination not yet found wrong - and says it
+ * in party chat; the other bots, of any thread, go where that line puts them. A wrong answer, or a person settling on
+ * another spot, makes a new plan; the first bot calls for the check once everyone is where the plan has them, and
+ * reminds a person once who isn't. (The bots went through the combinations in one fixed order: a person standing on
+ * a rope of their own choosing was left out of it.)
+ */
+function* standByPlan(brain, lead, { mapId, spots, count, word, stand, ask, rects }) {
+  const bot = brain.bot, list = combos(spots.length, count), startedAt = Date.now();
+  const isBot = (m) => m.id === bot.charId || !!bot.service?.isBotName?.(m.name);
+  const say = (text) => brain.speak(text, { party: true, now: true });
+  const wrong = new Set(), still = new Map();
+  let plan = null, wrongs = brain.wrongCount || 0, nudged = false;
+  // (each person's spot and since when: settled after two seconds on it)
+  const settledOf = (standers, o) => {
+    for (const m of standers) if (!isBot(m)) { const s = o.spotOf.get(m.id), h = still.get(m.id); if (!h || h.spot !== s) still.set(m.id, { spot: s, since: Date.now() }); }
+    return new Map([...still].filter(([id, h]) => h.spot !== undefined && Date.now() - h.since > 2000 && standers.some((m) => m.id === id)).map(([id, h]) => [id, h.spot]));
+  };
+  const moved = (standers, o) => !!plan && [...settledOf(standers, o)].some(([id, s]) => plan.who.get(id) !== s);
+  const planLine = (planner) => [...(brain.partySaid || [])].reverse().find((x) => x.name === planner.name && x.at >= startedAt && /^try \w+ [\d ]+\(/.test(x.text));
+  yield* brain.wait(rand(1.5, 3));
+  while (brain.map.id === mapId) {
+    if (clearedSince(brain, startedAt)) { if (chance(0.5)) say(line('pqStage', {}, bot.name)); break; }
+    const members = membersHere(brain);
+    const standers = members.length > count ? members.slice(1, count + 1) : members.slice(0, count);
+    const planner = standers.find((m) => m.id !== lead.id && isBot(m));
+    const o = occupancy(brain, rects, count, members);
+    const settled = settledOf(standers, o);
+    // a wrong answer: what stood there then is not tried again
+    if ((brain.wrongCount || 0) !== wrongs) { wrongs = brain.wrongCount || 0; if (o.valid) wrong.add(o.key); if (plan && o.key === plan.key) plan.tried = true; }
+    if (planner?.id === bot.charId) {
+      // (the first plan once the people have stood a moment where they are: one already on a spot keeps it)
+      if (!plan && Date.now() - startedAt < 8000 && standers.some((m) => !isBot(m) && Date.now() - (still.get(m.id)?.since ?? Date.now()) < 2000)) { yield* brain.waitFor(0.5); continue; }
+      if (!plan || plan.tried || wrong.has(plan.key) || moved(standers, o)) {
+        const keep = [...settled.values()], untried = (c) => !wrong.has(c.join(','));
+        const pick = list.find((c) => untried(c) && keep.every((s) => c.includes(s))) || list.find(untried) || list[0];
+        const who = new Map([...settled].filter(([, s]) => pick.includes(s)));
+        const free = pick.filter((s) => ![...who.values()].includes(s));
+        for (const m of standers) if (!who.has(m.id)) who.set(m.id, free.shift());
+        const same = !!plan && !plan.tried && plan.key === pick.join(',') && standers.every((m) => plan.who.get(m.id) === who.get(m.id));
+        if (!same) {
+          plan = { key: pick.join(','), who, at: Date.now() };
+          nudged = false;
+          say(`try ${word}s ${pick.map((x) => x + 1).join(' ')} (${standers.map((m) => `${m.name}:${who.get(m.id) + 1}`).join(' ')})`);
+        }
+      }
+    } else if (planner) {
+      const l = planLine(planner);
+      if (l && l.at !== plan?.at) {
+        const who = new Map();
+        for (const [, n, s] of l.text.matchAll(/([^\s(]+):(\d+)/g)) { const m = standers.find((x) => x.name.toLowerCase() === n.toLowerCase()); if (m) who.set(m.id, Number(s) - 1); }
+        plan = { key: [...who.values()].sort((a, b) => a - b).join(','), who, at: l.at };
+      }
+    }
+    const mine = plan?.who.get(bot.charId);
+    if (mine === undefined || !spots[mine]) { yield* brain.wait(1); continue; }
+    yield* stand(spots[mine]);
+    brain.spotReady = { mapId, key: plan.key };
+    const planAt = plan.at;
+    // the planner: everyone where the plan has them, then the check called (a person reminded once)
+    if (planner?.id === bot.charId) {
+      let w = 0, there = false;
+      while (w < 25 && brain.map.id === mapId && !clearedSince(brain, startedAt)) {
+        const now = occupancy(brain, rects, count);
+        there = standers.every((m) => now.spotOf.get(m.id) === plan.who.get(m.id));
+        if (there || moved(standers, now)) break;
+        const late = standers.find((m) => !isBot(m) && now.spotOf.get(m.id) !== plan.who.get(m.id));
+        if (late && w > 10 && !nudged) { nudged = true; say(`${late.name} ${word} ${plan.who.get(late.id) + 1} pls`); }
+        w += yield* brain.waitFor(0.5);
+      }
+      if (there) { yield* brain.wait(rand(0.8, 2)); say(chance(0.5) ? ask[0] : ask[1]); }
+    }
+    // still for the answer, or until the plan changes
+    let t = 0;
+    const before = brain.effectCount || 0;
+    while (t < 45 && (brain.effectCount || 0) === before && brain.map.id === mapId) {
+      t += yield {};
+      if (planner && planner.id !== bot.charId) { const l = planLine(planner); if (l && l.at !== planAt) break; }
+      else if (planner && t > 2 && moved(standers, occupancy(brain, rects, count))) break;
+    }
+  }
+  yield* brain.follow(lead.name, { leader: true, close: 120, until: () => brain.map.id !== mapId });
+}
+
 /**
  * A stage of spots: `count` members on the right `count` of the spots. Nobody knows the answer, so the bots work
  * through the combinations in one order they all share, going on to the next each time the stage shows it was
  * wrong, and tell the leader when to check. With more members than spots to fill, the leader stays off them to check;
  * with just enough, the leader takes one too. `stand(spot)` gets a bot onto one.
  */
-export function* standOnSpots(brain, lead, { mapId, spots, count, word, stand, ask = ['ok check', `${lead.name} check`] }) {
+export function* standOnSpots(brain, lead, { mapId, spots, count, word, stand, ask = ['ok check', `${lead.name} check`], rects = null }) {
+  // (where the NPC's rectangles are known: planned from what everyone stands on, a person too)
+  if (rects) return yield* standByPlan(brain, lead, { mapId, spots, count, word, stand, ask, rects });
   const bot = brain.bot, list = combos(spots.length, count);
   const startedAt = Date.now(), wrongsBefore = brain.wrongCount || 0;
   let tried = -1;

@@ -24,8 +24,9 @@ export const Leading = (Base) => class extends Base {
   acceptsInvite() { return false; }
 
   event(name, a) {
-    // the others calling for a check (a party quest's spots: "ok check", "Leader talk to cloto")
-    if (name === 'groupChat' && a[0]?.mode === 1 && a[0].name !== this.bot.name && /\bcheck\b|cloto|\beak\b|talk to/i.test(a[0].text)) this.checkAsked = Date.now();
+    // the others calling for a check (a party quest's spots: "ok check", "Leader talk to cloto", and a person's "try
+    // again" - which it chatted back to, without going to ask)
+    if (name === 'groupChat' && a[0]?.mode === 1 && a[0].name !== this.bot.name && /\bcheck\b|cloto|\beak\b|talk to|\bagain\b|\bretry\b|\btry (it|now|that)\b/i.test(a[0].text)) this.checkAsked = Date.now();
     // a person answering its call for members
     if (name === 'chat' && this.run?.state === 'gathering') this.answered(a[0]);
     super.event(name, a);

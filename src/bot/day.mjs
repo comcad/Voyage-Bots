@@ -31,6 +31,17 @@ export function marketFull(bot) {
   return all.length >= 8 && all.filter((b) => b.def.role === 'merchant').length > all.length * MARKET_SHARE;
 }
 
+/**
+ * The share of the bots in the game that hang out in Henesys and its market, as a town's regulars do: under it, some
+ * of those who could take it up do so without waiting for their stint to end (brain.mjs lifeCheck), so the town is
+ * never empty. As this one's thread sees it (the threads mix alike).
+ */
+const HANGOUT_SHARE = 0.13;
+export function hangoutsShort(bot) {
+  const all = [...(bot.service?.bots?.values?.() || [])].filter((b) => b.state === 'online');
+  return all.length >= 8 && all.filter((b) => b.def.role === 'hangout').length < all.length * HANGOUT_SHARE;
+}
+
 /** Why it takes up a role, for its log. */
 export const WHY = {
   grinder: 'out to hunt for a while',

@@ -11,7 +11,7 @@ import { voyage, canWalk, gateTo, AFLOAT } from '../world/ships.mjs';
 import { mobKind } from '../world/mobs.mjs';
 import { line, answer, asks, proposes, nameIn, shout, TALK_X } from './chat.mjs';
 import { stockValue } from './market.mjs';
-import { nextRole, stintFor, WHY, marketFull } from './day.mjs';
+import { nextRole, stintFor, WHY, marketFull, hangoutsShort } from './day.mjs';
 import { routeBetween, inFm, portalIndex, wayFailed, wayWorked, wayDead, wayCut } from '../world/route.mjs';
 import { pqFor, pqByKey } from '../pq/index.mjs';
 import { an } from './runs.mjs';
@@ -1123,6 +1123,12 @@ export class Brain {
       const back = Date.now() - (d.leftMarket || 0) > 30 * 60000 && !marketFull(bot);
       if (back && base === 'merchant' && value >= 100000) return to('merchant', 0, 'back to the market with things to sell');
       if (back && value >= 150000 && chance(0.5)) return to('merchant', rand(20, 40), 'a bag of things worth selling: off to the Free Market');
+    }
+    // Henesys short of people hanging out: one about town or back from hunting, with mesos enough to take a break,
+    // takes it up now and then (a look every few minutes, not every bot at once)
+    if (!poor && (role === 'grinder' || role === 'townsperson') && !bot.party && Date.now() > (this.hangLook || 0)) {
+      this.hangLook = Date.now() + rand(2, 5) * 60000;
+      if (hangoutsShort(bot) && chance(0.35)) return to('hangout', 0, WHY.hangout);
     }
     // a party quest of its level short of people looking for a party at its NPC: off to look for one there now and
     // then, whatever it is doing (runs.pqWanted: not every bot at once, not one that looked or ran one lately)

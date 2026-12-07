@@ -562,6 +562,14 @@ export class Combat {
         const pot = (low && (this.find(2, (id) => id === 2000005) || this.find(2, (id) => id === 2000004))) || this.find(2, (id) => HP_POTIONS.has(id) && id !== 2000004 && id !== 2000005) || this.find(2, (id) => HP_POTIONS.has(id));
         if (pot) { bot.ch?.useItem(pot.slot, pot.id); this.potionAt = now; this.usedOne(pot); return; }
       }
+      // (somewhere safe - a town, the Free Market - and hurt, with potions and mesos to spare: drunk back up, as a
+      // player does between hunts, not left standing hurt for an hour getting it back ten at a time; it keeps a stock
+      // for the field)
+      const m = bot.map, safe = !!m && !bot.mobs.size && (m.town || !m.mobSpawns?.length);
+      if (safe && s.maxHp && s.hp < s.maxHp * 0.9 && now - this.potionAt > 1500 && this.potionCount() > 15 && ((bot.meso || 0) >= 20000 || this.potionCount() >= 40)) {
+        const pot = this.find(2, (id) => HP_POTIONS.has(id) && id !== 2000004 && id !== 2000005);
+        if (pot) { bot.ch?.useItem(pot.slot, pot.id); this.potionAt = now; this.usedOne(pot); return; }
+      }
       // (mana under a quarter, or too little for two of its attack skills)
       const need = this.skillMp();
       if (s.maxMp && (s.mp < s.maxMp * 0.25 || (need && s.mp < need * 2))) {

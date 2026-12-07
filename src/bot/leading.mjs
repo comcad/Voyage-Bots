@@ -239,10 +239,35 @@ export const Leading = (Base) => class extends Base {
     const here = !!bot.def.lead?.here;
     // (channel 1 first when it is free there: most looking for a party wait there, so a party fills soonest)
     if (!here && bot.channel !== 0 && (svc.channelCount || 1) > 1 && !svc.runs.active('pq', key, 0, bot)) yield* this.toChannel(0, `most look for ${an(info.short)} party on channel 1`);
-    const taken = svc.runs.active('pq', key, bot.channel, bot) || !(yield* svc.runs.claimAcross(bot, 'pq', key));
+    let taken = svc.runs.active('pq', key, bot.channel, bot) || !(yield* svc.runs.claimAcross(bot, 'pq', key));
     // (taken on this channel: one where it isn't, if any)
-    const other = taken ? this.freeChannel('pq', key) : null;
-    if (taken && other === null) return { ok: false, why: 'another party is getting one up on every channel' };
+    let other = taken ? this.freeChannel('pq', key) : null;
+    if (taken && other === null) {
+      // (taken on every channel: alone it gives up; with a person waiting on it, it doesn't leave them with nothing)
+      const people = bot.def.lead?.invite || [];
+      if (!people.length || !bot.def.lead?.here) return { ok: false, why: 'another party is getting one up on every channel' };
+      const who = people.join(' ');
+      // (one being got up on another channel, this thread's: they are pointed to it, its leader keeping them a place)
+      const g = [...svc.runs.runs.values()].find((r) => r.kind === 'pq' && r.key === key && r.state === 'gathering' && r.channel !== bot.channel);
+      if (g) {
+        const lb = svc.bots.get(g.leaderId);
+        if (lb?.def?.lead) lb.def.lead.invite = [...new Set([...(lb.def.lead.invite || []), ...people])];
+        if (lb?.brain) for (const n of people) (lb.brain.joiners ??= new Set()).add(String(n).toLowerCase());
+        this.speak(pick([`${who} ${g.leaderName} is making ${info.short} on ch${g.channel + 1}, cc there`, `${who} ${info.short} party forming on ch${g.channel + 1}, ${g.leaderName} will inv u`]));
+        yield* this.wait(rand(6, 9));
+        return { ok: false, why: `sent ${who} to ${g.leaderName}'s party on channel ${g.channel + 1}` };
+      }
+      // (else told so, and it waits for one to come free, a few minutes at most)
+      this.speak(pick([`${who} ${info.short} busy on every ch rn, ill make one when one frees up`, `${who} all chs have ${info.short} going, wait a sec ill get one up soon`]));
+      bot.setActivity(`waiting for ${an(info.short)} to come free on some channel`);
+      for (let t = 0; t < 300 && other === null && taken; t += 20) {
+        yield* this.wait(20);
+        // (free here first, or on another channel)
+        if (!svc.runs.active('pq', key, bot.channel, bot) && (yield* svc.runs.claimAcross(bot, 'pq', key))) { svc.runs.claim(bot, 'pq', key); taken = false; break; }
+        other = this.freeChannel('pq', key);
+      }
+      if (taken && other === null) { this.speak(`sry ${who}, still busy everywhere`); return { ok: false, why: 'taken on every channel, a while' }; }
+    }
     if (!here && this.needsShopping?.()) yield* this.restock();
     bot.setActivity(`off to get ${an(info.short)} up`);
     if (this.map.id !== info.recruit && !(yield* this.travel(info.recruit))) return { ok: false, why: `no way to ${mapName(info.recruit)}` };

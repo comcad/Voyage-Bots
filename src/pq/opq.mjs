@@ -86,7 +86,7 @@ const opq = {
     return null;
   },
 
-  info: { key: 'opq', name: 'Orbis PQ', short: 'OPQ', levels: [51, 70], party: [5, 6], recruit: 200080101, npc: ENTRY_NPC, auto: true },
+  info: { key: 'opq', name: 'Orbis PQ', short: 'OPQ', levels: [51, 70], party: [5, 6], recruit: 200080101, npc: ENTRY_NPC, auto: true, gather: { most: 900, settle: 300 } },
 
   /**
    * The leader's part, room by room from the center tower: the clouds at the entrance put down on Eak's light; each

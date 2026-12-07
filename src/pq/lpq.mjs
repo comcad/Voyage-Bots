@@ -55,8 +55,9 @@ const lpq = {
   stageOf(mapId) { const s = stageOf(mapId); return s ? { quest: 'lpq', stage: s } : null; },
 
   // (not got up by the bots themselves: stage 5's first room can't be climbed out of yet)
+  // (gather: its helpers come by train from Orbis, or from all over Ludibrium; eight minutes was not enough for five)
   // (six: stage 8 wants five on its boxes while the leader checks)
-  info: { key: 'lpq', name: 'Ludibrium PQ', short: 'LPQ', levels: [35, 50], party: [6, 6], recruit: 221024500, npc: ENTRY_NPC, auto: false },
+  info: { key: 'lpq', name: 'Ludibrium PQ', short: 'LPQ', levels: [35, 50], party: [6, 6], recruit: 221024500, npc: ENTRY_NPC, auto: false, gather: { most: 900, settle: 300 } },
 
   /**
    * The leader's part: each stage's passes to its sign; stage 6 climbed; stage 8 the sign asked whenever the others

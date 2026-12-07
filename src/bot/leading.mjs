@@ -305,7 +305,8 @@ export const Leading = (Base) => class extends Base {
     // (the people whose call for a party got it to lead one: invited first, once they are here)
     for (const n of bot.def.lead?.invite || []) (this.joiners ??= new Set()).add(String(n).toLowerCase());
     if (this.joiners?.size) this.speak(pick([`${[...bot.def.lead.invite].join(' ')} making ${info.short} party, inv coming`, `ok ill make a ${info.short} party, inv`, `making ${info.short}, inviting`]));
-    if (!(yield* this.gather(run))) return { ok: false, why: 'not enough for a party' };
+    // (a quest far from most of its levels - Ludibrium's, Orbis' - gives its helpers longer to get there: info.gather)
+    if (!(yield* this.gather(run, info.gather || {}))) return { ok: false, why: 'not enough for a party' };
     // (the quest taken here while the party was made: over to a channel where it is free, or a wait for it)
     if (taken && !(yield* this.roomForRun(run, info))) return { ok: false, why: 'the quest stayed taken on every channel' };
     // the quest's NPC starts it for the party

@@ -260,6 +260,13 @@ export class ChannelSession {
       else if (type === 1 || type === 2) this.emit('gameBox', { owner, ...readGameBox(r, type) });
       else { this.emit('shopBox', { owner, oid: 0 }); this.emit('gameBox', { owner, oid: 0 }); }
     });
+    // fame: its own given (0: whose, up or down, their fame now), a refusal (1 to 4), or fame it was given (5: by whom)
+    on(S.FAME_RESPONSE, (r) => {
+      const status = r.ubyte();
+      if (status === 0) { const name = r.string(), up = r.ubyte() === 1; this.emit('fame', { kind: 'gave', name, up, fame: r.short() }); }
+      else if (status === 5) { const from = r.string(); this.emit('fame', { kind: 'got', from, up: r.ubyte() === 1 }); }
+      else this.emit('fame', { kind: 'refused', code: status });
+    });
     on(S.GIVE_BUFF, () => this.emit('buffGiven'));
     on(S.CANCEL_BUFF, () => this.emit('buffGone'));
     on(S.DAMAGE_PLAYER, (r) => { const id = r.int(), from = r.byte(), damage = r.int(); this.emit('playerDamaged', { id, from, damage }); });
@@ -400,6 +407,10 @@ export class ChannelSession {
   partyInvite(name) { this.send(new Writer(C.PARTY_OPERATION).byte(4).string(name)); }
   partyDeny(inviter, me, why) { this.send(new Writer(C.DENY_PARTY_REQUEST).byte(why).string(inviter).string(me)); }
   faceExpression(n) { this.send(new Writer(C.FACE_EXPRESSION).int(n)); }
+  /** Someone's fame raised (or lowered), by their character id: they have to be on the map. */
+  giveFame(cid, up = true) { this.send(new Writer(C.GIVE_FAME).int(cid).byte(up ? 1 : 0)); }
+  /** A scroll from the Use tab (its slot) on an equip (its slot; negative: worn): 1 for no White Scroll, 0 for not through a skill. */
+  useScroll(scrollSlot, equipSlot) { this.send(new Writer(C.USE_UPGRADE_SCROLL).int(Date.now() | 0).short(scrollSlot).short(equipSlot).short(1).byte(0)); }
   /** The buddy list: ask someone (by name, into the default group), take a request (by character id), or turn one down / drop a buddy. */
   buddyAdd(name, group = 'Default Group') { this.send(new Writer(C.BUDDYLIST_MODIFY).byte(1).string(name).string(group)); }
   buddyAccept(cid) { this.send(new Writer(C.BUDDYLIST_MODIFY).byte(2).int(cid)); }

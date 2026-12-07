@@ -6,6 +6,7 @@
  */
 import { findPlace } from '../world/places.mjs';
 import { pqFor } from '../pq/index.mjs';
+import { styled } from './voice.mjs';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
@@ -59,7 +60,7 @@ export class Friends {
     const bot = this.bot, k = String(name || ''), w = WEIGHT[how] || 0, now = Date.now();
     if (!k || !w || k === bot.name) return;
     const f = this.all[k];
-    if (f) { f.n += w; f.last = now; this.save(); return; }
+    if (f) { f.n += w; f.last = now; this.save(); this.maybeFame(k); return; }
     const p = bot.memory?.people?.[k];
     const score = p ? Object.entries(p.what || {}).reduce((s, [h, n]) => s + (WEIGHT[h] || 0) * n, 0) : w;
     if (score < FRIEND_AT || Object.keys(this.all).length >= MOST) return;
@@ -70,6 +71,37 @@ export class Friends {
   }
   save() { this.bot.service?.store?.save?.(); }
 
+  /**
+   * Fame for a friend, as friends give it each other: after something done together, with the friend still there,
+   * now and then - once a day at most (the game's rule), from level 15, and each friend once a month.
+   */
+  maybeFame(name) {
+    const bot = this.bot, d = bot.def, today = new Date().toISOString().slice(0, 10), month = today.slice(0, 7);
+    if ((bot.stats?.level || 0) < 15 || d.famedOn === today || d.famed?.[name] === month || Math.random() > 0.35 || !bot.ch?.giveFame) return;
+    const o = [...(bot.others?.values() || [])].find((p) => p.name === name);
+    if (!o) return;
+    d.famedOn = today;
+    setTimeout(() => {
+      if (bot.state !== 'online' || !bot.others?.has(o.id)) { d.famedOn = null; return; }
+      this.faming = name;
+      bot.ch.giveFame(o.id, true);
+    }, 2500 + Math.random() * 5000);
+  }
+  /**
+   * The server on fame: its own given (noted, with whom this month); refused (not today: no more tries today; not this
+   * person this month: noted); or fame it was given - a thank you to the giver, when they are there to hear it.
+   */
+  famed(e) {
+    const bot = this.bot, d = bot.def, today = new Date().toISOString().slice(0, 10);
+    if (e.kind === 'gave') { (d.famed ??= {})[e.name] = today.slice(0, 7); bot.log(`${e.up ? 'raised' : 'lowered'} ${e.name}'s fame (${e.fame} now)`); this.save(); }
+    else if (e.kind === 'refused') { if (e.code === 4 && this.faming) (d.famed ??= {})[this.faming] = today.slice(0, 7); else if (e.code !== 3) d.famedOn = null; this.save(); }
+    else if (e.kind === 'got' && e.up) {
+      bot.memory?.met?.(e.from, 'famed it');
+      const there = [...(bot.others?.values() || [])].some((p) => p.name === e.from);
+      if (there && Math.random() < 0.8) bot.brain?.speak?.(styled(bot, pick([`ty ${e.from}`, 'tyy', 'thx for the fame', 'ty :)', `ty ${e.from}!`, 'oo ty'])));
+    }
+    this.faming = null;
+  }
   /** A whisper to a buddy, after the time it takes to type. */
   tell(name, text) {
     const bot = this.bot;

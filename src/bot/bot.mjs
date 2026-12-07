@@ -378,6 +378,7 @@ export class Bot {
     if (this.snapTimer) return;
     this.snapTimer = setTimeout(() => { this.snapTimer = null; if (this.inventory) this.memory.snapshot(); }, 3000);
   }
+  on_fame(e) { this.friends.famed(e); }
   on_buddies(list) { this.friends.listed(list); }
   on_buddyRequest(q) { this.friends.requested(q); }
   on_buffGiven() { this.buffs.given(); }

@@ -12,6 +12,7 @@ import { mobKind } from '../world/mobs.mjs';
 import { line, answer, asks, proposes, nameIn, shout, TALK_X } from './chat.mjs';
 import { stockValue } from './market.mjs';
 import { styled, voiceOf, habitsOf } from './voice.mjs';
+import { useScroll } from './upgrade.mjs';
 import { nextRole, stintFor, WHY, marketFull, hangoutsShort } from './day.mjs';
 import { routeBetween, inFm, portalIndex, wayFailed, wayWorked, wayDead, wayCut } from '../world/route.mjs';
 import { pqFor, pqByKey } from '../pq/index.mjs';
@@ -1610,6 +1611,8 @@ export class TownBrain extends Brain {
    */
   *idle(sec) {
     const bot = this.bot;
+    // (in town with a moment to itself: a scroll it carries that goes with something it wears, used; one a while)
+    if (this.map?.town && !this.body?.seat && Date.now() > (this.scrollAt || 0)) { this.scrollAt = Date.now() + rand(40, 120) * 1000; yield* useScroll(this); }
     let t = 0;
     while (t < sec) {
       const step = rand(1.5, 5);

@@ -46,6 +46,8 @@ export const Leading = (Base) => class extends Base {
     if (!wants) return;
     if (o.level && (o.level < run.levels[0] || o.level > run.levels[1])) { this.speak(`sorry ${run.short} is ${run.levels[0]}-${run.levels[1]}`); return; }
     (this.joiners ??= new Set()).add(o.name.toLowerCase());
+    // (a person: kept a place and asked before any bot - gather)
+    if (!o.bot && this.bot.def.lead) this.bot.def.lead.invite = [...new Set([...(this.bot.def.lead.invite || []), o.name])];
     this.bot.log(`${o.name} answered the call`);
   }
 
@@ -182,6 +184,43 @@ export const Leading = (Base) => class extends Base {
   }
 
   /**
+   * A party made while its quest was taken on this channel (got up for a person who called): a channel where it is
+   * free - the party told in its chat, over it goes, and the members waited for there -, or a wait here until it is
+   * free, ten minutes at most, the party told so. True when the quest can be started where it is.
+   */
+  *roomForRun(run, info) {
+    const bot = this.bot, svc = bot.service, key = run.key;
+    const takenHere = () => {
+      for (const r of svc.runs.runs.values()) if (r !== run && r.kind === 'pq' && r.key === key && r.channel === bot.channel) return true;
+      const c = svc.runs.claims.get(`pq:${key}:${bot.channel}`);
+      if (c && c.botId !== bot.id && Date.now() < c.until && svc.bots.get(c.botId)?.state === 'online') return true;
+      const held = svc.hub?.runClaims?.get(`pq:${key}:${bot.channel}`);
+      return held !== undefined && held !== null && held !== bot.id && !svc.bots.has(held);
+    };
+    let told = false;
+    for (let waited = 0; waited < 600; waited += 20) {
+      if (!takenHere() && (yield* svc.runs.claimAcross(bot, 'pq', key))) { svc.runs.claim(bot, 'pq', key); return true; }
+      const ch = this.freeChannel('pq', key);
+      if (ch !== null && (yield* svc.runs.claimAcross(bot, 'pq', key, ch))) {
+        svc.runs.claim(bot, 'pq', key, ch);
+        const say = pick([`${info.short} busy on this ch, cc ch${ch + 1} everyone`, `cc ch${ch + 1} guys, ${info.short} is free there`, `${info.short} taken here, going ch${ch + 1}, follow`]);
+        if (yield* this.runOnChannel('pq', key, ch, `the ${info.name} is taken on channel ${bot.channel + 1}`, say, { party: true, linger: rand(8, 12) })) {
+          // (the party over after it, a minute and a half at most)
+          const away = () => (bot.party?.members || []).some((m) => m.id !== bot.charId && ![...bot.others.values()].some((o) => o.id === m.id));
+          for (let t = 0; t < 90 && away();) t += yield* this.waitFor(1);
+          return true;
+        }
+      }
+      if (!told) {
+        told = true;
+        this.speak(pick([`${info.short} busy rn, wait a bit`, `${info.short} taken atm, we go when its free`, 'its taken rn, wait for it to open up']), { party: true });
+        bot.setActivity(`waiting with its party for ${an(info.short)} to come free`);
+      }
+      yield* this.wait(20);
+    }
+    return false;
+  }
+  /**
    * A party over the quest's size (someone took an old invite late, as a person may): the last to join asked to
    * leave, with a word, as a leader would - the quest won't start for it as it is.
    */
@@ -239,54 +278,33 @@ export const Leading = (Base) => class extends Base {
     const here = !!bot.def.lead?.here;
     // (channel 1 first when it is free there: most looking for a party wait there, so a party fills soonest)
     if (!here && bot.channel !== 0 && (svc.channelCount || 1) > 1 && !svc.runs.active('pq', key, 0, bot)) yield* this.toChannel(0, `most look for ${an(info.short)} party on channel 1`);
+    // (got up for a person who called for a party: the party is made here and now, the person asked first, whatever
+    // has the quest on this channel; where to run it is seen to once the party is made - roomForRun)
+    const forPerson = here && (bot.def.lead?.invite || []).length > 0;
     let taken = svc.runs.active('pq', key, bot.channel, bot) || !(yield* svc.runs.claimAcross(bot, 'pq', key));
     // (taken on this channel: one where it isn't, if any)
-    let other = taken ? this.freeChannel('pq', key) : null;
-    if (taken && other === null) {
-      // (taken on every channel: alone it gives up; with a person waiting on it, it doesn't leave them with nothing)
-      const people = bot.def.lead?.invite || [];
-      if (!people.length || !bot.def.lead?.here) return { ok: false, why: 'another party is getting one up on every channel' };
-      const who = people.join(' ');
-      // (one being got up on another channel, this thread's: they are pointed to it, its leader keeping them a place)
-      const g = [...svc.runs.runs.values()].find((r) => r.kind === 'pq' && r.key === key && r.state === 'gathering' && r.channel !== bot.channel);
-      if (g) {
-        const lb = svc.bots.get(g.leaderId);
-        if (lb?.def?.lead) lb.def.lead.invite = [...new Set([...(lb.def.lead.invite || []), ...people])];
-        if (lb?.brain) for (const n of people) (lb.brain.joiners ??= new Set()).add(String(n).toLowerCase());
-        this.speak(pick([`${who} ${g.leaderName} is making ${info.short} on ch${g.channel + 1}, cc there`, `${who} ${info.short} party forming on ch${g.channel + 1}, ${g.leaderName} will inv u`]));
-        yield* this.wait(rand(6, 9));
-        return { ok: false, why: `sent ${who} to ${g.leaderName}'s party on channel ${g.channel + 1}` };
-      }
-      // (else told so, and it waits for one to come free, a few minutes at most)
-      this.speak(pick([`${who} ${info.short} busy on every ch rn, ill make one when one frees up`, `${who} all chs have ${info.short} going, wait a sec ill get one up soon`]));
-      bot.setActivity(`waiting for ${an(info.short)} to come free on some channel`);
-      for (let t = 0; t < 300 && other === null && taken; t += 20) {
-        yield* this.wait(20);
-        // (free here first, or on another channel)
-        if (!svc.runs.active('pq', key, bot.channel, bot) && (yield* svc.runs.claimAcross(bot, 'pq', key))) { svc.runs.claim(bot, 'pq', key); taken = false; break; }
-        other = this.freeChannel('pq', key);
-      }
-      if (taken && other === null) { this.speak(`sry ${who}, still busy everywhere`); return { ok: false, why: 'taken on every channel, a while' }; }
-    }
+    const other = taken && !forPerson ? this.freeChannel('pq', key) : null;
+    if (taken && !forPerson && other === null) return { ok: false, why: 'another party is getting one up on every channel' };
     if (!here && this.needsShopping?.()) yield* this.restock();
     bot.setActivity(`off to get ${an(info.short)} up`);
     if (this.map.id !== info.recruit && !(yield* this.travel(info.recruit))) return { ok: false, why: `no way to ${mapName(info.recruit)}` };
     // (at the quest's NPC, the ones waiting there told where it is getting one up, as a player would, and over it goes)
-    if (taken) {
+    if (taken && !forPerson) {
       // (the channel it goes to held for it first: those waiting here hear where it is going, and would get there and
       // take it before it does)
       if (svc.runs.active('pq', key, other, bot) || !(yield* svc.runs.claimAcross(bot, 'pq', key, other))) return { ok: false, why: 'another party is getting one up' };
       svc.runs.claim(bot, 'pq', key, other);
-      // (those whose call got it to lead one named first, so they know to come over)
-      const names = (bot.def.lead?.invite || []).join(' ');
-      const say = (names ? `${names} ` : '') + pick([`${info.short} taken on ch${bot.channel + 1}, getting one up on ch${other + 1}`, `${info.short} busy here, going ch${other + 1} for ${info.short}`, `cc to ch${other + 1} for ${info.short}, making a party there`]);
-      if (!(yield* this.runOnChannel('pq', key, other, `the ${info.name} is taken on channel ${bot.channel + 1}`, say, names ? { linger: rand(8, 12) } : {}))) return { ok: false, why: 'another party is getting one up' };
+      const say = pick([`${info.short} taken on ch${bot.channel + 1}, getting one up on ch${other + 1}`, `${info.short} busy here, going ch${other + 1} for ${info.short}`, `cc to ch${other + 1} for ${info.short}, making a party there`]);
+      if (!(yield* this.runOnChannel('pq', key, other, `the ${info.name} is taken on channel ${bot.channel + 1}`, say))) return { ok: false, why: 'another party is getting one up' };
+      taken = false;
     }
     const run = this.run = svc.runs.open(bot, svc.runs.spec('pq', key));
     // (the people whose call for a party got it to lead one: invited first, once they are here)
     for (const n of bot.def.lead?.invite || []) (this.joiners ??= new Set()).add(String(n).toLowerCase());
     if (this.joiners?.size) this.speak(pick([`${[...bot.def.lead.invite].join(' ')} making ${info.short} party, inv coming`, `ok ill make a ${info.short} party, inv`, `making ${info.short}, inviting`]));
     if (!(yield* this.gather(run))) return { ok: false, why: 'not enough for a party' };
+    // (the quest taken here while the party was made: over to a channel where it is free, or a wait for it)
+    if (taken && !(yield* this.roomForRun(run, info))) return { ok: false, why: 'the quest stayed taken on every channel' };
     // the quest's NPC starts it for the party
     run.state = 'starting';
     yield* this.wait(rand(2, 4));

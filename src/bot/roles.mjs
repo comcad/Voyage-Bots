@@ -606,7 +606,7 @@ export class Helper extends Orders(BossFighting(Shopping(Fighting(TownBrain)))) 
     // calling gets one got up on a channel where it is free, told so, as leadPq goes over and says where; a party being
     // got up here already, its leader invites them)
     const busy = svc.runs.active('pq', want.key, bot.channel, bot);
-    if (busy && (!people.length || busy.state === 'gathering')) return false;
+    if (busy && (!people.length || (busy.state === 'gathering' && (busy.joined?.size || 0) < (busy.party?.[1] || info.party[1]) - 1))) return false;
     if (!people.length && !chance(0.35)) return false;   // (not every one of them at the same moment)
     if (people.length) {
       // (one of those waiting answers a person's call, not each of them)

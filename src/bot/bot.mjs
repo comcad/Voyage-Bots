@@ -20,6 +20,7 @@ import { classOf } from './looks.mjs';
 import { bossById, bossesOn } from '../world/bosses.mjs';
 import { inFm } from '../world/route.mjs';
 import { HANGOUT } from '../world/training.mjs';
+import { GameTable } from './minigame.mjs';
 
 const LOG_KEEP = 200;
 
@@ -49,11 +50,18 @@ export class Bot {
     this.logs = [];
     this.activity = 'offline';
     this.brain = null;
+    this.table = null;           // the Omok / Match Cards room it sits in (minigame.mjs)
     this.lastTick = 0; this.interval = 100;
     this.handler = new Proxy({}, { get: (_, ev) => (...a) => this.event(String(ev), a) });
   }
 
   get name() { return this.def.name; }
+  /** Its role's mind; a new one (another role, its next job) gets up from a game room it sat in first. */
+  get brain() { return this._brain; }
+  set brain(b) {
+    if (this._brain && b !== this._brain && this.table?.open) { this.ch?.roomOp(0x0A); this.log('left the game room: off to something else'); this.table = null; }
+    this._brain = b;
+  }
   get id() { return this.def.id; }
 
   log(text, level = 'info') {
@@ -185,6 +193,8 @@ export class Bot {
     const map = getMap(f.mapId, true);
     this.fieldAt = Date.now();
     this.others.clear(); this.mobs.clear(); this.drops.clear(); this.npcs.clear(); this.reactors.clear(); this.merchants.clear();
+    // (a game room is left with the map: the server closes it)
+    if (this.table) { this.table.open = false; this.table = null; }
     if (!map) { this.log(`no map data for ${f.mapId}`, 'error'); return; }
     // the Free Market lets you out where you came in from: that map, noted on the way in (kept over a relog, as the
     // server keeps it); gone once out
@@ -269,7 +279,29 @@ export class Bot {
   }
   on_disconnected() { if (this.state !== 'offline') { this.ch = null; this.stop('the server closed the connection'); } }
   on_changeChannel(addr) { this.pendingChannel?.(addr); }
-  on_spawnPlayer(p) { this.others.set(p.id, { id: p.id, name: p.name, level: p.level, job: p.job, x: p.x, y: p.y, fh: p.fh, bot: this.service?.isBot?.(p.id) ?? false, seen: Date.now(), shop: p.shop || null }); }
+  on_spawnPlayer(p) { this.others.set(p.id, { id: p.id, name: p.name, level: p.level, job: p.job, x: p.x, y: p.y, fh: p.fh, bot: this.service?.isBot?.(p.id) ?? false, seen: Date.now(), shop: p.shop || null, game: p.game ? { ...p.game, since: Date.now() } : null }); }
+  /** A game room's box over someone on the map: put up, changed (someone sat down, a game on) or taken down. */
+  on_gameBox(b) {
+    const o = this.others.get(b.owner);
+    if (!o) return;
+    if (!b.oid) { o.game = null; return; }
+    const since = o.game?.oid === b.oid ? o.game.since : Date.now();
+    o.game = { type: b.type, oid: b.oid, title: b.title, locked: b.locked, piece: b.piece, count: b.count, cap: b.cap, playing: b.playing, since };
+  }
+  /**
+   * The game room it sits in: opened or sat down in (one it didn't ask for, a moment ago, is left at once), and what
+   * happens in it; or the game's no to a room it asked for.
+   */
+  on_game(e) {
+    if (e.op === 'error') { if (this.brain) this.brain.gameError = e.code; return; }
+    if (e.op === 'room') {
+      if (!this.brain?.expectRoom || Date.now() - this.brain.expectRoom > 10000) { this.ch?.roomOp(0x0A); return; }
+      this.brain.expectRoom = 0;
+      this.table = new GameTable(this, e);
+      return;
+    }
+    this.table?.on(e);
+  }
   /** A personal shop put up or taken down over someone on the map. */
   on_shopBox(b) { const o = this.others.get(b.owner); if (o) o.shop = b.oid ? { oid: b.oid, title: b.title } : null; }
   on_removePlayer(id) { this.others.delete(id); }

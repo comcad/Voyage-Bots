@@ -11,7 +11,7 @@ import { Bot } from './bot/bot.mjs';
 import { makeName, nameAllowed, starterLook, makeSetup, jobFor, startJob, jobName, PERSONALITIES, isAmmo, weaponOf, ammoItems } from './bot/looks.mjs';
 import { chooseJob, JOB_CLASSES } from './world/jobs.mjs';
 import { brainOf as brainFor } from './bot/island.mjs';
-import { stintFor } from './bot/day.mjs';
+import { stintFor, ROLES } from './bot/day.mjs';
 import { getMap } from './world/maps.mjs';
 import { troubleList, mergeTrouble } from './world/trouble.mjs';
 import { Llm } from './llm.mjs';
@@ -165,7 +165,7 @@ export class BotService {
     const now = Date.now(), key = `${heard.channel}:${heard.map?.id}:${speakerId}:${text}`;
     const kept = this.chatPicks.get(key);
     if (kept && now - kept.at < 5000) return kept.id;
-    for (const [k, v] of this.chatPicks) if (now - v.at > 5000) this.chatPicks.delete(k);
+    for (const [k, v] of this.chatPicks) if (now - v.at > (v.ttl || 5000)) this.chatPicks.delete(k);
     const id = this.pickListener(heard, speakerId, speaker, text, now);
     this.chatPicks.set(key, { id, at: now });
     this.spoke(heard, speakerId, now);
@@ -231,11 +231,11 @@ export class BotService {
   }
 
   /** The first bot to claim a line (by key) answers it; the others hearing it get false. */
-  claimLine(key, botId) {
-    if (this.hub) return this.hub.claimLine(key, botId);
+  claimLine(key, botId, ttl = 5000) {
+    if (this.hub) return this.hub.claimLine(key, botId, ttl);
     const now = Date.now(), kept = this.chatPicks.get(key);
-    if (kept && now - kept.at < 5000) return kept.id === botId;
-    this.chatPicks.set(key, { id: botId, at: now });
+    if (kept && now - kept.at < (kept.ttl || 5000)) return kept.id === botId;
+    this.chatPicks.set(key, { id: botId, at: now, ttl });
     return true;
   }
 
@@ -390,7 +390,7 @@ export class BotService {
       name, gender, cls, level, job, accountName, accountId: acc.id,
       starter: starterLook(gender, spec.look || {}),
       personality: PERSONALITIES[spec.personality] ? spec.personality : 'friendly',
-      role: ['townsperson', 'grinder', 'helper', 'merchant', 'leader'].includes(spec.role) ? spec.role : 'townsperson',
+      role: ROLES.includes(spec.role) ? spec.role : 'townsperson',
       startMap, channel: Math.max(0, Number(spec.channel) || 0),
       helpWith: spec.helpWith || 'anyone',
     };

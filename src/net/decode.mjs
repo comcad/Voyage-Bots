@@ -193,14 +193,28 @@ export function readSpawnPlayer(r) {
   p.look = readCharLook(r);
   r.int(); r.int(); p.chair = r.int();
   p.x = r.short(); p.y = r.short(); p.stance = r.ubyte(); p.fh = r.short();
-  // then its pets, its mount, and the box over it: a personal shop's (4: its object id and title)
+  // then its pets, its mount, and the box over it: a personal shop's (4: its object id and title) or a game room's
+  // (1 Omok, 2 Match Cards: see readGameBox)
   try {
     r.ubyte();
     while (r.ubyte() === 1) { r.int(); r.string(); r.skip(8 + 2 + 2 + 1 + 2 + 1 + 1); }
     r.skip(12);
-    if (r.available && r.ubyte() === 4) p.shop = { oid: r.int(), title: r.string() };
+    const box = r.available ? r.ubyte() : 0;
+    if (box === 4) p.shop = { oid: r.int(), title: r.string() };
+    else if (box === 1 || box === 2) p.game = readGameBox(r, box);
   } catch { /* (what was read is kept) */ }
   return p;
+}
+
+/**
+ * A game room's box over its owner (addAnnounceBox): the game (1 Omok, 2 Match Cards), the room's object id, its title,
+ * whether it has a password, the stone set (or the cards' size), how many sit in it of how many, and whether a game is
+ * on.
+ */
+export function readGameBox(r, type) {
+  const g = { type, oid: r.int(), title: r.string(), locked: r.bool(), piece: r.ubyte(), count: r.ubyte(), cap: r.ubyte() };
+  g.playing = r.ubyte() !== 0;
+  return g;
 }
 
 /** spawnMonsterInternal: object id, controller byte, mob id, statuses, where, stance, footholds, how it appears. */

@@ -102,7 +102,7 @@ export class Hub {
         (this.pqBy ??= [])[i] = m.pq || {};
         break;
       }
-      case 'ask': w.postMessage({ t: 'answer', id: m.id, value: m.q === 'listener' ? this.listenerFor(m.data) : m.q === 'claim' ? this.claimLine(m.data.key, m.data.botId) : m.q === 'runClaim' ? this.claimRun(m.data) : null }); break;
+      case 'ask': w.postMessage({ t: 'answer', id: m.id, value: m.q === 'listener' ? this.listenerFor(m.data) : m.q === 'claim' ? this.claimLine(m.data.key, m.data.botId, m.data.ttl) : m.q === 'runClaim' ? this.claimRun(m.data) : null }); break;
       case 'runRelease': { const k = `${m.kind}:${m.key}:${m.channel}`; if (this.runClaims.get(k)?.botId === m.botId) this.runClaims.delete(k); break; }
       case 'talking': this.talkingWith(m.name, m.botId); break;
       case 'reply': { const c = this.calls.get(m.id); if (c) { this.calls.delete(m.id); if (m.ok) c.resolve(m.value); else c.reject(new Error(m.error)); } break; }
@@ -227,7 +227,7 @@ export class Hub {
     const now = Date.now(), key = `${q.channel}:${q.map}:${q.speakerId}:${q.text}`;
     const kept = this.chatPicks.get(key);
     if (kept && now - kept.at < 5000) return kept.id;
-    for (const [k, v] of this.chatPicks) if (now - v.at > 5000) this.chatPicks.delete(k);
+    for (const [k, v] of this.chatPicks) if (now - v.at > (v.ttl || 5000)) this.chatPicks.delete(k);
     const id = this.pickListener(q, now);
     this.chatPicks.set(key, { id, at: now });
     this.saidAt.set(`${q.channel}:${q.map}:${q.speakerId}`, now);
@@ -262,10 +262,11 @@ export class Hub {
     this.runClaims.set(k, { botId, at: Date.now() });
     return true;
   }
-  claimLine(key, botId) {
+  /** The first bot to claim a key has it for `ttl` ms (a line to answer: 5 s; a seat or a game room: longer). */
+  claimLine(key, botId, ttl = 5000) {
     const now = Date.now(), kept = this.chatPicks.get(key);
-    if (kept && now - kept.at < 5000) return kept.id === botId;
-    this.chatPicks.set(key, { id: botId, at: now });
+    if (kept && now - kept.at < (kept.ttl || 5000)) return kept.id === botId;
+    this.chatPicks.set(key, { id: botId, at: now, ttl });
     return true;
   }
   talkingWith(name, botId) {

@@ -44,7 +44,7 @@ export class HubClient {
     return this.ask('listener', { channel: heard.channel, map: heard.map?.id, speakerId, speaker, text, at: who ? { x: who.x, y: who.y } : null, people });
   }
   /** Whether this bot is the one to answer a line (the first to claim it does). */
-  async claimLine(key, botId) { const v = await this.ask('claim', { key, botId }); return v === null ? true : v; }
+  async claimLine(key, botId, ttl) { const v = await this.ask('claim', { key, botId, ttl }); return v === null ? true : v; }
   /** A person talking with a bot: their next lines go to it while it stays close. */
   talkingWith(name, botId) { this.port.postMessage({ t: 'talking', name, botId }); }
 }

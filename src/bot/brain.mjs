@@ -1028,7 +1028,7 @@ export class Brain {
    */
   noticePeople(now) {
     const bot = this.bot, b = this.body, svc = bot.service;
-    if (!b || !this.map || bot.state !== 'online' || this.conversing || this.greeting || this.following || this.onField() || pqFor(this.map.id) || bot.trade?.room || this.shopOpen) return;
+    if (!b || !this.map || bot.state !== 'online' || this.conversing || this.greeting || this.following || this.onField() || pqFor(this.map.id) || bot.trade?.room || this.shopOpen || bot.table) return;
     for (const o of bot.others.values()) {
       if (o.bot || Math.abs(o.x - b.x) > 300 || Math.abs(o.y - b.y) > 200 || now < (this.noticed?.get(o.id) || 0)) continue;
       (this.noticed ??= new Map()).set(o.id, now + 120000);
@@ -1124,6 +1124,13 @@ export class Brain {
 
   /** A request (party, follow...) the role acts on; true when it answered. Roles add their own. */
   async request(from, text, kind) {
+    // a game of Omok or Match Cards: yes or not now (a hanger-out mostly yes), then its room or theirs (minigame.mjs)
+    if (asks.game(text) && this.orderGame && !this.bot.table && !this.onField()) {
+      const yes = chance(this.bot.def.role === 'hangout' ? 0.85 : 0.5);
+      this.speak(yes ? pick(['sure!', 'ok :)', 'ya lets play', 'sure why not', 'k']) : pick(['maybe later', 'nah im ok ty', 'not rn sorry']), { whisper: kind === 'whisper' ? from : null });
+      if (yes && kind !== 'whisper') setTimeout(() => { if (this.bot.state === 'online' && this.bot.brain === this) this.orderGame(from); }, 2500);
+      return true;
+    }
     if (asks.party(text) && !this.bot.party && this.bot.def.role !== 'helper') {
       const yes = chance(0.4);
       this.speak(line(yes ? 'partyYes' : 'partyNo', {}, this.bot.name), { whisper: kind === 'whisper' ? from : null });

@@ -7,8 +7,11 @@
  */
 import { stockValue } from './market.mjs';
 
+/** The roles a bot can be made with or given. */
+export const ROLES = ['townsperson', 'grinder', 'helper', 'merchant', 'leader', 'hangout'];
+
 /** How long a stint of each role lasts, in minutes (from, to). */
-const STINT = { grinder: [40, 100], merchant: [25, 70], townsperson: [15, 45], helper: [30, 80], leader: [60, 90] };
+const STINT = { grinder: [40, 100], merchant: [25, 70], townsperson: [15, 45], helper: [30, 80], leader: [60, 90], hangout: [30, 90] };
 
 /** A stint's length for a role, in minutes. */
 export function stintFor(role) {
@@ -33,17 +36,20 @@ export const WHY = {
   townsperson: 'time to hang around town for a while',
   merchant: 'off to the Free Market to trade for a while',
   helper: 'about town to help with party quests for a while',
+  hangout: 'off to Henesys to hang out and play mini games for a while',
 };
 
 /**
- * The role to take up once a stint is over: hunting, town or the market (and helping, for a helper at heart), by
- * what it needs, never the one it was playing. null when nothing else fits.
+ * The role to take up once a stint is over: hunting, town, hanging out in Henesys or the market (and helping, for a
+ * helper at heart), by what it needs, never the one it was playing. null when nothing else fits.
  */
 export function nextRole(bot) {
   const d = bot.def, base = d.baseRole || d.role, value = stockValue(bot), meso = bot.meso || 0;
   const w = {
     grinder: 3 + (meso < 20000 ? 2 : 0),
     townsperson: 2,
+    // (hanging out: one with mesos enough to take a break, likelier)
+    hangout: 1 + (meso >= 50000 ? 0.5 : 0),
     // (the market with something to sell, or mesos to buy with; one with neither would only turn round again; not
     // while it is as full as it gets)
     merchant: marketFull(bot) ? 0 : value >= 50000 ? 4 : value >= 15000 ? 1.5 : base === 'merchant' && meso >= 50000 ? 1 : 0,

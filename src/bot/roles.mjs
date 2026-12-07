@@ -1,6 +1,7 @@
 /**
  * The roles a bot plays, and the orders every role takes from the page: go to a map, follow a player, join a player's
- * party. The townsperson lives in brain.mjs, the grinder in grind.mjs, the party-quest helper and the leader here (the
+ * party. The townsperson lives in brain.mjs, the grinder in grind.mjs, the party-quest helper, the leader and the
+ * hanger-out here (mini games in minigame.mjs; the
  * quests in pq/, leading in leading.mjs, bosses in hunting.mjs).
  */
 import { Brain, TownBrain, rand, chance, pick } from './brain.mjs';
@@ -22,6 +23,7 @@ import { townOf, townsFrom, trainingMaps, trainingSpots, TOWNS, HANGOUT } from '
 import { voyage } from '../world/ships.mjs';
 import { BossFighting } from './hunting.mjs';
 import { Leading } from './leading.mjs';
+import { Gaming, HANGOUTS } from './minigame.mjs';
 import { bossByKey } from '../world/bosses.mjs';
 import { an, busyWith } from './runs.mjs';
 import '../pq/kpq.mjs';
@@ -55,7 +57,7 @@ const Orders = (Base) => class extends Base {
    */
   asGrinder(why, sec) {
     const bot = this.bot, d = bot.def, svc = bot.service;
-    if (!svc?.switchRole || d.manualRole || !['townsperson', 'merchant'].includes(d.role)) return null;
+    if (!svc?.switchRole || d.manualRole || !['townsperson', 'merchant', 'hangout'].includes(d.role)) return null;
     svc.switchRole(bot, 'grinder', sec / 60 + rand(10, 30), why);
     return bot.brain !== this ? bot.brain : null;
   }
@@ -398,7 +400,7 @@ const Orders = (Base) => class extends Base {
   *waitFor(sec) { let t = 0; while (t < sec) t += yield {}; return t; }
 };
 
-export class Townsperson extends Orders(Questing(Shopping(Fighting(TownBrain)))) {
+export class Townsperson extends Gaming(Orders(Questing(Shopping(Fighting(TownBrain))))) {
   get gearTrips() { return true; }
   *main() {
     // (about town, just taken up or just back in the game, where it can walk to Henesys: there most times, where
@@ -450,6 +452,105 @@ export class Townsperson extends Orders(Questing(Shopping(Fighting(TownBrain))))
   }
 }
 export class Grinder extends Orders(GrindBrain) {}
+
+/**
+ * A hanger-out: Henesys and its market are its day, as players spend one there: standing about where people are,
+ * sitting on the benches with them, chatting with whoever is around (with other bots more often than other roles do),
+ * playing Omok and Match Cards (its own room with a set, anyone's with a free seat, a person's sooner than a bot's),
+ * now and then over to the other of the two. One with the makings of a set takes them to Casey first. It stops for
+ * anyone who walks up and talks, unless it sits at a game.
+ */
+export class Hangout extends Gaming(Orders(Shopping(Fighting(TownBrain)))) {
+  get ownLife() { return true; }
+  stopsToTalk() { return !this.bot.table && super.stopsToTalk(); }
+  *main() {
+    const bot = this.bot;
+    yield* this.wait(rand(1, 3));
+    for (;;) {
+      // (a room it is in with nobody playing it: left)
+      if (bot.table && !this.tableGen) this.leaveTable();
+      if (this.lifeCheck()) return;
+      if (!HANGOUTS.includes(this.map.id)) {
+        // off to Henesys (or its market), from the Free Market the way it came in
+        const to = isFm(this.map.id) ? bot.def.fmFrom || HANGOUTS[0] : chance(0.75) ? HANGOUTS[0] : HANGOUTS[1];
+        bot.setActivity(`off to ${mapName(to)} to hang out`);
+        if (yield* this.travel(to)) { this.farTries = 0; continue; }
+        // (no way there from here: the town it is in will do, after a few tries)
+        this.farTries = (this.farTries || 0) + 1;
+        if (this.farTries < 4 || !this.map.town) { yield* this.idle(rand(20, 60)); continue; }
+      }
+      if (this.needsShopping?.() && chance(0.3)) { yield* this.restock(); continue; }
+      if (yield* this.makeSet()) continue;
+      // asked to play by someone with no room yet: theirs, once they open one
+      const w = this.waitRoomOf;
+      if (w && Date.now() < w.until) {
+        const o = [...bot.others.values()].find((p) => p.name.toLowerCase() === w.name && p.game && p.game.count < p.game.cap && !p.game.locked);
+        if (o) { this.waitRoomOf = null; if (yield* this.joinGame(o, { asked: true })) continue; }
+      }
+      // someone's room with a free seat: a person's more readily than a bot's
+      const rooms = this.openRooms(), people = rooms.filter((o) => !o.bot);
+      if (rooms.length && chance(people.length ? 0.6 : 0.35) && (yield* this.joinGame(people.length && chance(0.8) ? pick(people) : pick(rooms)))) continue;
+      // its own room now and then (not where a few are waiting for someone already)
+      if (Date.now() > (this.nextHost || 0) && chance(0.25) && this.gameSet() && this.openRooms(0).length < 3) {
+        this.nextHost = Date.now() + rand(4, 14) * 60000;
+        if (yield* this.hostGame()) continue;
+      }
+      // over to the other of the two now and then
+      if (chance(0.03)) {
+        const other = HANGOUTS.find((id) => id !== this.map.id);
+        if (other && HANGOUTS.includes(this.map.id)) { bot.setActivity(`over to ${mapName(other)}`); yield* this.travel(other); continue; }
+      }
+      const r = Math.random();
+      if (r < 0.4) {
+        bot.setActivity('hanging out');
+        const s = this.crowdSpot() || this.townSpot();
+        if (s) yield* this.walk(s.x, s.y, 12, 40);
+        yield* this.idle(rand(10, 45) / this.busy);
+      } else if (r < 0.7 && this.map.seats.length) {
+        const seat = yield* this.freeSeat();
+        if (seat) { bot.setActivity('sitting around'); yield* this.sitAround(seat, rand(30, 150)); } else yield* this.idle(rand(8, 25));
+      } else if (r < 0.78) {
+        bot.setActivity('afk');
+        yield* this.wait(rand(30, 120) / this.busy);
+      } else {
+        bot.setActivity('chilling');
+        yield* this.idle(rand(8, 30) / this.busy);
+      }
+    }
+  }
+  /** A spot near someone on the map (a person likelier than a bot), not on top of them; null with nobody about. */
+  crowdSpot() {
+    const b = this.body, people = [...this.bot.others.values()].filter((o) => Math.abs(o.x - b.x) < 2500 && Math.abs(o.y - b.y) < 1200);
+    if (!people.length) return null;
+    const w = people.map((o) => (o.bot ? 1 : 3));
+    let r = Math.random() * w.reduce((a, c) => a + c, 0), o = people[0];
+    for (let i = 0; i < people.length; i++) if ((r -= w[i]) <= 0) { o = people[i]; break; }
+    return this.spotNear(o.x + (chance(0.5) ? -1 : 1) * rand(40, 120), o.y, 40);
+  }
+  /**
+   * A seat to sit on: nobody on it as far as it can see, and no other bot on its way to it (claimed for the while it
+   * means to sit); one near people mostly. Null when none.
+   */
+  *freeSeat() {
+    const bot = this.bot, b = this.body, others = [...bot.others.values()];
+    const seats = this.map.seats.filter((s) => Math.hypot(s.x - b.x, s.y - b.y) < 1500 && !others.some((o) => Math.abs(o.x - s.x) < 14 && Math.abs(o.y - s.y) < 24));
+    if (!seats.length) return null;
+    const near = (s) => Math.min(400, ...others.map((o) => Math.hypot(o.x - s.x, o.y - s.y)));
+    const seat = seats.map((s) => ({ s, v: near(s) + rand(0, 250) })).sort((a, c) => a.v - c.v)[0].s;
+    let mine;
+    Promise.resolve(bot.service?.claimLine ? bot.service.claimLine(`seat:${bot.channel}:${this.map.id}:${seat.id}`, bot.id, 180000) : true).then((v) => { mine = v; }, () => { mine = false; });
+    for (let t = 0; mine === undefined && t < 3;) t += yield {};
+    return mine ? seat : null;
+  }
+  /** Sitting a while, free to chat with whoever is about meanwhile; up again after. */
+  *sitAround(seat, sec) {
+    if (!(yield* this.walk(seat.x, seat.y, 3))) return;
+    yield* this.wait(rand(0.3, 1));
+    this.bot.ch?.cancelChair(seat.id);
+    yield* this.idle(sec);
+    if (this.body.seat !== null && this.body.seat !== undefined) { this.bot.ch?.cancelChair(-1); yield* this.wait(0.5); }
+  }
+}
 
 /**
  * A party-quest helper: hangs around town waiting to be asked; says yes to a party invite from whoever its settings
@@ -820,6 +921,7 @@ export function brainFor(bot) {
     case 'grinder': return new Grinder(bot);
     case 'merchant': return new Merchant(bot);
     case 'leader': return new Leader(bot);
+    case 'hangout': return new Hangout(bot);
     default: return new Townsperson(bot);
   }
 }

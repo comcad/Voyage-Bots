@@ -5,7 +5,7 @@
 import { Connection } from './connection.mjs';
 import { Writer } from './packet.mjs';
 import { C, S } from './opcodes.mjs';
-import { readCharacterInfo, readSpawnPlayer, readMovement, writeMovement, readMob, readItem, readPartyStatus, hasSpTable, readCharLook, isRechargeable, fileTimeMs } from './decode.mjs';
+import { readCharacterInfo, readSpawnPlayer, readMovement, writeMovement, readMob, readItem, readPartyStatus, hasSpTable, readCharLook, readGameBox, isRechargeable, fileTimeMs } from './decode.mjs';
 
 /** STAT_CHANGED's bits, smallest first, as the server writes them. */
 const STAT_KEYS = { 0x1: 'skin', 0x2: 'face', 0x4: 'hair', 0x10: 'level', 0x20: 'job', 0x40: 'str', 0x80: 'dex', 0x100: 'int', 0x200: 'luk',
@@ -136,12 +136,30 @@ export class ChannelSession {
     // the trade window and personal shops (by the room's type: 3 a trade, 4 a shop): invited, the room, someone joining,
     // each side's items and mesos (a shop's rows), a confirm or a sale, chat, someone leaving, the end
     const shopRows = (r) => { const rows = []; for (let n = r.ubyte(), i = 0; i < n; i++) rows.push({ row: i, bundles: r.short(), per: r.short(), price: r.int(), item: readItem(r, false) }); return rows; };
+    // (a game record: an unused int, then wins, ties, losses and points)
+    const gameRecord = (r) => { r.int(); return { wins: r.int(), ties: r.int(), losses: r.int(), points: r.int() }; };
     on(S.PLAYER_INTERACTION, (r) => {
       const op = r.ubyte();
       if (op === 5) {
         const type = r.ubyte();
-        if (type === 0) { this.emit('pshop', { kind: 'error', code: r.ubyte() }); return; }
+        if (type === 0) {
+          // (the answer to a game room asked for a moment ago, or else to a shop)
+          const code = r.ubyte();
+          if (Date.now() - (this.gameAsked || 0) < 5000) { this.gameAsked = 0; this.emit('game', { op: 'error', code }); } else this.emit('pshop', { kind: 'error', code });
+          return;
+        }
         this.roomType = type;
+        if (type === 1 || type === 2) {
+          // an Omok (1) or Match Cards (2) room: its size byte, this player's seat, who sits where (look, name; to the
+          // end mark), their records, the title, the piece set (or the cards' size) and a tournament byte
+          this.gameAsked = 0;
+          const room = { op: 'room', type, me: (r.ubyte(), r.ubyte()), users: [null, null], records: [null, null] };
+          for (let seat = r.byte(); seat >= 0 && r.available > 0; seat = r.byte()) { readCharLook(r); room.users[seat] = r.string(); }
+          for (let seat = r.byte(); seat >= 0 && r.available > 0; seat = r.byte()) room.records[seat] = gameRecord(r);
+          room.title = r.string(); room.piece = r.ubyte();
+          this.emit('game', room);
+          return;
+        }
         if (type === 5) {
           // a hired merchant: who is in (to the end mark), notes, its owner, the owner's sales so far, then its rows
           r.ubyte(); const slot = r.short(); r.int(); r.string();
@@ -171,6 +189,25 @@ export class ChannelSession {
         return;
       }
       if (op === 2) { if (r.ubyte() === 3) { const name = r.string(); this.emit('trade', { kind: 'invite', name, serial: r.available >= 4 ? r.int() : 0 }); } return; }
+      if (this.roomType === 1 || this.roomType === 2) {
+        // in a game room: someone sitting down, chat (8: a seat and its line; 7: a notice), someone leaving (with a
+        // reason: the room is gone for this player), a tie or a take-back asked for and its answer, ready, the start
+        // (who goes second; the cards, for Match Cards), the result, a turn passed, a stone, a stone refused, a card
+        const e = { op };
+        if (op === 4) { e.seat = r.ubyte(); readCharLook(r); e.name = r.string(); e.record = r.available >= 20 ? gameRecord(r) : null; }
+        else if (op === 6) { const kind = r.ubyte(); if (kind === 7) { e.notice = r.ubyte(); e.name = r.string(); } else { e.seat = r.ubyte(); e.text = r.string(); } }
+        else if (op === 0x0A) { e.seat = r.ubyte(); if (r.available) e.reason = r.ubyte(); }
+        else if (op === 0x37) { e.accepted = r.ubyte() !== 0; if (e.accepted) { e.count = r.ubyte(); e.seat = r.ubyte(); } }
+        else if (op === 0x3D) { e.seat = r.ubyte(); if (this.roomType === 2) { e.cards = []; for (let n = r.ubyte(); n > 0; n--) e.cards.push(r.int()); } }
+        else if (op === 0x3E) { e.type = r.ubyte(); e.winner = r.ubyte(); }   // (0 won, 1 a tie, 2 a forfeit; the winner's seat)
+        else if (op === 0x3F) e.seat = r.available ? r.ubyte() : 0;
+        else if (op === 0x40) { e.x = r.int(); e.y = r.int(); e.color = r.ubyte(); }
+        else if (op === 0x41) e.code = r.ubyte();
+        else if (op === 0x44) { e.turn = r.ubyte(); e.index = r.ubyte(); if (e.turn === 0) { e.first = r.ubyte(); e.result = r.ubyte(); } }
+        if (op === 0x0A && e.reason !== undefined) this.roomType = 0;
+        this.emit('game', e);
+        return;
+      }
       if (this.roomType === 5) {
         if (op === 0x19) { const mesos = r.int(); this.emit('pshop', { kind: 'rows', mesos, rows: shopRows(r) }); }
         else if (op === 0x0a) { const seat = r.ubyte(), code = r.available ? r.ubyte() : 0; this.emit('pshop', { kind: 'left', seat, code }); if (code === 3 || code === 5 || code === 0x11) this.roomType = 0; }
@@ -215,11 +252,13 @@ export class ChannelSession {
     // Fredrick: what he holds (a store window) and his answer to taking it (0x1e done, 0x22 bag full...)
     on(S.FREDRICK, (r) => this.emit('fredrick', { kind: 'store', mode: r.ubyte() }));
     on(S.FREDRICK_MESSAGE, (r) => this.emit('fredrick', { kind: 'message', code: r.ubyte() }));
-    // a personal shop's box over its owner: put up (4, with its object id and title) or taken down (0)
+    // the box over someone: a personal shop's (4, with its object id and title), a game room's (1 Omok, 2 Match Cards:
+    // see gameBox) or none (0)
     on(S.UPDATE_CHAR_BOX, (r) => {
       const owner = r.int(), type = r.ubyte();
       if (type === 4) { const oid = r.int(), title = r.string(); this.emit('shopBox', { owner, oid, title }); }
-      else this.emit('shopBox', { owner, oid: 0 });
+      else if (type === 1 || type === 2) this.emit('gameBox', { owner, ...readGameBox(r, type) });
+      else { this.emit('shopBox', { owner, oid: 0 }); this.emit('gameBox', { owner, oid: 0 }); }
     });
     on(S.DAMAGE_PLAYER, (r) => { const id = r.int(), from = r.byte(), damage = r.int(); this.emit('playerDamaged', { id, from, damage }); });
     // social
@@ -355,6 +394,13 @@ export class ChannelSession {
   pshopVisit(oid) { this.send(new Writer(C.PLAYER_INTERACTION).byte(4).int(oid).byte(0).byte(0)); }
   pshopBuy(row, bundles) { if (bundles >= 1) this.send(new Writer(C.PLAYER_INTERACTION).byte(0x17).byte(row).short(bundles).int(0)); }
   pshopExit() { this.send(new Writer(C.PLAYER_INTERACTION).byte(0x0A)); this.roomType = 0; }
+  // a game room: open one (1 Omok with its stone set, 2 Match Cards with its size; a title, no password), sit down in
+  // someone's (its box's object id), and the room's own ops (op, then what `add` writes): chat 6, leave 0x0A, tie
+  // 0x32/0x33, give up 0x34, take back 0x36/0x37, leave after the game 0x38/0x39, ready 0x3A/0x3B, expel 0x3C, start
+  // 0x3D, pass 0x3F, a stone 0x40 (x, y, colour), a card 0x44 (1 the first of a turn / 0 the second, its place)
+  gameCreate(type, title, piece) { this.gameAsked = Date.now(); this.send(new Writer(C.PLAYER_INTERACTION).byte(0).byte(type).string(title).byte(0).byte(piece)); }
+  gameVisit(oid) { this.gameAsked = Date.now(); this.send(new Writer(C.PLAYER_INTERACTION).byte(4).int(oid).byte(0).byte(0)); }
+  roomOp(op, add = null) { const w = new Writer(C.PLAYER_INTERACTION).byte(op); add?.(w); this.send(w); if (op === 0x0A) this.roomType = 0; }
   // NX and the Cash Shop: the balance; in (it leaves the map); a buy with NX (1) by serial number; an item out of the
   // locker into the bag; out again (answered as a channel change)
   checkCash() { this.send(new Writer(C.CHECK_CASH)); }

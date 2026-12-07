@@ -33,6 +33,7 @@ const ROLE_WORDS = {
   helper: 'You are looking for a party to do party quests (Kerning, Ludibrium, Orbis) and gladly join whoever asks you to party.',
   grinder: 'You are busy training to level up; you chat while you train.',
   merchant: 'You hang out in the Free Market buying and selling: you call out what you sell and want (S>item / B>item), haggle a little, and trade through the trade window when the price is right.',
+  hangout: 'You are taking it easy in Henesys and Henesys Market: chilling with people, sitting around, chatting, and playing Omok and Match Cards with anyone up for a game.',
 };
 
 /**
@@ -59,7 +60,7 @@ function persona(bot, extra) {
   return [character, ...rules, extra ? `Extra notes from the server owner: ${extra}` : ''].filter(Boolean).join('\n');
 }
 
-const ACTIONS = ['nothing', 'follow', 'lead', 'go', 'train', 'party', 'stay', 'trade', 'give'];
+const ACTIONS = ['nothing', 'follow', 'lead', 'go', 'train', 'party', 'stay', 'trade', 'give', 'game'];
 
 /** The model's answer ({"line", "do", "place"}) as { line, do, place }; a bare line is taken as one, agreeing to nothing. */
 export function parseAnswer(text, botName) {
@@ -153,7 +154,7 @@ export class Llm {
       peer,
       '',
       `Answer with JSON only: {"line": "your chat reply", "do": "nothing", "place": "", "give": "", "get": ""${ctx.peer ? ', "end": false' : ''}}`,
-      `"do" is what your line agrees to, and you will really do it right after: "follow" = go along behind ${ctx.name} wherever they go (they lead); "lead" = you set off and ${ctx.name} comes after you, when they say they will follow you or ask you to lead or show them the way ("place": where you head; empty: where you were going anyway); "go" = head to a place; "train" = go hunt monsters at a place ("place" empty: hunt together with ${ctx.name} wherever they go); "party" = join ${ctx.name}'s party (they invite you); "stay" = stop following and stay here; "trade" = a trade with ${ctx.name} through the trade window: "give" what you hand over ("20 red potion", "500 mesos"), "get" what you want for it ("1000 mesos", "nothing" for a gift); "give" = a gift dropped at ${ctx.name}'s feet, "give" what you hand over ("5 red potion", "2000 mesos"); "nothing" = anything else. Only pick one when ${ctx.name} asked for it (or said yes to what you asked) and your line says yes; when your line asks them or suggests something, nothing is agreed yet: "nothing".`,
+      `"do" is what your line agrees to, and you will really do it right after: "follow" = go along behind ${ctx.name} wherever they go (they lead); "lead" = you set off and ${ctx.name} comes after you, when they say they will follow you or ask you to lead or show them the way ("place": where you head; empty: where you were going anyway); "go" = head to a place; "train" = go hunt monsters at a place ("place" empty: hunt together with ${ctx.name} wherever they go); "party" = join ${ctx.name}'s party (they invite you); "stay" = stop following and stay here; "trade" = a trade with ${ctx.name} through the trade window: "give" what you hand over ("20 red potion", "500 mesos"), "get" what you want for it ("1000 mesos", "nothing" for a gift); "give" = a gift dropped at ${ctx.name}'s feet, "give" what you hand over ("5 red potion", "2000 mesos"); "game" = play Omok or Match Cards with ${ctx.name} (you open a room if you have a set, or sit down in theirs); "nothing" = anything else. Only pick one when ${ctx.name} asked for it (or said yes to what you asked) and your line says yes; when your line asks them or suggests something, nothing is agreed yet: "nothing".`,
       ctx.with ? `You are going along with ${ctx.name} right now (keeping with them). If they say no, don't want to, or tell you to stop following them or leave them alone, "do" is "stay".` : '',
       `You carry: ${bot.trade?.carrying?.() || 'not much'}. Only offer what you carry, at about what it goes for (a bit more when selling, less when buying); never give away much for nothing, and never promise mesos you don't have.`,
       '"place": the map named for "go" or "train", as they called it ("ellinia", "ant tunnel"), else "".',

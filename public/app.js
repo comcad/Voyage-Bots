@@ -263,8 +263,9 @@ async function start() {
   options = await api('/options');
   fillSelect($('c-cls'), Object.keys(options.classes), (c) => c[0].toUpperCase() + c.slice(1));
   $('c-cls').value = 'warrior';
-  fillSelect($('c-role'), options.roles, (r) => ({ townsperson: 'Townsperson', grinder: 'Grinder', helper: 'Party quest helper', merchant: 'Free Market merchant', leader: 'Party leader (quests, bosses)' }[r] || r));
-  fillSelect($('d-role'), options.roles, (r) => ({ townsperson: 'Townsperson', grinder: 'Grinder', helper: 'Party quest helper', merchant: 'Free Market merchant', leader: 'Party leader (quests, bosses)' }[r] || r));
+  const roleLabel = (r) => ({ townsperson: 'Townsperson', grinder: 'Grinder', helper: 'Party quest helper', merchant: 'Free Market merchant', leader: 'Party leader (quests, bosses)', hangout: 'Hangout (Henesys, mini games)' }[r] || r);
+  fillSelect($('c-role'), options.roles, roleLabel);
+  fillSelect($('d-role'), options.roles, roleLabel);
   fillSelect($('c-personality'), options.personalities); fillSelect($('d-personality'), options.personalities);
   fillSelect($('c-want'), options.wants || ['random'], (w) => ({ random: 'a job of its own choosing', none: 'stays a beginner' }[w] || w[0].toUpperCase() + w.slice(1)));
   fillSelect($('d-lead'), options.runs || [], (r) => `${r.name} (${r.levels[0]}-${r.levels[1]})${r.auto ? '' : ' - not by itself yet'}`, (r) => `${r.kind}:${r.key}`);

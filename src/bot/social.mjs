@@ -15,6 +15,7 @@ import { mapName, getMap } from '../world/maps.mjs';
 import { findPlace } from '../world/places.mjs';
 import { sellable, wanted, priceWords, good, isFm } from './market.mjs';
 import { pqFor } from '../pq/index.mjs';
+import { HANGOUTS, MATCH_CARDS } from './minigame.mjs';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
@@ -46,6 +47,14 @@ const OFFER = ['ya i got {n}, {total} for all?', 'i can do {n} for {total}', 'go
 const YES_DEAL = ['deal', 'k sure', 'ok sounds good', 'k ty'];
 const NO_DEAL = ['too much lol', 'nvm then', 'hmm nah ty'];
 const BYE_PARTY = ['gtg ty for the party', 'ty for the exp', 'i gotta go, gg', 'thx for training :)'];
+const ASK_GAME = ['wanna play {game}?', '{game}?', 'u wanna play {game}?', 'play {game} w me?', 'bored, {game}?'];
+const YES_GAME = ['sure', 'ok :)', 'ya sure', 'k', 'sure why not', 'yes lets go'];
+const NO_GAME = ['nah im good', 'maybe later', 'not rn', 'im ok ty'];
+const OK_GAME = ['k opening a room', 'ok sec', 'k making a room', 'kk'];
+/** A bot's game set, as the chat sees it: 'omok', 'match cards' or null. */
+const setOf = (bot) => (bot.count?.(MATCH_CARDS) > 0 ? 'match cards' : [...Array(12).keys()].some((i) => bot.count?.(4080000 + i) > 0) ? 'omok' : null);
+/** Hangers-out chat more: a few minutes between chats, not ten or more. */
+const restFor = (bot) => (bot.def.role === 'hangout' ? rand(3, 8) : rand(...BOT_REST)) * 60000;
 const OOPS = ['oh wait i dont have that lol', 'hmm actually nvm', 'nvm i dont have it'];
 
 export class SocialBoard {
@@ -67,7 +76,8 @@ export class SocialBoard {
     const b = bot?.brain;
     if (!bot || bot.state !== 'online' || !bot.body || !b || this.busy.has(bot.id) || bot.body.dead) return false;
     if (!(Date.now() < (b.idleUntil || 0)) || b.keepPlan || b.conversing || b.meeting || b.shopOpen || b.pshopRoom || b.following || b.onJob || bot.trade?.room) return false;
-    if (!bot.map || !(bot.map.town || isFm(bot.map.id)) || pqFor(bot.map.id) || bot.def.role === 'leader' || bot.def.joinRun) return false;
+    if (bot.table) return false;
+    if (!bot.map || !(bot.map.town || isFm(bot.map.id) || HANGOUTS.includes(bot.map.id)) || pqFor(bot.map.id) || bot.def.role === 'leader' || bot.def.joinRun) return false;
     return Date.now() > (this.botRest.get(bot.id) || 0);
   }
 
@@ -75,7 +85,7 @@ export class SocialBoard {
   maybeChat(bot) {
     if (!this.on || !this.free(bot)) return false;
     const now = Date.now(), mapKey = `${bot.channel}:${bot.map.id}`;
-    if (now < (this.mapRest.get(mapKey) || 0) || !chance(0.3)) return false;
+    if (now < (this.mapRest.get(mapKey) || 0) || !chance(bot.def.role === 'hangout' ? 0.5 : 0.3)) return false;
     const near = [...this.service.bots.values()].filter((o) => o !== bot && o.map?.id === bot.map.id && o.channel === bot.channel && this.free(o)
       && Math.abs(o.body.x - bot.body.x) < NEAR_X && Math.abs(o.body.y - bot.body.y) < NEAR_Y
       && now > (this.pairRest.get(pairKey(bot, o)) || 0));
@@ -105,7 +115,7 @@ export class SocialBoard {
     const finish = (agreed) => {
       convo.done = true;
       this.busy.delete(a.id); this.busy.delete(b.id);
-      for (const x of [a, b]) this.botRest.set(x.id, Date.now() + rand(...BOT_REST) * 60000);
+      for (const x of [a, b]) this.botRest.set(x.id, Date.now() + restFor(x));
       a.memory?.met(b.name, 'chatted'); b.memory?.met(a.name, 'chatted');
       if (agreed && agreed.who.state === 'online' && agreed.to.state === 'online') {
         agreed.who.log(`agreed with ${agreed.to.name} in chat: ${agreed.do}${agreed.place ? ` (${agreed.place})` : ''}`);
@@ -195,6 +205,15 @@ export class SocialBoard {
       const deal = { items: [{ id: offer.id, qty: n }], meso: n * each };
       return { v, turns: [['a', ASK_ITEM], ['b', OFFER], ['a', ok ? YES_DEAL : NO_DEAL]], agreed: ok ? { who: b, to: a, do: 'trade', deal } : null };
     }
+    // a game: one of them hanging out, one with a set (the one with it opens the room, the other sits down)
+    const host = setOf(a) ? a : setOf(b) ? b : null;
+    if (host && (a.def.role === 'hangout' || b.def.role === 'hangout') && a.brain?.joinWhenOpen && b.brain?.joinWhenOpen && chance(0.4)) {
+      v.game = setOf(host);
+      const yes = chance(0.7);
+      const turns = [['a', ASK_GAME], ['b', yes ? YES_GAME : NO_GAME]];
+      if (yes) turns.push([host === a ? 'a' : 'b', OK_GAME]);
+      return { v, turns, agreed: yes ? { who: b, to: a, do: 'game', host } : null };
+    }
     // what b is working toward (its memory's gear goal), when it has one
     const goal = b.memory?.goals?.find((g) => !g.got);
     if (goal && chance(0.25)) {
@@ -233,6 +252,14 @@ export class SocialBoard {
         to.brain.orderGo?.(named);
         who.brain.orderFollow?.(to.name, rand(300, 600));
       } else if (to.brain.following !== who.name) who.brain.orderFollow?.(to.name, rand(180, 480));
+    } else if (x.do === 'game') {
+      // a game: the one with a set opens a room, the other sits down in it once it is up
+      const host = x.host || (setOf(to) ? to : setOf(who) ? who : null);
+      if (!host) { who.say(pick(['wait neither of us has a set lol', 'oh no set lol'])); return; }
+      const guest = host === who ? to : who;
+      host.log(`playing a game with ${guest.name}, as agreed`);
+      host.brain.hostFor?.(guest.name);
+      guest.brain.joinWhenOpen?.(host.name);
     } else if (x.do === 'trade') {
       if (x.deal) {
         // (the built-in deal: who sells the items to `to` for the mesos)

@@ -9,6 +9,7 @@ import { itemInfo, itemName, findItem } from '../world/items.mjs';
 import { botQuests } from '../world/quests.mjs';
 import { TOWN_SCROLLS } from '../world/scrolls.mjs';
 import { equipInfo, posOf, canWear, worth } from './gear.mjs';
+import { gameKeeps } from './minigame.mjs';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
@@ -115,6 +116,8 @@ export function keeps(bot) {
     if (isAmmoId(it.id) || recently(bot.def.lastBought, it.id)) add(it.id, 1e9);
     if (tab === 1 && willWear(bot, it)) add(it.id, 1);
   }
+  // (game sets, and what makes one while it has none)
+  if (bot.count) gameKeeps(bot, add);
   return keep;
 }
 

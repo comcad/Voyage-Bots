@@ -205,6 +205,8 @@ export class GuildMind {
       setTimeout(() => this.whisperTo(from, pick(['k! meet at the guild hq in orbis', 'nice, guild hq in orbis, see u there', 'yay, orbis guild hq'])), rand(2500, 5000));
       return true;
     }
+    // (the founder calling it off: no more waiting in the hall)
+    if (t?.kind === 'cofound' && k === String(t.leader).toLowerCase() && /\b(nvm|off|cancel|cancelled|next time)\b/i.test(text)) { this.giveUp(`${from} called it off`); return true; }
     if (t?.kind === 'found' && this.asked.get(k) === 'asked') {
       this.asked.set(k, isYes(text) ? 'yes' : 'no');
       this.log(`${from} ${this.asked.get(k) === 'yes' ? 'is coming to found the guild' : 'is not coming to found the guild'}`);
@@ -268,7 +270,7 @@ export class GuildMind {
   /** Setting out to found one: with the level, the fee and some to spare, friends that are bots online, now and then. */
   maybeFound() {
     const bot = this.bot, d = bot.def, now = Date.now();
-    if ((bot.stats.level || 0) < FOUNDER.level || (bot.meso || 0) < FOUNDER.meso || now - (d.guildTry || 0) < RETRY_MS || !freeFor(bot) || !chance(0.5)) return;
+    if ((bot.stats.level || 0) < FOUNDER.level || (bot.meso || 0) < FOUNDER.meso || now < (d.guildRetryAt || 0) || !freeFor(bot) || !chance(0.5)) return;
     // (online: on its buddy list and logged in, or a bot of its own thread that is in the game)
     const here = new Set([...(bot.service?.bots?.values?.() || [])].filter((o) => o.state === 'online').map((o) => String(o.name).toLowerCase()));
     const online = (n) => { const b = bot.friends?.buddies?.get(String(n).toLowerCase()); return (!!b && !b.pending && b.channel >= 0) || here.has(String(n).toLowerCase()); };
@@ -278,7 +280,7 @@ export class GuildMind {
     const recruiting = crew.length < 2 && crowd >= 3;
     // (nobody about to call to: off to Henesys first, where people are, to call there)
     const goRecruit = crew.length < 2 && !recruiting;
-    d.guildTry = now;
+    d.guildTry = now; d.guildRetryAt = now + RETRY_MS;
     const name = guildName();
     this.asked = new Map(crew.map((n) => [n.toLowerCase(), 'asked']));
     this.task = { kind: 'found', name, crew: [...crew], asking: !goRecruit, recruiting, goRecruit, until: now + FOUNDING_MS };
@@ -308,9 +310,14 @@ export class GuildMind {
     this.gen = t.kind === 'found' ? this.found(b) : this.cofound(b);
     b.switchTo(this.gen);
   }
-  giveUp(why) {
+  giveUp(why, soon = /could not get|short of|did not go through|would not take/.test(why)) {
     const t = this.task;
     if (!t) return;
+    // (a founding stopped on the way, not by its people: tried again in a while, not hours; the crew told it is off)
+    if (t.kind === 'found') {
+      if (soon) this.bot.def.guildRetryAt = Date.now() + 20 * 60000;
+      for (const n of (t.crew || []).filter((c) => this.asked.get(c.toLowerCase()) === 'yes')) setTimeout(() => this.whisperTo(n, pick(['nvm, the guild is off for now :(', 'sorry guild is off, next time', 'nvm cant make the guild rn'])), rand(1500, 6000));
+    }
     this.log(`gave up on ${t.kind === 'found' ? `founding ${t.name}` : `founding ${t.leader}'s guild`}: ${why}`);
     this.task = null; this.gen = null;
   }

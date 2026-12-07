@@ -639,7 +639,11 @@ export class Bot {
     if (this.heardLines.length > 20) this.heardLines.shift();
   }
   whisper(to, text) { if (this.ch && text) { this.ch.whisper(to, text.slice(0, 70)); this.log(`whispered to ${to}: ${text}`); } }
-  emote(n) { this.ch?.faceExpression(n); if (this.brain) this.brain.facedAt = Date.now(); }
+  /** A face, as a player hits one; not while it sits in a game room, a trade or a shop, as the game won't take one then. */
+  emote(n) {
+    if (this.table || this.trade?.room || this.brain?.shopOpen || this.brain?.pshopRoom) return;
+    this.ch?.faceExpression(n); if (this.brain) this.brain.facedAt = Date.now();
+  }
   /** A face with a line now and then, as players hit one after a "lol" or a ":(". */
   faceFor(text) {
     const n = /\b(lol|lmao|haha+|hehe|xd)\b|:D|\^\^/i.test(text) ? 2 : /:\(|\b(noo+|ugh)\b|T_T|;_;/i.test(text) ? 4 : 0;

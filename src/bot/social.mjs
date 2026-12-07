@@ -39,14 +39,23 @@ const SMALL_TALK = [
   [['a', ['where do u train', 'any good training spots?', 'where u been leveling']], ['b', ['{place} is nice', 'i like {place}', 'try {place}']], ['a', ['ty ill check it out', 'k thx', 'oh nice']], ['b', ['np', 'gl', ':)']]],
   [['a', ['so laggy today lol', 'this bgm never gets old', '{map} is busy today', 'anyone else bored lol']], ['b', ['ikr', 'lol ya', 'true', 'same']], ['a', ['lol', ':P', 'xD']]],
   [['a', ['hey {b}', 'hi', 'yo']], ['b', ['hey', 'hi :)', 'sup']], ['a', ['wyd', 'what u up to', 'u busy?']], ['b', ['just chilling', 'bout to train', 'nothing much', 'waiting for a party']], ['a', ['same lol', 'nice', 'k cya around']], ['b', ['cya', 'later', ':)']]],
+  // (what has been going on with them, in the game and out of it)
+  [['a', ['finally hit {alv} lol', 'just leveled', 'almost died to a mushroom earlier lol']], ['b', ['gz!', 'grats', 'lol rip', 'nice gz']], ['a', ['ty', 'ty :)', 'took forever']], ['b', ['worth it', 'whats next for u?', 'gl on the next one']]],
+  [['a', ['got exams tomorrow and im on maple lol', 'should be studying rn', 'my mom keeps telling me to get off']], ['b', ['lol same', 'study after', 'gl lol', 'relatable']], ['a', ['5 more mins', 'ya ya', 'lol']], ['b', ['famous last words', ':P', 'lol']]],
+  [['a', ['anyone else hungry', 'eating ramen rn', 'pizza night']], ['b', ['now im hungry', 'ramen is the best', 'nice what kind']], ['a', ['lol', 'pepperoni', 'the spicy one']], ['b', ['good choice', 'yum', 'ok im getting food brb']]],
+  [['a', ['what music u listen to while grinding', 'got any songs for training']], ['b', ['mostly the maple bgm lol', 'rock', 'kpop', 'random youtube stuff']], ['a', ['nice', 'same honestly', 'the bgm hits different']], ['b', ['ikr', 'lol', ':)']]],
+  [['a', ['failed 3 scrolls in a row ugh', 'just failed a 60% lol']], ['b', ['rip', 'ouch', 'happens to the best of us']], ['a', ['im never scrolling again', 'so many mesos gone']], ['b', ['u say that now lol', 'u will tho', 'next one will pass']]],
+  [['a', ['work was so long today', 'so tired lol']], ['b', ['same', 'go sleep lol', 'what do u do?']], ['a', ['retail lol', 'just one more level', 'night shift']], ['b', ['oof', 'respect', 'lol fair']]],
+  [['a', ['u going to the pq later?', 'anyone doing kpq tonight']], ['b', ['maybe', 'if i finish this quest', 'ya probably']], ['a', ['k lmk', 'cool', 'ill be around']], ['b', ['will do', 'kk', ':)']]],
+  [['a', ['my cat keeps walking on my keyboard', 'my dog wants a walk lol']], ['b', ['lol', 'cute', 'pics or it didnt happen']], ['a', ['lol', 'every single time', 'she just sat on my desk']], ['b', ['give it pets', 'lol cats', ':)']]],
 ];
 /** A knot of three or four with the model off: what whoever's turn it is says, turn by turn (the last for the rest). */
 const GROUP_TALK = [
   ['hi guys', 'hey all', 'sup everyone', 'yo', 'heya', 'hi hi'],
   ['hey', 'hi', 'yo', 'sup', 'heya :)', 'hii'],
   ['hey', 'hi :)', 'whats up', 'sup', 'o/'],
-  ['what lvl is everyone', 'anyone training later?', 'so bored lol', '{map} is busy today', 'anyone doing pq today?', 'what r u guys up to'],
-  ['{lv} here', 'im {lv}', 'maybe later', 'lol same', 'nothing much', 'just chilling'],
+  ['what lvl is everyone', 'anyone training later?', 'so bored lol', '{map} is busy today', 'anyone doing pq today?', 'what r u guys up to', 'anyone else should be sleeping rn lol', 'just failed a scroll ugh', 'what did u guys eat today', 'finally got my job adv', 'anyone watching anything good lately'],
+  ['{lv} here', 'im {lv}', 'maybe later', 'lol same', 'nothing much', 'rip lol', 'ramen again lol', 'gz!', 'not really, u?', 'way too tired for this'],
   ['nice', 'lol', 'same', 'cool', 'ya', ':)', 'ikr'],
   ['k cya', 'gl all', 'later', 'lol', ':P', 'cya around'],
 ];

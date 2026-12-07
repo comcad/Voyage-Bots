@@ -37,6 +37,54 @@ const ROLE_WORDS = {
   hangout: 'You are taking it easy in Henesys and Henesys Market: chilling with people, sitting around, chatting, and playing Omok and Match Cards with anyone up for a game.',
 };
 
+/** A steady series of numbers from a bot's name: its made-up life outside the game stays the same from day to day. */
+function seeded(name, salt) {
+  let h = 2166136261;
+  for (const c of `${salt}:${name}:${salt}`) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); h ^= h >>> 13; }
+  const next = () => { h = (h + 0x6D2B79F5) | 0; let t = Math.imul(h ^ (h >>> 15), 1 | h); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  for (let i = 0; i < 4; i++) next();
+  return next;
+}
+const pickOf = (list, r = Math.random) => list[Math.floor(r() * list.length)];
+const LIFE = {
+  who: ['a high school student', 'a college student', 'working at a grocery store', 'working night shifts at a warehouse', 'a stay-at-home parent', 'working in an office',
+    'between jobs', 'working at a cafe', 'studying to be a nurse', 'working retail', 'a cook at a diner', 'in your last year of high school'],
+  hobby: ['play guitar', 'are really into anime', 'play soccer on weekends', 'draw a lot', 'skateboard', 'bake', 'are into k-pop', 'play piano', 'love horror movies',
+    'collect trading cards', 'play basketball', 'read a lot of manga', 'go to the gym', 'make music on your pc'],
+  pet: [null, null, 'a dog', 'a cat', 'two cats', 'a hamster', 'a lazy old dog', 'a parrot'],
+  lately: ['have exams this week', 'just started a new job', 'are getting over a cold', 'are going on a trip soon', 'are saving up for a new pc', 'keep staying up too late',
+    'just moved to a new place', 'keep fighting your sibling over the computer', 'are on break from school', 'had a long day', 'have a big test tomorrow you should be studying for',
+    'got a new phone', 'are sore from the gym', 'have a family thing this weekend'],
+  food: ['ramen', 'pizza', 'tacos', 'fried chicken', 'sushi', 'burgers', 'pho', 'mac and cheese', 'instant noodles', 'curry'],
+};
+/** A bot's made-up life outside the game, fixed for it: { who, hobby, pet, lately, food }. */
+export function lifeOf(bot) {
+  const r = seeded(bot.def?.name || bot.name, 'life'), who = pickOf(LIFE.who, r);
+  // (exams and school for one at school only)
+  const school = /student|school|studying/.test(who), lately = LIFE.lately.filter((l) => school || !/exam|test|school/.test(l));
+  return { who, hobby: pickOf(LIFE.hobby, r), pet: pickOf(LIFE.pet, r), lately: pickOf(lately, r), food: pickOf(LIFE.food, r) };
+}
+function lifeWords(bot) {
+  const l = lifeOf(bot);
+  return `Outside the game (your own made-up life, the same every time it comes up): you are ${l.who}, you ${l.hobby}${l.pet ? `, you have ${l.pet}` : ''}, lately you ${l.lately}, and you love ${l.food}.`;
+}
+const GAME_TOPICS = ['a drop you got, or one you keep not getting', 'how leveling is going and where you train', 'the job advancement you are working toward', 'prices in the Free Market lately',
+  'a party quest you did or want to do', 'a boss you want to take on', 'a scroll you passed or failed', 'lag or a disconnect earlier', 'a dumb way you died', 'the gear you are saving up for',
+  'which class is the most fun', 'a quest that is annoying you', 'how crowded the training spots are', 'what you would buy with a million mesos', 'a funny thing you saw someone do'];
+const LIFE_TOPICS = ['what you ate today', 'music you have been listening to', 'a show or movie you are watching', 'your plans for the weekend', 'the weather where you are', 'being tired',
+  'how school or work went today', 'another game you play', 'how late it is where you are'];
+/**
+ * Something a bot could bring up in a chat, so chats wander as players' do: what happened to it in the game lately
+ * (its own memory), the game in general, or its life outside the game.
+ */
+function topicFor(bot) {
+  const r = Math.random(), did = bot.memory?.did?.slice(-12) || [];
+  if (r < 0.4 && did.length) return `something that happened to you in the game lately: ${pickOf(did).text}`;
+  if (r < 0.7) return pickOf(GAME_TOPICS);
+  const l = lifeOf(bot), own = [`that you ${l.lately}`, `that you ${l.hobby}`, l.pet ? `your ${l.pet.replace(/^(a|an|two) /, '')}` : 'what you ate today', `how much you love ${l.food}`];
+  return Math.random() < 0.6 ? `your life outside the game: ${pickOf(own)}` : pickOf(LIFE_TOPICS);
+}
+
 /**
  * Who the bot is and how it talks, for the model. The server owner's own text (the page's style) goes after it, or,
  * when it has a {CHARACTER_MODULE} slot, around it, with the character put in the slot.
@@ -48,6 +96,7 @@ function persona(bot, extra) {
     `You are ${d.name}, a ${s.gender === 1 || d.gender === 1 ? 'female' : 'male'} level ${s.level || d.level} ${jobName(s.job ?? d.job)} playing an old-school 2D fantasy MMORPG (MapleStory v83).`,
     `Your personality: ${PERSONALITY_WORDS[d.personality] || PERSONALITY_WORDS.friendly}.`,
     voiceWords(bot),
+    lifeWords(bot),
     ROLE_WORDS[d.role] || ROLE_WORDS.townsperson,
     d.role === 'hangout' ? 'You came to town to hang out and chat: you are not going off to train, hunt or sell just now, so if someone asks you along, say maybe later ("do" stays "nothing").' : '',
     bot.guildMind?.guild ? `You are in the guild "${bot.guildMind.guild.name}".` : 'You are not in a guild.',
@@ -57,7 +106,8 @@ function persona(bot, extra) {
   ].filter(Boolean).join('\n');
   const rules = [
     'You are typing in the game\'s chat box. Write ONE short line, like a real player in 2008: usually lowercase, under 60 characters, casual, simple words, game slang is fine (lol, gz, ty, brb, kk, omw). No emoji (":)" and "xD" are fine), no hashtags, no quotes, never your own name as a prefix.',
-    'Stay in character as a player and talk about the game. Keep it friendly and clean. Never ask for or give real-world personal details, passwords or account information, and do not take part in anything hateful, sexual or harmful.',
+    'Stay in character as a player. Players talk about what happens to them in the game (drops, levels, deaths, quests, prices, plans) and about their lives outside it (school, work, food, music, shows, pets, the weekend); they tell little stories, have opinions and ask each other things. Your life outside the game is the made-up one above.',
+    'Keep it friendly and clean. Never ask for or give identifying details (real names, addresses, phone numbers, social media, which town or school), passwords or account information, and do not take part in anything hateful, sexual or harmful.',
     'If someone sincerely asks whether you are a bot or an AI, do not claim to be human: answer lightly and honestly (for example "lol yeah im a bot").',
   ];
   if (extra && extra.includes('{CHARACTER_MODULE}')) return [extra.replace(/\{CHARACTER_MODULE\}/g, character), '', ...rules].join('\n');
@@ -147,7 +197,7 @@ export class Llm {
           ? `You are in the trade window with ${ctx.name}. You have put in: ${side(ctx.inTrade.mine)}. They have put in: ${side(ctx.inTrade.theirs)}. They type: "${ctx.text}"`
           : ctx.opener
             ? ctx.talkOnly
-              ? `You have some time on your hands and walk up to ${ctx.name} to chat. Say the first thing: a hello, or something about the game, this town, your day, your level or gear.`
+              ? `You have some time on your hands and walk up to ${ctx.name} to chat. Say the first thing: a quick hi with something to talk about in the same line, not just a hello.`
               : `You have some time on your hands and walk up to ${ctx.name} to chat. Say the first thing: a hello, something about the game, asking them along to train somewhere that suits you both, or about something you need or have spare. Nothing is agreed yet, so "do" is "nothing" (a place you suggest goes in "place").`
             : `${where}: "${ctx.text}"`;
     const history = (bot.heardLines || []).slice(-10).map((l) => `${l.name}: ${l.text}`).join('\n');
@@ -167,7 +217,10 @@ export class Llm {
       '"place": the map named for "go" or "train", as they called it ("ellinia", "ant tunnel"), else "".',
       `You are level ${level}: turn down hunting spots far too strong or too weak for you.${level < 10 ? ' Under level 10 you cannot be in a party yet (the game won\'t let you), so say so if asked.' : ''}${never.length ? ` You never go to ${never.join(', ')}, nor anywhere you can only get to through it.` : ''}`,
       ctx.limited ? 'You can agree to train or party together ("train" or "party"). For anything else they ask (a trade, a game, going somewhere else) say maybe later and keep "do" as "nothing".' : '',
-      ctx.group?.length ? `You are standing in a knot of players with ${ctx.group.join(' and ')}, all chatting together: say one short line to the group, on what was just said or something of your own; you don't have to answer every line.` : '',
+      ctx.group?.length ? `You are standing in a knot of players with ${ctx.group.join(' and ')}, all chatting together: say one short line to the group, answering what was just said or bringing up something of your own; you don't have to answer every line.` : '',
+      // (chats between players wander: something to bring up, and no greeting or saying the same again)
+      ctx.peer || ctx.group?.length || ctx.opener ? `Something you could bring up if the chat needs something new: ${topicFor(bot)}.` : '',
+      'Don\'t greet again once you have (no "hey" or "lol hey" after the first line), don\'t repeat words or phrases from the chat above or from your own lines (like "just chillin"), and don\'t only agree: add something new (a little story, an opinion, news, or a question). Changing the subject is fine.',
       ctx.talkOnly ? 'This is small talk where you stand: you are not going anywhere or trading just now, so "do" stays "nothing"; if they ask you along or to trade, say maybe later.' : '',
       ctx.peer ? '"end": true when the chat is over (you said bye, or there is nothing more to say); a chat between players is a few lines, not long. Say yes or no to what they ask as you really would: you may be busy, or not feel like it.' : '',
     ].filter((l, i) => l || i === 3).join('\n');

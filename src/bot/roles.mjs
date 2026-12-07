@@ -526,10 +526,24 @@ export class Hangout extends Gaming(Orders(Shopping(Fighting(TownBrain)))) {
   crowdSpot() {
     const b = this.body, people = [...this.bot.others.values()].filter((o) => Math.abs(o.x - b.x) < 2500 && Math.abs(o.y - b.y) < 1200);
     if (!people.length) return null;
-    const w = people.map((o) => (o.bot ? 1 : 3));
-    let r = Math.random() * w.reduce((a, c) => a + c, 0), o = people[0];
-    for (let i = 0; i < people.length; i++) if ((r -= w[i]) <= 0) { o = people[i]; break; }
-    return this.spotNear(o.x + (chance(0.5) ? -1 : 1) * rand(40, 120), o.y, 40);
+    // the people about, in knots: those standing on about the same level within a few steps of each other
+    const knots = [];
+    for (const o of [...people].sort((p, q) => p.x - q.x)) {
+      const k = knots.find((n) => Math.abs(n.y - o.y) < 60 && o.x - n.right < 180);
+      if (k) { k.who.push(o); k.right = o.x; k.x = k.who.reduce((s, p) => s + p.x, 0) / k.who.length; } else knots.push({ who: [o], x: o.x, y: o.y, right: o.x });
+    }
+    // a small one to join (two to four: a person's likelier), seldom a big one; now and then a new spot of its own
+    // away from the big ones, so the town fills in small knots across the map, not one heap
+    const w = knots.map((k) => (k.who.length >= 5 ? 0.15 : k.who.length === 4 ? 0.5 : 1) * (k.who.some((o) => !o.bot) ? 2 : 1));
+    const big = knots.filter((k) => k.who.length >= 4);
+    const fresh = big.length ? 1.2 : 0.4;
+    let r = Math.random() * (w.reduce((a, c) => a + c, 0) + fresh);
+    for (let i = 0; i < knots.length; i++) if ((r -= w[i]) <= 0) return this.spotNear(knots[i].x + (chance(0.5) ? -1 : 1) * rand(40, 110), knots[i].y, 40);
+    for (let tries = 0; tries < 6; tries++) {
+      const s = this.townSpot?.(200);
+      if (s && !big.some((k) => Math.abs(k.x - s.x) < 350 && Math.abs(k.y - s.y) < 120)) return s;
+    }
+    return null;
   }
   /** Sitting a while, free to chat with whoever is about meanwhile; up again after. */
   *sitAround(seat, sec) {

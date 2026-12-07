@@ -912,8 +912,11 @@ export class Brain {
     const bot = this.bot, b = this.body, others = [...bot.others.values()];
     const seats = this.map.seats.filter((s) => Math.hypot(s.x - b.x, s.y - b.y) < within && !this.seatTaken(s));
     if (!seats.length) return null;
+    // (near someone, but not where a crowd sits already: a seat with four or more about it counts as far off, so the
+    // town fills in small knots, not one heap)
     const near = (s) => Math.min(400, ...others.map((o) => Math.hypot(o.x - s.x, o.y - s.y)));
-    const seat = seats.map((s) => ({ s, v: near(s) + rand(0, 250) })).sort((a, c) => a.v - c.v)[0].s;
+    const crowd = (s) => others.filter((o) => Math.abs(o.x - s.x) < 200 && Math.abs(o.y - s.y) < 80).length;
+    const seat = seats.map((s) => ({ s, v: near(s) + rand(0, 250) + (crowd(s) >= 4 ? 700 : 0) })).sort((a, c) => a.v - c.v)[0].s;
     let mine;
     Promise.resolve(bot.service?.claimLine ? bot.service.claimLine(`seat:${bot.channel}:${this.map.id}:${seat.id}`, bot.id, 180000) : true).then((v) => { mine = v; }, () => { mine = false; });
     for (let t = 0; mine === undefined && t < 3;) t += yield {};

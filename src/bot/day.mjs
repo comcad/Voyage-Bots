@@ -36,7 +36,7 @@ export function marketFull(bot) {
  * of those who could take it up do so without waiting for their stint to end (brain.mjs lifeCheck), so the town is
  * never empty. As this one's thread sees it (the threads mix alike).
  */
-const HANGOUT_SHARE = 0.13;
+const HANGOUT_SHARE = 0.18;
 export function hangoutsShort(bot) {
   const all = [...(bot.service?.bots?.values?.() || [])].filter((b) => b.state === 'online');
   return all.length >= 8 && all.filter((b) => b.def.role === 'hangout').length < all.length * HANGOUT_SHARE;

@@ -1238,9 +1238,11 @@ export class Brain {
     if (!poor && ['grinder', 'townsperson', 'merchant'].includes(role) && !bot.party && Date.now() > (this.hangLook || 0)) {
       this.hangLook = Date.now() + rand(2, 5) * 60000;
       if (hangoutsShort(bot)) {
-        const way = this.map.id === 100000000 ? [] : routeBetween(this.map.id, 100000000, this.keepAway(), 40, d.fmFrom);
+        // (one standing in Henesys or its market already just stays, nearly always)
+        const there = this.map.id === 100000000 || this.map.id === 100000100;
+        const way = there ? [] : routeBetween(this.map.id, 100000000, this.keepAway(), 40, d.fmFrom);
         const near = !!way && way.length <= 8;
-        if (near ? chance(role === 'merchant' ? 0.3 : 0.6) : role !== 'merchant' && chance(0.08)) { d.leftMarket = Date.now(); return to('hangout', 0, WHY.hangout); }
+        if (there ? chance(0.85) : near ? chance(role === 'merchant' ? 0.4 : 0.6) : role !== 'merchant' && chance(0.08)) { d.leftMarket = Date.now(); return to('hangout', 0, WHY.hangout); }
       }
     }
     // a party quest of its level short of people looking for a party at its NPC: off to look for one there now and

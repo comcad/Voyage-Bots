@@ -241,7 +241,9 @@ export const Leading = (Base) => class extends Base {
     if (this.map.id !== info.recruit && !(yield* this.travel(info.recruit))) return { ok: false, why: `no way to ${mapName(info.recruit)}` };
     // (at the quest's NPC, the ones waiting there told where it is getting one up, as a player would, and over it goes)
     if (taken) {
-      const say = pick([`${info.short} taken on ch${bot.channel + 1}, getting one up on ch${other + 1}`, `${info.short} busy here, going ch${other + 1} for ${info.short}`, `cc to ch${other + 1} for ${info.short}, making a party there`]);
+      // (those whose call got it to lead one named first, so they know to come over)
+      const names = (bot.def.lead?.invite || []).join(' ');
+      const say = (names ? `${names} ` : '') + pick([`${info.short} taken on ch${bot.channel + 1}, getting one up on ch${other + 1}`, `${info.short} busy here, going ch${other + 1} for ${info.short}`, `cc to ch${other + 1} for ${info.short}, making a party there`]);
       if (!(yield* this.runOnChannel('pq', key, other, `the ${info.name} is taken on channel ${bot.channel + 1}`, say))) return { ok: false, why: 'another party is getting one up' };
     }
     const run = this.run = svc.runs.open(bot, svc.runs.spec('pq', key));

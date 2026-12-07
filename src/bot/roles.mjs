@@ -600,10 +600,25 @@ export class Helper extends Orders(BossFighting(Shopping(Fighting(TownBrain)))) 
     // (a crowd of bots only when the bots get runs up among themselves, and room for another run; a person, always)
     const crowd = heard.length >= Math.max(2, info.party[0] - 2) && svc.settings?.runs !== false && svc.runs.runs.size < (Number(svc.settings?.maxRuns) || 3);
     // (only a party quest the bots can take a party through themselves: info.auto)
-    if (!info.auto || (!people.length && !crowd) || svc.runs.active('pq', want.key, bot.channel, bot)) return false;
+    if (!info.auto || (!people.length && !crowd)) return false;
+    // (taken here - a party inside, or a leader on its way to get one up -: a crowd of bots waits its turn, but a person
+    // calling gets one got up on a channel where it is free, told so, as leadPq goes over and says where; a party being
+    // got up here already, its leader invites them)
+    const busy = svc.runs.active('pq', want.key, bot.channel, bot);
+    if (busy && (!people.length || busy.state === 'gathering')) return false;
     if (!people.length && !chance(0.35)) return false;   // (not every one of them at the same moment)
-    if (!(yield* svc.runs.claimAcross(bot, 'pq', want.key))) return false;
-    svc.runs.claim(bot, 'pq', want.key);
+    if (people.length) {
+      // (one of those waiting answers a person's call, not each of them)
+      let mine;
+      const key = `pqcall:${want.key}:${bot.channel}:${people.map((h) => h.name).sort().join(',')}`;
+      Promise.resolve(svc.claimLine ? svc.claimLine(key, bot.id, 90000) : true).then((v) => { mine = v; }, () => { mine = false; });
+      for (let t = 0; mine === undefined && t < 3;) t += yield {};
+      if (!mine) return false;
+    }
+    if (!busy) {
+      if (yield* svc.runs.claimAcross(bot, 'pq', want.key)) svc.runs.claim(bot, 'pq', want.key);
+      else if (!people.length) return false;
+    }
     d.lead = { kind: 'pq', key: want.key, invite: people.map((h) => h.name), here: true };
     this.stopSeeking(null);
     const why = people.length ? `${people.map((h) => h.name).join(', ')} called for ${an(info.short)} party` : `${heard.length} others waiting for ${an(info.short)} party`;

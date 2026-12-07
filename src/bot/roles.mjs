@@ -789,11 +789,12 @@ export class Helper extends Orders(BossFighting(Shopping(Fighting(TownBrain)))) 
           if (key) svc.runs.seek(bot, key, rand(25, 45));
         }
         const want = this.seeking();
-        // (stocked up first: there is no store inside a party quest)
-        if (want && Date.now() - (this.pqStockAt || 0) > 10 * 60000 && this.lowForPq()) {
+        // (stocked up first: there is no store inside a party quest; and room made in its etc tab there, its cheapest
+        // goods sold, for the coupons and passes - the one trip to a store, before the quest, not one of its own)
+        if (want && Date.now() - (this.pqStockAt || 0) > 10 * 60000 && (this.lowForPq() || bot.freeSlots(4) < 3)) {
           this.pqStockAt = Date.now();
-          bot.log(`stocking up before ${an(pqByKey(want.key).info.short)}`);
-          yield* this.restock();
+          bot.log(`stocking up before ${an(pqByKey(want.key).info.short)}${bot.freeSlots(4) < 3 ? ', and making room in its bag' : ''}`);
+          yield* this.restock({ etcRoom: 3 });
           continue;
         }
         // (and room in its bag: a full etc tab takes no coupon or pass inside, and there is no store there either)

@@ -285,7 +285,8 @@ export const Leading = (Base) => class extends Base {
     // (taken on this channel: one where it isn't, if any)
     const other = taken && !forPerson ? this.freeChannel('pq', key) : null;
     if (taken && !forPerson && other === null) return { ok: false, why: 'another party is getting one up on every channel' };
-    if (!here && this.needsShopping?.()) yield* this.restock();
+    // (room in its etc tab for the passes: sold at the store it stocks up at, else dropped)
+    if (!here && (this.needsShopping?.() || bot.freeSlots(4) < 3)) yield* this.restock({ etcRoom: 3 });
     if (bot.freeSlots(4) < 2) yield* this.makeRoom?.(4, 2, `the ${info.name}`);
     bot.setActivity(`off to get ${an(info.short)} up`);
     if (this.map.id !== info.recruit && !(yield* this.travel(info.recruit))) return { ok: false, why: `no way to ${mapName(info.recruit)}` };

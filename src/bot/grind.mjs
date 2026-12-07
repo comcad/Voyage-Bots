@@ -502,6 +502,9 @@ export class GrindBrain extends HiredMerchanting(Questing(Shopping(Fighting(Town
       if (yield* this.collectFredrick()) continue;   // (a merchant of its that has closed)
       // (a bag nearly full: the junk out of it first)
       if (bot.freeSlots(4) < 3 || bot.freeSlots(2) < 2) yield* this.dropJunk(4, 400);
+      // (still full: its cheapest stacks dropped where it stands, as a player with a full bag does, rather than off to
+      // sell them; the market's goods last)
+      if (bot.freeSlots(4) < 2) yield* this.makeRoom(4, 2, 'its loot');
       // the store first when low on potions or ammunition, and a quest now and then when one fits
       if (this.needsShopping()) yield* this.restock();
       // the gear it works toward, when a store sells it and it has the mesos

@@ -188,8 +188,11 @@ export const Shopping = (Base) => class extends Base {
     return bot.freeSlots(tab) >= want;
   }
 
-  /** To the store, the selling and the buying, and out again. True when it got to shop. */
-  *restock() {
+  /**
+   * To the store, the selling and the buying, and out again. True when it got to shop. `etcRoom`: before a party quest,
+   * where a full etc tab takes no coupon or pass, its cheapest goods sold there too until that many slots are free.
+   */
+  *restock({ etcRoom = 0 } = {}) {
     const bot = this.bot, store = this.storeFor();
     // (no store to get to, or one it couldn't reach: not tried again for a while)
     const later = () => { bot.noShopUntil = Date.now() + rand(8, 15) * 60000; return false; };
@@ -218,6 +221,21 @@ export const Shopping = (Base) => class extends Base {
         kept.set(it.id, (kept.get(it.id) || 0) + Math.min(have, room));
         if (qty > 0 && (yield* this.shopDo(() => bot.ch?.shopSell(Number(slot), it.id, qty))) === 8) { sold++; noteSold(bot, it.id); }
       }
+    }
+    // (room for a party quest's coupons and passes: its cheapest goods, whole stacks, sold until it has the room - the
+    // least worth first, what the market keeps for it last; never a quest's, a scroll, a book or a ticket)
+    for (let n = 0; etcRoom && n < 8 && bot.freeSlots(4) < etcRoom; n++) {
+      let best = null;
+      for (const [slot, it] of Object.entries(bot.inventory?.[4] || {})) {
+        if (!it || Number(slot) <= 0) continue;
+        const info = itemInfo(it.id);
+        if (!info.price || info.quest || info.cash || NEVER_JUNK.has(Math.floor(it.id / 10000)) || TICKETS.has(it.id)) continue;
+        const pr = priceOf(it.id), worth = Math.max(info.price || 0, pr.known ? pr.each : 0) * (it.qty || 1), kp = keep.has(it.id) ? 1 : 0;
+        if (!best || kp < best.kp || (kp === best.kp && worth < best.worth)) best = { slot: Number(slot), id: it.id, qty: it.qty || 1, worth, kp };
+      }
+      if (!best || (yield* this.shopDo(() => bot.ch?.shopSell(best.slot, best.id, best.qty))) !== 8) break;
+      sold++; noteSold(bot, best.id);
+      for (let t = 0; t < 1 && bot.inventory?.[4]?.[best.slot]?.id === best.id; ) t += yield {};
     }
 
     // buying: potions to what it wants, mana potions for a magician, then its ammunition

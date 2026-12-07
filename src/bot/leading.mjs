@@ -8,6 +8,7 @@ import { rand, chance, pick } from './brain.mjs';
 import { pqByKey, pqFor } from '../pq/index.mjs';
 import { bossByKey } from '../world/bosses.mjs';
 import { botOf } from '../pq/common.mjs';
+import { pqCall } from './chat.mjs';
 import { an } from './runs.mjs';
 import { mapName } from '../world/maps.mjs';
 import { trainingSpots } from '../world/training.mjs';
@@ -34,12 +35,14 @@ export const Leading = (Base) => class extends Base {
   answered(m) {
     const o = this.bot.others.get(m.id), run = this.run;
     if (!o || !run) return;
-    // ("J>KPQ@@@@": someone looking for that party quest's party, whenever they say it)
+    // ("J>KPQ@@@@", "J>PQ", "LF KPQ", "kpq?": someone looking for that party quest's party, whenever they say it -
+    // chat.mjs pqCall; for a boss, "J>" and its name)
     const j = /^\s*j\s*>\s*([a-z]+)/i.exec(m.text);
+    const call = run.kind === 'pq' ? pqCall(m.text, run.short) : !!j && j[1].toLowerCase() === String(run.short).toLowerCase();
     // (its own bots are asked along from what they are doing, in gather; a bot run by another thread is known only by
-    // what it says, as a person is: its J> counts, the invite going over the game as anyone's does)
-    if (o.bot && (!j || botOf(this, o.id))) return;
-    const wants = j ? j[1].toLowerCase() === String(run.short).toLowerCase() : Date.now() - (this.lastCall || 0) <= 3 * MIN && /^\s*(me+|meee*|\+1|inv|invite|join|can i (join|come)|i('ll| will) (go|join|come)|me pls|me please)\b|\b(inv|invite) me\b|\bcan i join\b/i.test(m.text);
+    // what it says, as a person is: its call counts, the invite going over the game as anyone's does)
+    if (o.bot && (!call || botOf(this, o.id))) return;
+    const wants = call || Date.now() - (this.lastCall || 0) <= 3 * MIN && /^\s*(me+|meee*|\+1|inv|invite|join|can i (join|come)|i('ll| will) (go|join|come)|me pls|me please)\b|\b(inv|invite) me\b|\bcan i join\b/i.test(m.text);
     if (!wants) return;
     if (o.level && (o.level < run.levels[0] || o.level > run.levels[1])) { this.speak(`sorry ${run.short} is ${run.levels[0]}-${run.levels[1]}`); return; }
     (this.joiners ??= new Set()).add(o.name.toLowerCase());

@@ -205,3 +205,14 @@ export const proposes = (line) => /\?\s*(lol|lmao|haha|xd)?\s*$/i.test(String(li
 
 /** How long a person takes to answer: reading, thinking, typing (ms). */
 export function typingDelay(text) { return 1200 + Math.random() * 2500 + String(text).length * (90 + Math.random() * 70); }
+
+/**
+ * Whether a line is someone calling to join a party quest's party, as players type them at its NPC: "J>KPQ@@@@",
+ * "J>PQ" (at its NPC the quest there), "LF KPQ", "lfg pq", "kpq?", "kpq pls", "anyone kpq", "inv kpq". Not a leader
+ * calling for more ("LFM KPQ need 2", "kpq 2 spots"): that one is getting a party up, not after one.
+ */
+export function pqCall(text, short) {
+  const t = String(text || '').toLowerCase().replace(/@+/g, ' ').trim(), q = `(?:${String(short).toLowerCase()}|pq)`;
+  if (/\blfm\b|\bneed\s*\d|\d\s*(?:more|spots?|left)\b/.test(t)) return false;
+  return new RegExp(`^j\\s*>\\s*${q}\\b|\\b(?:lf|lfg|lfp|looking for|anyone|any1|inv|invite|join)\\s*(?:a\\s*)?${q}\\b|^${q}\\s*(?:\\?|pls|plz|please|anyone|any1|party)`).test(t);
+}

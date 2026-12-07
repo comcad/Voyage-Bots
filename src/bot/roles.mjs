@@ -6,7 +6,7 @@
  */
 import { Brain, TownBrain, rand, chance, pick } from './brain.mjs';
 import { GrindBrain, Fighting } from './grind.mjs';
-import { line, asks } from './chat.mjs';
+import { line, asks, pqCall } from './chat.mjs';
 import { pqFor, pqByKey } from '../pq/index.mjs';
 import { findPlace } from '../world/places.mjs';
 import { Questing } from './questing.mjs';
@@ -581,9 +581,9 @@ export class Helper extends Orders(BossFighting(Shopping(Fighting(TownBrain)))) 
   heardJ(m) {
     const bot = this.bot, want = this.seeking(), info = want && pqByKey(want.key)?.info;
     if (!info || !m || m.id === bot.charId || this.map?.id !== info.recruit) return;
-    const j = /^\s*j\s*>\s*([a-z]+)/i.exec(String(m.text || ''));
+    // ("J>KPQ", "J>PQ", "LF KPQ", "kpq?" and the like: chat.mjs pqCall)
     const o = bot.others.get(m.id);
-    if (!j || !o || j[1].toLowerCase() !== info.short.toLowerCase()) return;
+    if (!o || !pqCall(m.text, info.short)) return;
     (this.jHeard ??= new Map()).set(o.id, { name: o.name, person: !o.bot, at: Date.now() });
   }
   /**
@@ -721,7 +721,7 @@ export class Helper extends Orders(BossFighting(Shopping(Fighting(TownBrain)))) 
     // (enough calling for one here, or a person calling: it gets the party up itself)
     if (yield* this.takeLead(want, info)) return;
     bot.setActivity(`looking for ${an(info.short)} party`);
-    if (Date.now() - (this.lastJCall || 0) > rand(30, 70) * 1000) { this.lastJCall = Date.now(); bot.say(`J>${info.short}${ats(bot)}`); }
+    if (Date.now() - (this.lastJCall || 0) > rand(30, 70) * 1000) { this.lastJCall = Date.now(); bot.say(`J>PQ${ats(bot, 0, 10)}`); }   // ("J>PQ", bare or with a few @s: at its NPC, the quest there)
     for (let t = 0; t < 6 && !this.leader();) t += yield {};
     if (Date.now() > want.until && !this.leader()) this.stopSeeking('nobody asked it along');
   }

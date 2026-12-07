@@ -1258,7 +1258,13 @@ export class Brain {
       const key = chance(0.4) && svc.runs.pqWanted(bot);
       if (key && svc.runs.seek(bot, key, rand(25, 45), `${an(pqByKey(key).info.short)} could use more people: off to look for a party`)) return true;
     }
-    // the stint over: something else for a while (not for one hunting because it is short of mesos: on with that)
+    // the stint over: a party quest of its level short of people looking for a party, often, as a player done with a
+    // stretch of hunting goes to see if there is a party going; else something else for a while (not for one hunting
+    // because it is short of mesos: on with that)
+    if (Date.now() > d.roleUntil && !poor && role !== 'helper' && !settling && svc.runs && chance(0.6)) {
+      const key = svc.runs.pqWanted(bot);
+      if (key && svc.runs.seek(bot, key, rand(25, 45), `done with that for now, and ${an(pqByKey(key).info.short)} could use more people: off to look for a party`)) return true;
+    }
     if (Date.now() > d.roleUntil && !(poor && role === 'grinder') && next()) return true;
     // a party quest or a boss hunt of its own, now and then (the board says whether one fits and is worth it)
     if ((role === 'grinder' || role === 'helper') && !bot.party) {

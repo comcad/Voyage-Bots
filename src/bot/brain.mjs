@@ -1068,6 +1068,17 @@ export class Brain {
    * run, or in a person's party, it stays as it is until that is over. True when it switched (the plan in hand ends
    * there).
    */
+  /**
+   * Whether it is short of mesos: under what a stock of potions costs at its level (2,000, and 200 a level). From
+   * then it is out to earn - it hunts, whatever else its day would have it at - until it has three times that.
+   */
+  earning() {
+    const bot = this.bot, d = bot.def;
+    if (!bot.inventory) return !!d.earning;
+    const need = 2000 + 200 * (bot.stats.level || d.level || 1), meso = bot.meso || 0;
+    if (meso < need) d.earning = true; else if (meso >= need * 3) d.earning = false;
+    return !!d.earning;
+  }
   lifeCheck() {
     const bot = this.bot, d = bot.def, svc = bot.service;
     // (its next job, once its level allows it: off to its instructor first, whatever its role, unless it is with
@@ -1084,6 +1095,13 @@ export class Brain {
     // (a stint for one that has none yet: the role it is in now, from here)
     if (!d.roleUntil) { d.roleUntil = Date.now() + stintFor(role) * 60000; svc.store?.save?.(); }
     const next = (why) => { const r = nextRole(bot); return r ? to(r, 0, why || WHY[r]) : false; };
+    // short of mesos: out to hunt until it has some, whatever its day had for it (one with things worth selling sells
+    // them first; one in a party, or looking for a party quest's, goes on with that)
+    const poor = this.earning();
+    if (poor && role !== 'grinder' && !(role === 'merchant' && value >= 20000) && !bot.party && !(d.lookingFor && Date.now() < d.lookingFor.until)) {
+      d.leftMarket = Date.now();
+      return to('grinder', rand(60, 120), 'short of mesos: out to hunt until it has some');
+    }
 
     // where it is (one that was a merchant a moment ago is on its way out of the market, not back to trading)
     if (inFm(this.map.id) && role !== 'merchant' && Date.now() - (d.leftMarket || 0) > 15 * 60000) return to('merchant', 0, 'in the Free Market: trading for a while');
@@ -1111,8 +1129,8 @@ export class Brain {
       const key = chance(0.4) && svc.runs.pqWanted(bot);
       if (key && svc.runs.seek(bot, key, rand(25, 45), `${an(pqByKey(key).info.short)} could use more people: off to look for a party`)) return true;
     }
-    // the stint over: something else for a while
-    if (Date.now() > d.roleUntil && next()) return true;
+    // the stint over: something else for a while (not for one hunting because it is short of mesos: on with that)
+    if (Date.now() > d.roleUntil && !(poor && role === 'grinder') && next()) return true;
     // a party quest or a boss hunt of its own, now and then (the board says whether one fits and is worth it)
     if ((role === 'grinder' || role === 'helper') && !bot.party) {
       const go = svc.runs?.pickLead(bot);

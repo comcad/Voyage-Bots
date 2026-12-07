@@ -506,13 +506,12 @@ export class GrindBrain extends HiredMerchanting(Questing(Shopping(Fighting(Town
       if (this.needsShopping()) yield* this.restock();
       // the gear it works toward, when a store sells it and it has the mesos
       { const g = bot.wardrobe?.storeTrip(); if (g) yield* this.buyGear(g); }
-      if (chance(0.45)) { const q = this.pickQuest(); if (q) { yield* this.doQuest(q); continue; } }
+      // (not one short of mesos: a quest sends it far off, and it is out to earn where it is)
+      const poor = this.earning();
+      if (!poor && chance(0.45)) { const q = this.pickQuest(); if (q) { yield* this.doQuest(q); continue; } }
       // where to train: anywhere it can walk to (staying on where it is, mostly, when that is one)
       // (broke with no potions: somewhere well under its level, earning its potion money back before going where it hurts)
-      const broke = bot.combat.potionCount() === 0 && (bot.meso || 0) < 2000 + 200 * (bot.stats.level || 1);
-      const level = Math.max(1, (bot.stats.level || bot.def.level || 1) - (broke ? 8 : 0));
-      // (not a map it was asked off a little while ago)
-      const maps = trainingSpots(level, this.map.id, this.keepAway(), bot.def.fmFrom).filter((m) => !this.askedOffOf(m.id));
+      const maps = this.huntingSpots(poor);
       // (nowhere to train from here: about where it is a while, until its day moves it on)
       if (!maps.length) { bot.setActivity('no map fits its level'); yield* this.idle(rand(60, 180)); continue; }
       // (not one full on every channel, when there are others)
@@ -535,6 +534,20 @@ export class GrindBrain extends HiredMerchanting(Questing(Shopping(Fighting(Town
     }
   }
 
+  /**
+   * Where it could train from here, best first: maps of its level; broke with no potions, ones well under it (not a
+   * map it was asked off a little while ago). One short of mesos with nowhere like that in reach tries easier still,
+   * however far, and failing that what is near at its own level, taken slowly: anything it can earn at beats
+   * standing about with nothing.
+   */
+  huntingSpots(poor = false) {
+    const bot = this.bot, own = bot.stats.level || bot.def.level || 1;
+    const broke = bot.combat.potionCount() === 0 && (bot.meso || 0) < 2000 + 200 * own;
+    const spots = (lv) => trainingSpots(Math.max(1, lv), this.map.id, this.keepAway(), bot.def.fmFrom).filter((m) => !this.askedOffOf(m.id));
+    let maps = spots(own - (broke ? 8 : 0));
+    if (!maps.length && poor) for (const lv of [own - 12, own - 16, own - 4, own]) { maps = spots(lv); if (maps.length) break; }
+    return maps;
+  }
   /** A stretch of training on this map, kept as its task while it lasts. */
   *grindHere(sec) {
     this.remember({ kind: 'grind', map: this.map.id, until: Date.now() + sec * 1000 });

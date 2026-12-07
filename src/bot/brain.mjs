@@ -827,14 +827,14 @@ export class Brain {
    * The line whose turn it is, typed: once its time has come the bot stops where it stands, on a floor (in the air or
    * on its way up a rope it gets down first, a few seconds at most), for as long as the line takes to type, and then
    * sends it. True while it types (the step holds no keys and the plan waits). On a party quest's maps, where a
-   * stage's steps are timed, the line is said as it goes.
+   * stage's steps are timed, and at a game table, where its turns are, the line is said as it goes.
    */
   typing(now) {
     const s = this.saying[0], b = this.body;
     if (now < s.at) return false;
     if (!s.until) {
       const walking = this.bot.walker?.state === 'walking';
-      const still = !b || b.dead || !!b.seat, onMove = !still && walking && (!b.fh || !!b.ladder);
+      const still = !b || b.dead || !!b.seat || !!this.bot.table, onMove = !still && walking && (!b.fh || !!b.ladder);
       if (still || (this.map && pqFor(this.map.id)) || (onMove && now - s.at > 4000)) { if (now >= s.at + s.type) this.utter(s); return false; }
       if (onMove || (!b.fh && !b.ladder && now - s.at < 2000)) return false;
       s.until = now + s.type;

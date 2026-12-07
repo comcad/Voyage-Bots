@@ -243,6 +243,8 @@ export class Bot {
   event(name, a) {
     // (a guild's founding, whispered between bots, is the guild's business, not chat to answer)
     if (name === 'whisper' && this.guildMind?.whisper(a[0])) return;
+    // (buddies keeping in touch: "wyd", "come henesys?", "omw")
+    if (name === 'whisper' && this.friends?.whispered(a[0]?.from, a[0]?.text)) return;
     if (name === 'chat') this.guildMind?.heardSay(a[0]);
     const fn = this['on_' + name];
     if (fn) { try { fn.apply(this, a); } catch (e) { this.log(`event ${name} failed: ${e.message}`, 'error'); } }

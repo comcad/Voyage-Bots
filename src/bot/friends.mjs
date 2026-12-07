@@ -4,7 +4,31 @@
  * along to train, takes a party invite from, and adds to its buddy list (the game's own: a request the other accepts).
  * Kept with the bot (def.friends: name -> { since, n, last }), so it knows them again after logging out.
  */
+import { findPlace } from '../world/places.mjs';
+import { pqFor } from '../pq/index.mjs';
+
 const rand = (a, b) => a + Math.random() * (b - a);
+const pick = (list) => list[Math.floor(Math.random() * list.length)];
+const fill = (text, v) => text.replace(/\{(\w+)\}/g, (_, k) => (v[k] !== undefined ? String(v[k]) : ''));
+/**
+ * Keeping in touch, as buddies whisper each other: one asks what the other is up to, is told, and when both have the
+ * time asks them over; the other comes ("omw") or not. Whispers, so only the two see them; what shows is a friend
+ * turning up in town a little later.
+ */
+const ASK = ['wyd', 'where r u', 'hey u busy?', 'what u up to', 'u on? wyd'];
+const IS_ASK = /^(wyd|where r u|hey u busy\??|what u up to|u on\? wyd)$/i;
+const AT = {
+  town: ['just chilling in {place}', 'in {place}', 'hanging in {place}', 'nothing much, in {place}'],
+  hunt: ['training at {place}', 'grinding at {place} lol', 'hunting at {place}'],
+  fm: ['in the fm selling stuff', 'fm, selling', 'trading in fm'],
+  busy: ['in a pq rn', 'busy rn sry', 'cant talk, pq'],
+};
+const IS_FREE = /chilling|hanging in|nothing much|^in (?!a pq|the fm)/i;
+const COME = ['come {place}?', 'come hang in {place}', 'im in {place}, come', 'wanna come to {place}?'];
+const IS_COME = /(?:come(?: hang in| to)?|im in) ([a-z' ]+?)(?:,|\?|$)/i;
+const OMW = ['omw', 'k coming', 'ok omw', 'sure omw'];
+const LATER = ['cant rn', 'maybe later', 'later, training', 'nah im good rn'];
+const BYE = ['k gl', 'oh nice', 'k cya', 'kk', 'nice gl'];
 /** What each kind of thing done together counts for. */
 const WEIGHT = { chatted: 1, talked: 1, traded: 1, partied: 2, 'trained together': 2 };
 /** How much makes a friend, and how many friends at most. */
@@ -16,6 +40,8 @@ export class Friends {
     this.buddies = new Map();   // lowercase name -> the server's buddy record (pending: a request not yet answered)
     this.asked = new Map();     // name -> when it last asked them to be buddies
     this.answering = new Set(); // character ids whose request it is about to answer
+    this.talks = new Map();     // name -> { step, at }: a whispered exchange with a buddy under way
+    this.touchAt = Date.now() + rand(4, 20) * 60000;   // when it next whispers a buddy to see what they are up to
   }
   get all() { return (this.bot.def.friends ??= {}); }
   /** Whether someone is a friend. */
@@ -43,6 +69,67 @@ export class Friends {
     this.buddyUp(k);
   }
   save() { this.bot.service?.store?.save?.(); }
+
+  /** A whisper to a buddy, after the time it takes to type. */
+  tell(name, text) {
+    const bot = this.bot;
+    setTimeout(() => { if (bot.state === 'online') bot.whisper(name, text); }, 1200 + Math.random() * 1800 + text.length * 90);
+  }
+  /**
+   * With time on its hands (its role's standing about calls this): now and then a whisper to a buddy who is in the game
+   * and somewhere else, to see what they are up to.
+   */
+  keepInTouch() {
+    const bot = this.bot, now = Date.now();
+    if (now < this.touchAt || bot.state !== 'online' || !bot.map) return;
+    this.touchAt = now + rand(25, 50) * 60000;
+    const here = new Set([...bot.others.values()].map((o) => String(o.name).toLowerCase()));
+    const on = [...this.buddies.values()].filter((b) => !b.pending && b.channel >= 0 && this.is(b.name) && bot.service?.isBotName?.(b.name) && !here.has(String(b.name).toLowerCase()));
+    if (!on.length) return;
+    const b = pick(on);
+    this.talks.set(b.name, { step: 'asked', at: now });
+    bot.whisper(b.name, pick(ASK));
+  }
+  /**
+   * A whisper from a buddy that is part of such an exchange: answered here (true: nothing more to do with it).
+   * Asked what it is up to, it says where it is; told where the other is, one about town with nothing on asks them
+   * over; asked over, one that can get away goes there, and says so.
+   */
+  whispered(from, text) {
+    const bot = this.bot, now = Date.now();
+    if (!from || !this.is(from) || !bot.service?.isBotName?.(from) || !bot.map) return false;
+    const t = this.talks.get(from), fresh = t && now - t.at < 120000, brain = bot.brain;
+    const m = bot.map, busy = !!pqFor(m.id) || !!bot.trade?.room || !!bot.def.joinRun;
+    const place = String(m.name || '').toLowerCase();
+    if (!fresh) {
+      if (!IS_ASK.test(String(text).trim())) return false;
+      const kind = busy ? 'busy' : m.town ? 'town' : !m.mobSpawns?.length ? 'fm' : 'hunt';
+      this.talks.set(from, { step: 'told', at: now });
+      this.tell(from, fill(pick(AT[kind]), { place }));
+      return true;
+    }
+    if (t.step === 'asked') {
+      // (told where they are: about town itself with nothing on, and they free too, it asks them over)
+      const idle = m.town && ['townsperson', 'hangout'].includes(bot.def.role) && !bot.party && !busy;
+      if (idle && IS_FREE.test(String(text)) && Math.random() < 0.75) { this.talks.set(from, { step: 'invited', at: now }); this.tell(from, fill(pick(COME), { place })); }
+      else { this.talks.delete(from); if (Math.random() < 0.7) this.tell(from, pick(BYE)); }
+      return true;
+    }
+    if (t.step === 'told') {
+      this.talks.delete(from);
+      const come = IS_COME.exec(String(text));
+      if (!come) return true;   // (a "k gl": the end of it)
+      const free = ['townsperson', 'hangout'].includes(bot.def.role) && !bot.party && !busy && !brain?.earning?.() && !!brain?.orderGo;
+      const to = free ? findPlace(come[1].trim(), m.id, bot.service?.settings?.keepOut || []) : null;
+      if (!to || to === m.id || Math.random() > 0.8) { this.tell(from, pick(LATER)); return true; }
+      this.tell(from, pick(OMW));
+      setTimeout(() => { if (bot.state === 'online' && bot.brain?.orderGo) { bot.log(`off to meet ${from}`); bot.brain.orderGo(to); } }, 4000 + Math.random() * 4000);
+      return true;
+    }
+    // ('invited': their "omw" or "cant rn" ends it)
+    this.talks.delete(from);
+    return true;
+  }
 
   /** A buddy request to a friend that is a bot (a person asks for themselves): once in a long while each, not twice. */
   buddyUp(name) {

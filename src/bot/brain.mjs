@@ -1583,6 +1583,8 @@ export class TownBrain extends Brain {
       const step = rand(1.5, 5);
       // (standing about until then: free to be talked to by another bot)
       this.idleUntil = Date.now() + step * 1000 + 1500;
+      // (time on its hands: a whisper to a buddy elsewhere now and then)
+      bot.friends?.keepInTouch();
       // (it pauses here, the chat its plan meanwhile, and stands about on after it)
       if (bot.service?.social?.maybeChat(bot)) { yield {}; continue; }
       yield* this.wait(step); t += step;

@@ -221,7 +221,7 @@ export class Llm {
       // (chats between players wander: something to bring up, and no greeting or saying the same again)
       ctx.peer || ctx.group?.length || ctx.opener ? `Something you could bring up if the chat needs something new: ${topicFor(bot)}.` : '',
       'Don\'t greet again once you have (no "hey" or "lol hey" after the first line), don\'t repeat words or phrases from the chat above or from your own lines (like "just chillin"), and don\'t only agree: add something new (a little story, an opinion, news, or a question). Changing the subject is fine.',
-      ctx.talkOnly ? 'This is small talk where you stand: you are not going anywhere or trading just now, so "do" stays "nothing"; if they ask you along or to trade, say maybe later.' : '',
+      ctx.talkOnly ? 'You are chatting where you stand (not setting off anywhere or trading just now, so "do" stays "nothing"; if they ask you along or to trade, say maybe later). Talk about anything, not about chilling.' : '',
       ctx.peer ? '"end": true when the chat is over (you said bye, or there is nothing more to say); a chat between players is a few lines, not long. Say yes or no to what they ask as you really would: you may be busy, or not feel like it.' : '',
     ].filter((l, i) => l || i === 3).join('\n');
     try {

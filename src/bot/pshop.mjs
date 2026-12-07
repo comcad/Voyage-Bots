@@ -3,7 +3,7 @@
  * (the server sells to whoever buys, the mesos straight to it); a merchant now and then looks into the shops in its
  * room and buys what it is after when the price is fair.
  */
-import { good, isFm, sellable, wanted, noteBought, priceWords } from './market.mjs';
+import { good, isFm, sellable, wanted, noteBought, priceWords, shopTitle } from './market.mjs';
 import { itemName } from '../world/items.mjs';
 import { notePrice, valueOf } from '../world/prices.mjs';
 
@@ -95,7 +95,8 @@ export const ShopKeeping = (Base) => class extends Base {
     yield* this.wait(rand(1.5, 3));
     this.body.flush();
     yield* this.wait(1);
-    const title = pick(TITLES);
+    // (named after what it sells, as a player names theirs)
+    const title = shopTitle(bot) || pick(TITLES);
     this.pshopRoom = null; this.pshopError = null; this.pshopRows = null;
     bot.ch?.pshopCreate(title, permit.slot, permit.id);
     if (!(yield* waitFor(this, () => this.pshopRoom || this.pshopError !== null, 5)) || this.pshopError !== null) {

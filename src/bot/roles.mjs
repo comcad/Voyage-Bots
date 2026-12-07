@@ -157,6 +157,8 @@ const Orders = (Base) => class extends Base {
       // (a deal it wouldn't make after all: what it said yes to, taken back as a player would)
       const back = { broke: ['oh wait i dont have that many mesos'], 'needs it': ['actually i need that, sorry', 'wait i still need those lol'], 'no use for it': ['nah i dont really need that', 'hmm nvm i dont need it'],
         'too cheap': ['hmm thats too cheap actually', 'nah worth more than that'], 'too dear': ['hmm too much for me', 'nah too expensive'], unclear: ['wait what do u want for it?', 'how much tho?'] };
+      // (too cheap: a price it would take instead, as a player haggles; else taken back)
+      if (!r.ok && r.why === 'too cheap' && r.counter && bot.trade.counterOffer?.(from, parseSide(a.give, null) || { meso: 0, items: [] }, r.counter, (l) => this.speak(l))) return;
       if (!r.ok) this.speak(pick(back[r.why] || ['oh wait i dont have that lol', 'hmm actually i dont have that', 'nvm i dont have it']));
       // (the deal as it took it, in so many words: one it got wrong is put right before the window opens)
       else if (bot.trade.deal) this.speak(pick([`so ${dealWords(bot.trade.deal)}`, `k ${dealWords(bot.trade.deal)}`, `${dealWords(bot.trade.deal)}, opening trade`]));

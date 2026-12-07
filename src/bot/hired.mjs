@@ -4,7 +4,7 @@
  * bot's goods (it keeps selling for a day after the bot walks off), and what it earned and didn't sell collected
  * from Fredrick once it has closed.
  */
-import { sellable, isFm, ENTRANCE } from './market.mjs';
+import { sellable, isFm, ENTRANCE, shopTitle } from './market.mjs';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
@@ -84,7 +84,8 @@ export const HiredMerchanting = (Base) => class extends Base {
     this.hiredCheck = null;
     bot.ch?.hiredRequest();
     if (!(yield* waitFor(() => this.hiredCheck !== null, 4)) || this.hiredCheck !== 7) { bot.log(`no merchant here (${this.hiredCheck ?? 'no answer'})`, 'warn'); return false; }
-    const title = pick(TITLES);
+    // (named after what it sells, as a player names theirs)
+    const title = shopTitle(bot) || pick(TITLES);
     this.pshopRoom = null; this.pshopError = null;
     bot.ch?.hiredCreate(title, permit.id);
     if (!(yield* waitFor(() => this.pshopRoom || this.pshopError !== null, 5)) || this.pshopError !== null) { bot.log(`the merchant wasn't made (${this.pshopError ?? 'no answer'})`, 'warn'); bot.ch?.pshopExit(); return false; }

@@ -185,6 +185,27 @@ export function parseAd(text) {
   return id ? { side: m[1].toUpperCase(), id, price } : null;
 }
 
+/**
+ * A shop's title from what it stocks, as players name theirs: the kind most of the goods' worth is in (pots, scrolls,
+ * ores, equips), the two biggest kinds, or the best piece by the name players call it; null with nothing to sell.
+ */
+export function shopTitle(bot) {
+  const goods = sellable(bot);
+  if (!goods.length) return null;
+  const kindOf = (id) => { const t = Math.floor(id / 10000); return Math.floor(id / 1000000) === 1 ? 'equips' : t === 200 || t === 201 || t === 202 ? 'pots' : t === 204 ? 'scrolls' : t === 401 || t === 402 ? 'ores' : 'etc'; };
+  const worth = new Map();
+  for (const g of goods) worth.set(kindOf(g.id), (worth.get(kindOf(g.id)) || 0) + g.qty * g.value);
+  const kinds = [...worth].sort((a, b) => b[1] - a[1]), total = kinds.reduce((s, k) => s + k[1], 0);
+  const best = goods.reduce((a, g) => (g.value > a.value ? g : a)), ad = good(best.id)?.ad || '';
+  const BY = { pots: ['cheap pots!!', 'pots cheap', 'pots pots pots', 'all kinds of pots'], scrolls: ['scrolls cheap', 'scrolls inside', 'scrolls n stuff', 'good scrolls'],
+    ores: ['ores ores ores', 'ores cheap', 'ores n jewels', 'cheap ores'], equips: ['equips cheap', 'good equips', 'gear for sale', 'cheap equips'], etc: ['etc cheap', 'selling etc', 'monster drops cheap'] };
+  const r = Math.random();
+  // (a piece worth most of the shop: named, when its name is short enough for a title)
+  if (ad && ad.length <= 15 && best.value * best.qty >= total * 0.4 && r < 0.6) return pick([`${ad} cheap`, `selling ${ad}`, `${ad} n more`, `${ad} inside`]).slice(0, 22);
+  if (kinds.length > 1 && kinds[1][1] >= total * 0.25 && r < 0.8) return `${kinds[0][0]} n ${kinds[1][0]}${Math.random() < 0.4 ? ' cheap' : ''}`;
+  return pick(BY[kinds[0][0]] || ['selling stuff', 'good prices']);
+}
+
 /** A price as the Free Market writes it: 1.5k, 400k, 1.2m. */
 export function priceWords(n) {
   if (n >= 1000000) return `${+(n / 1000000).toFixed(n % 1000000 ? 1 : 0)}m`;

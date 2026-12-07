@@ -43,6 +43,21 @@ const GIFT = /^\s*(nothing|none|free|gift|a gift)\s*$/i;
 /** Asked to put something in to be looked at: "can i see it", "show me", "put it in", "lemme see the scroll". */
 const SHOW = /\b(can i see|could i see|lemme see|let me see|show( me)?|see (it|that|them|the)|look at (it|that|them|the)|(put|place|throw) (it|that|them|the [a-z ]+) in)\b/i;
 const NOT_A_NAME = new Set(['can', 'could', 'i', 'see', 'it', 'that', 'them', 'show', 'me', 'pls', 'plz', 'please', 'lemme', 'let', 'look', 'at', 'put', 'place', 'throw', 'in', 'the', 'u', 'you', 'ur', 'your', 'first', 'item', 'one', 'this', 'thing', 'what', 'its', 'is', 'there', 'window', 'trade']);
+/** A price rounded as players say one: to 10 under 10k, to 100 under 100k, to 1k above. */
+const roundPrice = (n) => { const step = n >= 100000 ? 1000 : n >= 10000 ? 100 : 10; return Math.max(step, Math.round(n / step) * step); };
+/** A price in what someone said ("45k", "1.2m", "8000"): mesos, or null. */
+// (a number with k or m first, else one after "for", else the last: "200 elixirs for 400k" is 400k, not 200)
+const priceIn = (t) => {
+  const all = [...String(t).matchAll(/(\d+(?:\.\d+)?)\s*(k|m|mil)?\b/gi)];
+  if (!all.length) return null;
+  const m = all.find((x) => x[2]) || [...String(t).matchAll(/\bfor\s+(\d+(?:\.\d+)?)\s*(k|m|mil)?\b/gi)][0] || all[all.length - 1];
+  return Math.round(Number(m[1]) * (/^k/i.test(m[2] || '') ? 1000 : m[2] ? 1000000 : 1));
+};
+const YES = /^\s*(ok|okay|k|kk|deal|sure|yes|ya|yea|yeah|ill take|i'll take|i will take|sold|buying|done|bet)\b/i;
+const NO = /^\s*(no|nah|nope|nvm|pass|too much|too expensive|never ?mind)\b/i;
+/** Asking what something costs, or whether it is for sale: "how much for ur elixirs", "pc gun att 10%", "u selling reds?". */
+const ASKS_PRICE = /\b(how much|how many mesos|price (on|of|for)|whats the price|pc|(u|you|ya) (selling|sell|have|got)|do (u|you) (have|sell)|got any|have any|selling any)\b/i;
+const ASK_FILLER = /\b(how much|how many mesos|price|on|of|for|whats|what is|the|pc|u|you|ya|selling|sell|have|got|do|any|ur|your|is|are|it|ea|each|pls|plz|please)\b|[?!.,]/gi;
 /** What a side is worth at what things go for. */
 const worthOf = (side) => side.meso + side.items.reduce((s, i) => s + i.qty * valueOf(i.id), 0);
 
@@ -87,8 +102,9 @@ export class TradeDesk {
     const giving = give.meso > 0 || give.items.length > 0;
     if (giving) for (const i of get.items) if (!wouldWant(bot, i.id)) return { ok: false, why: 'no use for it' };
     // and at about what things go for: no selling for a song (a gift said plainly aside), no paying far over the odds
-    if (give.items.length && !give.meso && !get.items.length && !gift && get.meso < worthOf(give) * 0.7) return { ok: false, why: 'too cheap' };
-    if (give.meso && !give.items.length && get.items.length && !get.meso && give.meso > worthOf(get) * 1.5 + 500) return { ok: false, why: 'too dear' };
+    // (with a price it would take instead, to say back: haggling, not a flat no)
+    if (give.items.length && !give.meso && !get.items.length && !gift && get.meso < worthOf(give) * 0.7) return { ok: false, why: 'too cheap', counter: roundPrice(worthOf(give) * rand(0.88, 1.0)) };
+    if (give.meso && !give.items.length && get.items.length && !get.meso && give.meso > worthOf(get) * 1.5 + 500) return { ok: false, why: 'too dear', counter: roundPrice(worthOf(get) * rand(1.0, 1.15)) };
     const deal = this.deal = { name, give, get, until: Date.now() + minutes * 60000 };
     bot.log(`trade agreed with ${name}: gives ${words(give)} for ${words(get)}`);
     if (!open) return { ok: true };
@@ -106,6 +122,63 @@ export class TradeDesk {
     return { ok: true };
   }
   dealWith(name) { return this.deal && this.deal.name === name && Date.now() < this.deal.until ? this.deal : null; }
+
+  /**
+   * A person's words about buying from it, before any window: what something costs (a quote from what it can spare,
+   * at a little over what it goes for, and where it is when they aren't on its map), their answer to a quote or a
+   * counter (yes: the deal, and the window opened once they are with it; a price: taken, met halfway once, or the
+   * lowest it would go said; no: let be). `say` speaks the way they spoke. True when it answered.
+   */
+  talk(from, text, kind, say) {
+    const bot = this.bot, t = String(text || ''), now = Date.now(), q = this.quote;
+    if (q && q.name === from && now < q.until) {
+      const total = q.each * q.qty;
+      if (YES.test(t)) return this.closeQuote(q, total, say);
+      if (NO.test(t)) { this.quote = null; say(pickOne(['np', 'k np', 'alright', 'ok np :)'])); return true; }
+      const p = priceIn(t);
+      if (p) {
+        // (their price for all, or each when it reads as one)
+        const offer = q.qty > 1 && p <= q.each * 3 ? p * q.qty : p, floor = q.floor * q.qty;
+        if (offer >= total * 0.95 || (offer >= floor && q.rounds >= 1)) return this.closeQuote(q, offer, say);
+        q.rounds++; q.until = now + 4 * 60000;
+        if (offer >= floor) { const c = roundPrice((offer + total) / 2); q.each = c / q.qty; say(pickOne([`meet me halfway, ${priceWords(c)}?`, `${priceWords(c)} and its urs`, `hmm ${priceWords(c)}?`])); return true; }
+        if (q.rounds > 2) { this.quote = null; say(pickOne(['nah sorry, cant go that low', 'sorry thats too low for me'])); return true; }
+        const c = Math.max(floor, roundPrice(total * 0.9)); q.each = c / q.qty;
+        say(pickOne([`lowest i can do is ${priceWords(c)}`, `${priceWords(c)} is the lowest`, `cant do that, ${priceWords(c)}?`]));
+        return true;
+      }
+    }
+    if (!ASKS_PRICE.test(t)) return false;
+    const carried = [];
+    for (const tab of [1, 2, 3, 4]) for (const [slot, it] of Object.entries(bot.inventory?.[tab] || {})) if (it && Number(slot) > 0) carried.push(it.id);
+    const qm = t.match(/\b(\d+)\s*x?\s+[a-z]/i), rest = t.replace(/\b\d+\s*x?\b/g, ' ').replace(ASK_FILLER, ' ').replace(/\s+/g, ' ').trim();
+    if (rest.length < 3) return false;
+    const id = findItem(rest, carried);
+    if (!id) { if (findItem(rest)) { say(pickOne(['dont have any sorry', 'nope none left', 'sold out lol'])); return true; } return false; }
+    const can = spare(bot, id);
+    if (can < 1 || itemInfo(id).tradeBlock || itemInfo(id).quest) { say(pickOne(['not selling those sorry', 'need those myself', 'cant sell that one'])); return true; }
+    const qty = Math.min(can, qm ? Number(qm[1]) : can), value = valueOf(id), each = roundPrice(value * rand(1.05, 1.2));
+    this.quote = { name: from, id, qty, each, floor: roundPrice(value * 0.85), rounds: 0, until: now + 4 * 60000 };
+    const where = [...bot.others.values()].some((o) => o.name === from) ? '' : ` (im at ${bot.map?.name || 'fm'} ch${(bot.channel || 0) + 1})`;
+    say(qty > 1 ? `${qty} for ${priceWords(each * qty)} (${priceWords(each)} ea)${where}` : `${priceWords(each)}${where}`);
+    bot.log(`quoted ${from} ${qty} ${itemName(id)} at ${each} each`);
+    return true;
+  }
+  /** A counter of its own to an offer that came through the model (too cheap, too dear): kept like a quote. */
+  counterOffer(from, give, counter, say) {
+    if (give.items.length !== 1 || give.meso) return false;
+    const i = give.items[0];
+    this.quote = { name: from, id: i.id, qty: i.qty, each: counter / i.qty, floor: roundPrice(valueOf(i.id) * 0.85), rounds: 1, until: Date.now() + 4 * 60000 };
+    say(pickOne([`hmm how about ${priceWords(counter)}?`, `${priceWords(counter)}?`, `id do ${priceWords(counter)}`]));
+    return true;
+  }
+  closeQuote(q, total, say) {
+    this.quote = null;
+    const r = this.agreeParsed(q.name, { meso: 0, items: [{ id: q.id, qty: q.qty }] }, { meso: Math.round(total), items: [] }, { open: true, minutes: 5 });
+    if (!r.ok) { say(r.why === 'needs it' ? 'actually i need those, sorry' : 'hmm nvm sorry'); return true; }
+    say(pickOne(['deal', 'k deal', 'deal! ill open trade', 'sure, come trade']));
+    return true;
+  }
 
   /** A line in the trade window (a person's moment after the last, never two of a kind running). */
   say(text, kind = '') {

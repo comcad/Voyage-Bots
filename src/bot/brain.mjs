@@ -479,6 +479,12 @@ export class Brain {
       if ((bot.meso || 0) < s.cost + 200) { bot.log(`not enough mesos for ${s.name} (${s.cost})`, 'warn'); return false; }
       bot.setActivity(`buying a ticket for ${s.name}`);
       if (!(yield* this.reachVia(s.seller[0]))) return false;
+      // (no room in its etc tab for the ticket, as the seller checks: a cheap stack or two dropped first, as a player
+      // makes room)
+      for (const cheap of [3000, 20000]) {
+        if (bot.freeSlots(4) >= 1 || !this.dropJunk) break;
+        if (yield* this.dropJunk(2, cheap)) yield* this.wait(rand(1, 2));
+      }
       yield* this.wait(rand(1, 3));
       yield* this.talkThrough(s.seller[1], s.seller[2]);
       for (let t = 0; t < 4 && bot.count(s.ticket) < 1; t++) yield* this.wait(1);

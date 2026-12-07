@@ -27,6 +27,8 @@ const FM_ENTRANCE = 910000000;
 export const rand = (a, b) => a + Math.random() * (b - a);
 export const chance = (p) => Math.random() < p;
 export const pick = (list) => list[Math.floor(Math.random() * list.length)];
+/** A word in party chat on leaving a party that has had its day. */
+const PARTY_BYE = ['gtg cya', 'ima head off, cya', 'leaving pt, cya', 'cya guys', 'gotta go, ty for the pt', 'k im off, gl'];
 /** How many can train on a map without getting in each other's way: about one to every five monster spawns, 3 to 10. */
 export const roomOn = (map) => Math.max(3, Math.min(10, Math.round((map?.mobSpawns?.length || 0) / 5)));
 
@@ -51,6 +53,8 @@ export class Brain {
     // (a person walking by looked at a few times a second at most)
     const now = Date.now();
     if (now > (this.noticeAt || 0)) { this.noticeAt = now + rand(1200, 1800); this.noticePeople(now); }
+    // (the party it is in looked at now and then: one with nothing left to it is left)
+    if (now > (this.partyAt || 0)) { this.partyAt = now + rand(15000, 30000); this.partyKeep(now); }
     // (a line it is typing: it stands where it is until it is sent, its plan waiting, as a player's keys go to the
     // chat box meanwhile)
     if (this.saying?.length && this.typing(now)) return {};
@@ -1627,6 +1631,53 @@ export class Brain {
     return true;
   }
   acceptsInvite() { return false; }
+
+  /**
+   * A party is for something: a party quest or a boss hunt, a guild being founded, training together, keeping with
+   * someone. One with nothing left to it is left, as a player leaves one: on its own in it (the other never came, or
+   * left long ago) after a minute or two; its friends gone their own ways after a few minutes; standing about with
+   * them with nothing on, after a little longer - with a word when someone is there to read it. A person's party is
+   * kept for as long as they are here. (A party stands in the way of the next one, a party quest's first of all, and
+   * what ended a friends' party was a timer that a restart of the service took with it: most bots ended up in one
+   * for good.) True when it is leaving.
+   */
+  partyKeep(now = Date.now()) {
+    const bot = this.bot, d = bot.def, p = bot.party;
+    if (!p || bot.state !== 'online' || !this.map) { this.partyLoose = null; return false; }
+    if (this.partyLoose?.id !== p.id) this.partyLoose = { id: p.id, seen: now, since: now, alone: rand(75, 150) * 1000, apart: rand(3, 6) * 60000, idle: rand(6, 10) * 60000 };
+    const L = this.partyLoose;
+    const leave = () => { if (bot.state === 'online' && bot.party?.id === L.id) bot.ch?.partyLeave(); };
+    // (the leave it sent a moment ago: once more if nothing came of it)
+    if (L.leaving) { if (now - L.leaving > 20000) { L.leaving = now; leave(); } return true; }
+    const others = (p.members || []).filter((m) => m.id !== bot.charId);
+    // what it leads or founds keeps even a party of one: the others are still to come (and nothing is left on a
+    // party quest's maps, where leaving the party is leaving the quest)
+    const task = d.guildTask;
+    const mine = d.role === 'leader' || !!this.run || !!pqFor(this.map.id) || (!!task && now < (task.until || 0)) || !!bot.guildMind?.signedFor;
+    if (mine) { L.since = now; return false; }
+    if (!others.length) {
+      if (now - L.seen < L.alone) return false;
+      bot.log('left the party: on its own in it');
+      L.leaving = now; leave();
+      return true;
+    }
+    // with others on something: a run it was asked along on, a helper keeping with its leader, training together,
+    // tagging along with one of them
+    const doing = d.doing, name = String(this.following || '').toLowerCase();
+    const busy = !!d.joinRun || (d.role === 'helper' && p.leader !== bot.charId)
+      || (['train', 'trainWith'].includes(doing?.kind) && (!doing.until || now < doing.until))
+      || (!!name && others.some((m) => String(m.name).toLowerCase() === name));
+    const here = others.filter((m) => bot.others.has(m.id));
+    const person = here.some((m) => !bot.service?.isBotName?.(m.name));
+    if (busy || person) { L.since = now; return false; }
+    // (a person in it who has gone elsewhere is given longer to come back)
+    const absent = others.some((m) => !bot.service?.isBotName?.(m.name));
+    if (now - L.since < (here.length ? L.idle : L.apart * (absent ? 2 : 1))) return false;
+    bot.log(`left the party: ${here.length ? 'nothing more to do together' : 'everyone has gone their own way'}`);
+    L.leaving = now;
+    if (here.length || chance(0.4)) { this.speak(styled(bot, pick(PARTY_BYE)), { party: true, now: true }); setTimeout(leave, rand(3500, 6000)); } else leave();
+    return true;
+  }
 
   partyChanged(p) {
     const bot = this.bot;

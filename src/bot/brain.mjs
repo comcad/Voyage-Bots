@@ -1204,6 +1204,9 @@ export class Brain {
     // (a stint for one that has none yet: the role it is in now, from here)
     if (!d.roleUntil) { d.roleUntil = Date.now() + stintFor(role) * 60000; svc.store?.save?.(); }
     const next = (why) => { const r = nextRole(bot); return r ? to(r, 0, why || WHY[r]) : false; };
+    // (one that has just come to hang out stays a while: its bag of things to sell and the party quests can wait, or
+    // the town never fills - it would be off again within minutes)
+    const settling = role === 'hangout' && Date.now() - (d.roleSince || 0) < 25 * 60000;
     // short of mesos: out to hunt until it has some, whatever its day had for it (one with things worth selling sells
     // them first; one in a party, or looking for a party quest's, goes on with that)
     const poor = this.earning();
@@ -1227,7 +1230,7 @@ export class Brain {
       if (base !== 'helper' && !(d.lookingFor && Date.now() < d.lookingFor.until)) return next('back from the party');
     } else {
       // (to the market with things to sell: not straight back after leaving it, and not while it is as full as it gets)
-      const back = Date.now() - (d.leftMarket || 0) > 30 * 60000 && !marketFull(bot);
+      const back = !settling && Date.now() - (d.leftMarket || 0) > 30 * 60000 && !marketFull(bot);
       if (back && base === 'merchant' && value >= 100000) return to('merchant', 0, 'back to the market with things to sell');
       if (back && value >= 150000 && chance(0.5)) return to('merchant', rand(20, 40), 'a bag of things worth selling: off to the Free Market');
     }
@@ -1247,7 +1250,7 @@ export class Brain {
     }
     // a party quest of its level short of people looking for a party at its NPC: off to look for one there now and
     // then, whatever it is doing (runs.pqWanted: not every bot at once, not one that looked or ran one lately)
-    if (role !== 'helper' && svc.runs && Date.now() > (this.pqLook || 0)) {
+    if (role !== 'helper' && !settling && svc.runs && Date.now() > (this.pqLook || 0)) {
       this.pqLook = Date.now() + rand(3, 6) * 60000;
       const key = chance(0.4) && svc.runs.pqWanted(bot);
       if (key && svc.runs.seek(bot, key, rand(25, 45), `${an(pqByKey(key).info.short)} could use more people: off to look for a party`)) return true;

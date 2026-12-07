@@ -313,7 +313,7 @@ export class SocialBoard {
           heard = out.line;
         }
       }
-      if (agreed && on()) { await sleep(rand(1200, 2500)); this.trainAcross(a, p, place); }
+      if (agreed && on() && !settling(a)) { await sleep(rand(1200, 2500)); this.trainAcross(a, p, place); }
       if (!talked && on()) {
         const la = a.stats.level || 1, spot = trainingSpots(Math.min(la, p.level || la), a.map.id, this.service.settings.keepOut || [], a.def.fmFrom)[0];
         const v = { a: a.name, b: p.name, alv: la, blv: p.level || 1, bjob: jobName(p.job || 0).toLowerCase(), map: (a.map?.name || 'here').toLowerCase(), place: spot ? mapName(spot.id).toLowerCase() : 'the hunting grounds' };
@@ -354,7 +354,7 @@ export class SocialBoard {
     if (fn === 'train') {
       // agreed in the chat: it keeps with the other, who leads (the invite to their party taken when it comes), and
       // leaves the party when the time is up
-      if (!b || b.state !== 'online') return null;
+      if (!b || b.state !== 'online' || settling(b)) return null;
       b.log(`training with ${x.lead}, as agreed`);
       b.memory?.met(x.lead, 'trained together');
       if (x.party) b.brain.expectInviteFrom = { name: x.lead, until: Date.now() + 60000 };
@@ -526,6 +526,8 @@ export class SocialBoard {
    */
   carryOut(x) {
     const { who, to } = x, keepOut = this.service.settings.keepOut || [];
+    // (not off to train or anywhere else with one who has only just sat down to hang out)
+    if (x.do !== 'game' && x.do !== 'trade' && (settling(who) || settling(to))) return;
     if (x.do === 'party' || x.do === 'train') {
       const level = Math.min(who.stats.level || 1, to.stats.level || 1);
       const named = x.place && !x.spot ? findPlace(x.place, to.map.id, keepOut, { training: true }) : null;
@@ -610,3 +612,5 @@ export class SocialBoard {
 }
 
 const pairKey = (a, b) => [a.id, b.id].sort().join(':');
+/** One that has only just come to town to hang out: it stays put a while, whatever a chat comes to. */
+const settling = (bot) => bot?.def?.role === 'hangout' && Date.now() - (bot.def.roleSince || 0) < 25 * 60000;

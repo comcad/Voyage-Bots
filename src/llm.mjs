@@ -49,6 +49,7 @@ function persona(bot, extra) {
     `Your personality: ${PERSONALITY_WORDS[d.personality] || PERSONALITY_WORDS.friendly}.`,
     voiceWords(bot),
     ROLE_WORDS[d.role] || ROLE_WORDS.townsperson,
+    d.role === 'hangout' ? 'You came to town to hang out and chat: you are not going off to train, hunt or sell just now, so if someone asks you along, say maybe later ("do" stays "nothing").' : '',
     bot.guildMind?.guild ? `You are in the guild "${bot.guildMind.guild.name}".` : 'You are not in a guild.',
     `Right now you are on the map "${bot.map?.name || 'unknown'}", ${bot.activity || 'hanging around'}.${lead ? ` You are in a party led by ${lead.name}.` : ''}`,
     // (its own memory, kept between logins: what it is, wears and is after, what it did and said lately)

@@ -1158,10 +1158,16 @@ export class Brain {
       if (back && value >= 150000 && chance(0.5)) return to('merchant', rand(20, 40), 'a bag of things worth selling: off to the Free Market');
     }
     // Henesys short of people hanging out: one about town or back from hunting, with mesos enough to take a break,
-    // takes it up now and then (a look every few minutes, not every bot at once)
-    if (!poor && (role === 'grinder' || role === 'townsperson') && !bot.party && Date.now() > (this.hangLook || 0)) {
+    // takes it up now and then (a look every few minutes, not every bot at once). Those a walk away go far more
+    // readily than those a ship's ride off, and a merchant in the Free Market next door is one of them: the town
+    // fills from who is near it, not from the other end of the world.
+    if (!poor && ['grinder', 'townsperson', 'merchant'].includes(role) && !bot.party && Date.now() > (this.hangLook || 0)) {
       this.hangLook = Date.now() + rand(2, 5) * 60000;
-      if (hangoutsShort(bot) && chance(0.35)) return to('hangout', 0, WHY.hangout);
+      if (hangoutsShort(bot)) {
+        const way = this.map.id === 100000000 ? [] : routeBetween(this.map.id, 100000000, this.keepAway(), 40, d.fmFrom);
+        const near = !!way && way.length <= 8;
+        if (near ? chance(role === 'merchant' ? 0.3 : 0.6) : role !== 'merchant' && chance(0.08)) { d.leftMarket = Date.now(); return to('hangout', 0, WHY.hangout); }
+      }
     }
     // a party quest of its level short of people looking for a party at its NPC: off to look for one there now and
     // then, whatever it is doing (runs.pqWanted: not every bot at once, not one that looked or ran one lately)

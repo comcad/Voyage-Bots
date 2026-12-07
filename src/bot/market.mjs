@@ -145,7 +145,8 @@ export function sellable(bot) {
     for (const [slot, it] of Object.entries(bot.inventory?.[tab] || {})) if (it && Number(slot) > 0) counts.set(it.id, (counts.get(it.id) || 0) + (it.qty || 1));
     for (const [id, n] of counts) {
       const g = good(id);
-      if (!g) continue;
+      // (stars and bullets: a store takes the ones it doesn't throw or fire, whole sets; to players they are no stock)
+      if (!g || [207, 233].includes(Math.floor(id / 10000))) continue;
       const qty = Math.max(0, n - (keep.get(id) || 0));
       if (qty > 0 && g.value * qty >= 1000) out.push({ id, qty, value: g.value });
     }

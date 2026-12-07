@@ -143,8 +143,15 @@ export const Leading = (Base) => class extends Base {
       // a party over the quest's size can't start it)
       const taken = () => party.filter((m) => m.id !== bot.charId).length
         + [...invited].filter(([id, at]) => now - at < 20000 && !party.some((m) => m.id === id)).length;
-      for (const o of bot.others.values()) {
-        if (taken() >= want) break;
+      // (those whose call got it to lead one keep their places a while and are asked first; bots fill the rest)
+      const named = new Set((bot.def?.lead?.invite || []).map((n) => String(n).toLowerCase()));
+      const pending = (o) => now - (invited.get(o.id) || 0) < 20000;
+      const keep = now - t0 > 150000 ? 0 : [...named].filter((n) => !party.some((m) => String(m.name).toLowerCase() === n)
+        && ![...bot.others.values()].some((o) => o.name.toLowerCase() === n && pending(o))).length;
+      const order = [...bot.others.values()].sort((a, b) => named.has(b.name.toLowerCase()) - named.has(a.name.toLowerCase()));
+      for (const o of order) {
+        const theirs = named.has(o.name.toLowerCase());
+        if (taken() + (theirs ? 0 : keep) >= want) { if (theirs) continue; break; }
         if (party.some((m) => m.id === o.id) || now - (invited.get(o.id) || 0) < 20000) continue;
         const b = botOf(this, o.id);
         // (bots going along, bots calling J> for this party quest here, and people who answered or called)
@@ -244,7 +251,7 @@ export const Leading = (Base) => class extends Base {
       // (those whose call got it to lead one named first, so they know to come over)
       const names = (bot.def.lead?.invite || []).join(' ');
       const say = (names ? `${names} ` : '') + pick([`${info.short} taken on ch${bot.channel + 1}, getting one up on ch${other + 1}`, `${info.short} busy here, going ch${other + 1} for ${info.short}`, `cc to ch${other + 1} for ${info.short}, making a party there`]);
-      if (!(yield* this.runOnChannel('pq', key, other, `the ${info.name} is taken on channel ${bot.channel + 1}`, say))) return { ok: false, why: 'another party is getting one up' };
+      if (!(yield* this.runOnChannel('pq', key, other, `the ${info.name} is taken on channel ${bot.channel + 1}`, say, names ? { linger: rand(8, 12) } : {}))) return { ok: false, why: 'another party is getting one up' };
     }
     const run = this.run = svc.runs.open(bot, svc.runs.spec('pq', key));
     // (the people whose call for a party got it to lead one: invited first, once they are here)

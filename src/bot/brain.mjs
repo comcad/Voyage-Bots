@@ -951,6 +951,7 @@ export class Brain {
     // (said anyway a little after its time when its turn never came: no step is taken in a trade window, nor between
     // maps)
     setTimeout(() => this.utter(s), s.at - Date.now() + s.type + 3000);
+    return s;
   }
   /**
    * The line whose turn it is, typed: once its time has come the bot stops where it stands, on a floor (in the air or
@@ -1071,7 +1072,12 @@ export class Brain {
     if (ch === bot.channel) return true;
     if (ch < 0 || ch >= (bot.service?.channelCount || 1) || Date.now() < (this.ccBlocked || 0) || !this.canChangeChannel()) return false;
     bot.walker?.stop();
-    if (say) { this.speak(say, how); yield* this.wait(rand(1.5, 3)); }
+    // (its line said before it goes - typing takes a few seconds - and a moment for the others to read it)
+    if (say) {
+      const s = this.speak(say, how);
+      for (let t = 0; t < 15 && s && !s.said;) t += yield {};
+      yield* this.wait(how.linger ?? rand(1.5, 3));
+    }
     bot.setActivity(`changing to channel ${ch + 1}`);
     bot.log(`changing to channel ${ch + 1}: ${why}`);
     yield* this.wait(rand(0.6, 1.5));

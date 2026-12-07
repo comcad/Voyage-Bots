@@ -93,18 +93,18 @@ export class RunBoard {
    * The run claimed for this bot across the threads (first come; with one thread, always true), waited for: true when
    * it may go ahead. (a generator: `yield*` it in a plan)
    */
-  *claimAcross(bot, kind, key) {
+  *claimAcross(bot, kind, key, channel = bot.channel) {
     const hub = this.service.hub;
     if (!hub?.claimRun) return true;
     let got = null;
-    hub.claimRun(kind, key, bot.channel, bot.id).then((v) => { got = !!v; }, () => { got = false; });
+    hub.claimRun(kind, key, channel, bot.id).then((v) => { got = !!v; }, () => { got = false; });
     for (let t = 0; got === null && t < 5;) t += yield {};
     return got === true;
   }
   /** A bot means to get that run up: nobody else picks it meanwhile (for 20 minutes, or until it opens or ends). */
-  claim(bot, kind, key) {
+  claim(bot, kind, key, channel = bot.channel) {
     for (const [k, c] of this.claims) if (c.botId === bot.id || Date.now() > c.until) this.claims.delete(k);
-    this.claims.set(`${kind}:${key}:${bot.channel}`, { botId: bot.id, until: Date.now() + 20 * MIN });
+    this.claims.set(`${kind}:${key}:${channel}`, { botId: bot.id, until: Date.now() + 20 * MIN });
   }
   /** Its claims let go (`across`: the threads' claim too, as when its run is over; not when it opens the run). */
   unclaim(bot, { across = true } = {}) {

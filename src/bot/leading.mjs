@@ -248,6 +248,10 @@ export const Leading = (Base) => class extends Base {
     if (this.map.id !== info.recruit && !(yield* this.travel(info.recruit))) return { ok: false, why: `no way to ${mapName(info.recruit)}` };
     // (at the quest's NPC, the ones waiting there told where it is getting one up, as a player would, and over it goes)
     if (taken) {
+      // (the channel it goes to held for it first: those waiting here hear where it is going, and would get there and
+      // take it before it does)
+      if (svc.runs.active('pq', key, other, bot) || !(yield* svc.runs.claimAcross(bot, 'pq', key, other))) return { ok: false, why: 'another party is getting one up' };
+      svc.runs.claim(bot, 'pq', key, other);
       // (those whose call got it to lead one named first, so they know to come over)
       const names = (bot.def.lead?.invite || []).join(' ');
       const say = (names ? `${names} ` : '') + pick([`${info.short} taken on ch${bot.channel + 1}, getting one up on ch${other + 1}`, `${info.short} busy here, going ch${other + 1} for ${info.short}`, `cc to ch${other + 1} for ${info.short}, making a party there`]);

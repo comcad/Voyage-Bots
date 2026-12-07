@@ -584,7 +584,7 @@ export class Helper extends Orders(BossFighting(Shopping(Fighting(TownBrain)))) 
     // ("J>KPQ", "J>PQ", "LF KPQ", "kpq?" and the like: chat.mjs pqCall)
     const o = bot.others.get(m.id);
     if (!o || !pqCall(m.text, info.short)) return;
-    (this.jHeard ??= new Map()).set(o.id, { name: o.name, person: !o.bot, at: Date.now() });
+    (this.jHeard ??= new Map()).set(o.id, { name: o.name, person: !o.bot, at: Date.now(), ch: bot.channel });
   }
   /**
    * Waiting at the NPC with others calling for the same party quest, or a person calling for one: it gets the party up
@@ -595,7 +595,8 @@ export class Helper extends Orders(BossFighting(Shopping(Fighting(TownBrain)))) 
     const bot = this.bot, svc = bot.service, d = bot.def, now = Date.now();
     if (!svc?.runs || now - (this.leadLook || 0) < 15000) return false;
     this.leadLook = now;
-    for (const [id, h] of this.jHeard || []) if (now - h.at > 4 * 60000 || !bot.others.has(id)) this.jHeard.delete(id);
+    // (a call counts on the channel it was heard on: one who has gone over with the bots has a leader there already)
+    for (const [id, h] of this.jHeard || []) if (now - h.at > 4 * 60000 || !bot.others.has(id) || h.ch !== bot.channel) this.jHeard.delete(id);
     const heard = [...(this.jHeard?.values() || [])], people = heard.filter((h) => h.person);
     // (a crowd of bots only when the bots get runs up among themselves, and room for another run; a person, always)
     const crowd = heard.length >= Math.max(2, info.party[0] - 2) && svc.settings?.runs !== false && svc.runs.runs.size < (Number(svc.settings?.maxRuns) || 3);

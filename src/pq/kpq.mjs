@@ -78,6 +78,8 @@ const kpq = {
         // the prize, and on to the bonus stage
         p = yield* brain.talkTo(CLOTO, 60);
         if (p) { bot.log('the prize from Cloto'); yield* brain.answer(p, 1); }
+        // (the quest is cleared: what is left is the bonus stage, and a run cut short there counts as done)
+        if (brain.run) brain.run.cleared = true;
         continue;
       }
       yield* brain.waitFor(rand(1.5, 3));
@@ -106,9 +108,11 @@ const kpq = {
    * monsters are all up the map.) True when it has the passes.
    */
   *leadStage1(brain) {
-    const bot = brain.bot, b = brain.body, since = Date.now(), need = () => membersHere(brain).length - 1;
+    // (how many: the party on the stage less the leader, until Cloto says otherwise - a member who died or left
+    // changes it)
+    const bot = brain.bot, b = brain.body, since = Date.now(), need = () => brain.kpqPasses || membersHere(brain).length - 1;
     let logged = Date.now();
-    brain.noLoot = new Set([COUPON]);
+    brain.noLoot = new Set([COUPON]); brain.kpqPasses = 0; brain.clotoAt = Date.now();
     try {
       while (brain.map.id === 103000800 && Date.now() - since < 900000) {
         if (bot.count(PASS) >= need()) return true;
@@ -124,6 +128,18 @@ const kpq = {
           bot.combat.pickup(d);
           for (let t = 0; t < 1.5 && bot.count(PASS) === had; ) t += yield* brain.waitFor(0.25);
           if (bot.count(PASS) > had) bot.log(`picked up a pass (${bot.count(PASS)} of ${need()})`);
+          continue;
+        }
+        // passes in hand and none lying about: handed in to see, now and then, as a leader does - Cloto clears the
+        // stage, or says how many it takes (one held them for the stage's full quarter of an hour, sure it was short)
+        if (bot.count(PASS) > 0 && Date.now() - brain.clotoAt > 75000) {
+          brain.clotoAt = Date.now();
+          const p = yield* brain.talkTo(CLOTO, 90), text = (p?.text || '').replace(/#\w/g, '');
+          if (p) yield* brain.answer(p, 1);
+          if (/gathered up|congratulations|hurry on to the next stage/i.test(text)) { bot.log(`stage 1: Cloto took the passes`); return true; }
+          const m = /total of (\d+)/i.exec(text);
+          if (m) brain.kpqPasses = Number(m[1]);
+          bot.log(`stage 1: Cloto wants ${m ? m[1] : 'more'} passes; it has ${bot.count(PASS)}`);
           continue;
         }
         // the monsters meanwhile, a short while at a time: back for a pass soon after one is dropped

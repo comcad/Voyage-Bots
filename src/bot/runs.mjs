@@ -360,7 +360,7 @@ export class RunBoard {
   gone(bot) {
     this.unclaim(bot);
     for (const r of [...this.runs.values()]) {
-      if (r.leaderId === bot.id) this.close(r, { ok: false, why: `${bot.name} logged out` });
+      if (r.leaderId === bot.id) this.close(r, r.cleared ? { ok: true, why: 'cleared, the bonus stage cut short' } : { ok: false, why: `${bot.name} logged out` });
       else if (r.joined.has(bot.id)) r.joined.delete(bot.id);
     }
     // (back in the game it is itself again: a run can't be taken up after logging out)

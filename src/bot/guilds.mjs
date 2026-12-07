@@ -41,6 +41,10 @@ const ASK_FOUND = ['{name} wanna start a guild w me? meet at the guild hq in orb
   '{name} im founding a guild, u in? guild hq in orbis', 'yo {name} wanna make a guild together? meet me at orbis guild hq'];
 const YES_FOUND = ['sure omw', 'ok omw', 'sure, see u there', 'ya ill come', 'yes!! omw'];
 const NO_FOUND = { broke: ['no mesos for the boat lol', 'cant afford the boat rn sorry'], busy: ['busy rn sorry', 'cant rn, maybe later'], has: ['im already in a guild sorry'], meh: ['nah im ok', 'maybe later', 'not rn sorry'] };
+/** A founder short of friends calls out in town, as players do; those who want in whisper it. */
+const RECRUIT = ['making a guild, need ppl! whisper me', 'starting a guild, anyone wanna cofound? pm me', 'new guild recruiting, pm me if u wanna join', 'founding a guild in orbis, need members, whisper me!'];
+const isRecruit = (t) => /\bguild\b/i.test(t) && /\b(making|starting|founding|recruiting|new guild)\b/i.test(t) && /\b(whisper|pm|need)\b/i.test(t);
+const WANT_IN = ['me!', 'id join', 'me pls', 'count me in', 'can i join?'];
 /** A founding's whisper: making a guild, and where to meet. */
 const isFoundAsk = (t) => /\bguild\b/i.test(t) && /\b(start|make|making|found|founding|form)\b/i.test(t) && /\b(orbis|hq|heracle)\b/i.test(t);
 const isYes = (t) => /\b(sure|omw|ok|okay|ya|yes|yea|yeah|coming|ill come)\b/i.test(t) && !/\b(cant|can't|no|nah|later|busy|afford|already)\b/i.test(t);
@@ -194,6 +198,13 @@ export class GuildMind {
     const bot = this.bot, from = w?.from, text = String(w?.text || '');
     if (!from || !bot.service?.isBotName?.(from)) return false;
     const k = String(from).toLowerCase(), t = this.task;
+    // (one that heard its call in town and wants in: one more of the crew, while it still takes answers)
+    if (t?.kind === 'found' && t.asking && t.recruiting && !this.asked.has(k) && t.crew.length < 5 && /\b(me|join|in)\b/i.test(text)) {
+      this.asked.set(k, 'yes'); t.crew.push(from); this.task = t;
+      this.log(`${from} heard the call and is coming to found the guild`);
+      setTimeout(() => this.whisperTo(from, pick(['k! meet at the guild hq in orbis', 'nice, guild hq in orbis, see u there', 'yay, orbis guild hq'])), rand(2500, 5000));
+      return true;
+    }
     if (t?.kind === 'found' && this.asked.get(k) === 'asked') {
       this.asked.set(k, isYes(text) ? 'yes' : 'no');
       this.log(`${from} ${this.asked.get(k) === 'yes' ? 'is coming to found the guild' : 'is not coming to found the guild'}`);
@@ -214,6 +225,20 @@ export class GuildMind {
   }
 
   whisperTo(name, text) { const bot = this.bot; if (bot.state !== 'online') return; if (bot.whisper) bot.whisper(name, text); else bot.ch?.whisper(name, text); }
+  /**
+   * A line said on its map: a bot's call for a new guild's members, answered now and then by one with no guild, free,
+   * the boat fare and nothing else in hand: a whisper that it wants in, and off to the hall as one of the crew.
+   */
+  heardSay(m) {
+    const bot = this.bot, o = bot.others.get(m?.id);
+    if (!o || !o.bot || this.guild || this.task || !isRecruit(String(m.text || '')) || (bot.meso || 0) < 20000 || (bot.stats.level || 0) < 10 || !freeFor(bot)) return;
+    if (!chance(bot.friends?.is(o.name) ? 0.7 : 0.3)) return;
+    const line = pick(WANT_IN);
+    this.task = { kind: 'cofound', leader: o.name, until: Date.now() + FOUNDING_MS };
+    this.log(`heard ${o.name} call for a guild: wants in`);
+    setTimeout(() => this.whisperTo(o.name, line), typingDelay(line) + rand(500, 3000));
+    setTimeout(() => this.go(), typingDelay(line) + rand(6000, 12000));
+  }
   /** A founding's agreement: signed for the friend it came to found with (or another friend, now and then); else not. */
   agreement({ master, name }) {
     const bot = this.bot, t = this.task;
@@ -248,19 +273,23 @@ export class GuildMind {
     const here = new Set([...(bot.service?.bots?.values?.() || [])].filter((o) => o.state === 'online').map((o) => String(o.name).toLowerCase()));
     const online = (n) => { const b = bot.friends?.buddies?.get(String(n).toLowerCase()); return (!!b && !b.pending && b.channel >= 0) || here.has(String(n).toLowerCase()); };
     const crew = (bot.friends?.list() || []).filter((n) => bot.service?.isBotName?.(n) && online(n)).slice(0, 5);
-    if (!crew.length) return;
+    // (short of friends to ask: a call in town, where a few are standing about, for whoever wants in)
+    const crowd = bot.map?.town ? [...bot.others.values()].filter((o) => o.bot && !o.guild).length : 0;
+    const recruiting = crew.length < 2 && crowd >= 3;
+    if (!crew.length && !recruiting) return;
     d.guildTry = now;
     const name = guildName();
     this.asked = new Map(crew.map((n) => [n.toLowerCase(), 'asked']));
-    this.task = { kind: 'found', name, crew, asking: true, until: now + FOUNDING_MS };
-    this.log(`wants to found a guild, "${name}": asking ${crew.join(', ')}`);
+    this.task = { kind: 'found', name, crew: [...crew], asking: true, recruiting, until: now + FOUNDING_MS };
+    this.log(`wants to found a guild, "${name}": ${crew.length ? `asking ${crew.join(', ')}` : ''}${recruiting ? `${crew.length ? ', and ' : ''}calling for members on ${bot.map.name}` : ''}`);
+    if (recruiting) setTimeout(() => { if (bot.state === 'online') bot.say(pick(RECRUIT)); }, rand(1500, 4000));
     bot.memory?.noteDid?.(`set out to found a guild, ${name}`);
     crew.forEach((n, i) => setTimeout(() => this.whisperTo(n, pick(ASK_FOUND).replace('{name}', n)), 2000 + i * rand(3000, 7000)));
     // (their answers, a minute and a half to come; then off, with whoever said yes)
     setTimeout(() => {
       const task = this.task;
       if (!task || task.kind !== 'found') return;
-      const yes = crew.filter((n) => this.asked.get(n.toLowerCase()) === 'yes');
+      const yes = task.crew.filter((n) => this.asked.get(n.toLowerCase()) === 'yes');
       if (!yes.length) { this.giveUp('nobody could come'); return; }
       this.task = { ...task, crew: yes, asking: false };
       this.log(`off to found ${task.name} with ${yes.join(', ')}`);

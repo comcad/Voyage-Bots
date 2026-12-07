@@ -133,8 +133,13 @@ export const Leading = (Base) => class extends Base {
         const room = want - here.length - coming - (this.joiners?.size || 0);
         if (room > 0) svc.runs.recruit(run, Math.min(room, 3), bot);
       }
-      // those who have come, invited a few seconds after it notices them (again after a while if it didn't take)
+      // those who have come, invited a few seconds after it notices them (again after a while if it didn't take); never
+      // more than there is room for, invites not yet answered counted (with a crowd calling J>, it asked them all, and
+      // a party over the quest's size can't start it)
+      const taken = () => party.filter((m) => m.id !== bot.charId).length
+        + [...invited].filter(([id, at]) => now - at < 20000 && !party.some((m) => m.id === id)).length;
       for (const o of bot.others.values()) {
+        if (taken() >= want) break;
         if (party.some((m) => m.id === o.id) || now - (invited.get(o.id) || 0) < 20000) continue;
         const b = botOf(this, o.id);
         // (bots going along, bots calling J> for this party quest here, and people who answered or called)

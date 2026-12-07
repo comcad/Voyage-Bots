@@ -40,8 +40,10 @@ export const Fighting = (Base) => class extends Base {
   taken(m, now = Date.now()) {
     const f = m.foughtBy, bot = this.bot;
     if (!f || now - f.at > 5000 || m.kind.boss || pqFor(this.map.id)) return false;
-    // (its own, when it was at it before they were and still is)
+    // (its own, when it was at it before they were and still is; and one that has just hurt it may be hit back)
     if (m.mineAt && now - m.mineAt < 6000 && m.mineSince <= f.since) return false;
+    const c = bot.combat;
+    if (c.hitBy?.oid === m.oid && this.body.now - c.hitBy.at < 3000) return false;
     if (bot.party?.members?.some((p) => p.id === f.id)) return false;
     return bot.others.has(f.id);
   }
@@ -430,7 +432,15 @@ export const Fighting = (Base) => class extends Base {
       }
       if (this.outOfSupplies?.() && this.needsShopping?.()) { bot.log('out of potions or ammunition: off to the store'); return; }
       const m = this.pickMob();
-      if (!m) { bot.setActivity('waiting for monsters'); const w = rand(2, 5); yield* this.wait(w); t += w; continue; }
+      if (!m) {
+        bot.setActivity('waiting for monsters');
+        // (monsters about, all of them someone else's: hurt with no potions, a rest; else out of their way while it
+        // waits, as a player waits at the side for one of its own)
+        if (this.lowAndDry()) { yield* this.rest(); continue; }
+        const b = this.body;
+        if ([...bot.mobs.values()].some((q) => Math.abs(q.x - b.x) < 160 && Math.abs(q.y - b.y) < 70)) { const quiet = this.quietSpot(); if (quiet) { const t0 = b.now; yield* this.walk(quiet.x, quiet.y, 20, 15); t += (b.now - t0) / 1000; } }
+        const w = rand(2, 5); yield* this.wait(w); t += w; continue;
+      }
       bot.setActivity(`fighting at ${this.map.name}`);
       const t0 = this.body.now;
       yield* this.fight(m);

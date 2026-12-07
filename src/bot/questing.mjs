@@ -28,8 +28,10 @@ export const Questing = (Base) => class extends Base {
   /** Whether it can get to a map without going through one whose monsters could kill it in a few touches (risky). */
   safeTo(to) {
     if (to === this.map.id) return true;
-    const keepOut = this.settings.keepOut || [], safe = (r) => !!r && r.every((h) => h.portal.tm === to || !this.risky(h.portal.tm));
-    if (safe(routeBetween(this.map.id, to, keepOut))) return true;
+    const danger = this.dangerFor ? this.dangerFor() : (id) => this.risky(id);
+    const keepOut = this.settings.keepOut || [], safe = (r) => !!r && r.every((h) => h.portal.tm === to || !danger(h.portal.tm));
+    // (the plain way, or one round such maps, as travel takes it with few potions)
+    if (safe(routeBetween(this.map.id, to, keepOut)) || (this.safeRoute && this.safeRoute(this.map.id, to, keepOut))) return true;
     // (or a return scroll it carries lands it where the rest of the way is safe: travel reads it on the way)
     return TOWN_SCROLLS.some((id) => {
       const at = this.bot.count(id) > 0 ? scrollTakes(id, this.map) : null;

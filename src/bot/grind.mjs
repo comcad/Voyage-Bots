@@ -517,7 +517,11 @@ export class GrindBrain extends HiredMerchanting(Questing(Shopping(Fighting(Town
       // (not one full on every channel, when there are others)
       const open = maps.filter((m) => !this.fullEverywhere(m.id));
       // (nor one it can only get to through monsters that would kill it in a few touches, when there are others)
-      const pool0 = open.length ? open : maps, safe = pool0.slice(0, 10).filter((m) => this.safeTo(m.id)), pool = safe.length ? safe : pool0;
+      // (with too few potions for them, none of those at all: about where it is instead, as one short of potions keeps
+      // off maps that would kill it)
+      const pool0 = open.length ? open : maps, safe = pool0.slice(0, 10).filter((m) => this.safeTo(m.id));
+      const pool = safe.length ? safe : (bot.combat?.potionCount?.() ?? 99) >= 20 ? pool0 : [];
+      if (!pool.length) { bot.setActivity('no safe map to hunt from here'); yield* this.idle(rand(60, 180)); continue; }
       const here = pool.find((m) => m.id === this.map.id);
       const spot = here && chance(0.7) ? here : pick(pool.slice(0, 6));
       if (spot.id !== this.map.id) {

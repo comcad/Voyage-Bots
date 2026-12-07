@@ -320,6 +320,26 @@ export class Brain {
         }
         // (a way round maps it keeps dying on that leads through tougher monsters than theirs, as round an easy field it
         // died on with no potions by way of a dungeon: the plain way after all, healed up first)
+        // (with too few potions to live through them, not by way of maps whose monsters could take it down in a few
+        // touches: round them where there is a way; else potions first, when it can buy them; else not for now)
+        const danger = this.dangerFor();
+        if (route?.length && (this.bot.combat?.potionCount?.() ?? 99) < 20 && route.some((h) => h.portal.tm !== target && danger(h.portal.tm))) {
+          const round = this.safeRoute(this.map.id, target, [...avoid, ...shy], shut);
+          if (round?.length) route = round;
+          else if (this.restock && (this.bot.meso || 0) > 2000 && Date.now() - (this.deadlyShopAt || 0) > 10 * 60000) {
+            this.deadlyShopAt = Date.now();
+            this.bot.log(`the way to ${mapName(target)} goes through monsters that could kill it: potions first`);
+            yield* this.restock();
+            continue;
+          } else {
+            const said = `${this.map.id}>${target}`;
+            if (this.deadlySaid !== said || Date.now() - (this.deadlySaidAt || 0) > 10 * 60000) {
+              this.deadlySaid = said; this.deadlySaidAt = Date.now();
+              this.bot.log(`not going to ${mapName(target)} for now: the way goes through monsters that could kill it, and it has too few potions for them`, 'warn');
+            }
+            return false;
+          }
+        }
         let braving = false;
         const hard = (r) => r.some((h) => h.portal.tm !== target && (this.risky(h.portal.tm) || this.wellAbove(h.portal.tm)));
         if (route?.length && shy.length && hard(route)) {
@@ -564,6 +584,35 @@ export class Brain {
     const m = mapInfo(id);
     return !!m && !m.town && m.lv?.length > 0 && Math.min(...m.lv) >= (this.bot.stats.level || 1) + 5;
   }
+  /**
+   * A way to a map that keeps off maps whose monsters could take it down in a few touches (risky): the plain way when
+   * it is clear of them, else one round them (each found on the way left out in turn); null when there is none.
+   */
+  safeRoute(from, to, avoid = [], shut = null) {
+    const skip = new Set(), fm = from === this.map?.id ? this.bot.def.fmFrom : null, danger = this.dangerFor();
+    for (let i = 0; i < 6; i++) {
+      const r = routeBetween(from, to, [...avoid, ...skip].filter((m) => m !== to && m !== from), 40, fm, shut, true);
+      if (!r?.length) return null;
+      const bad = r.filter((h) => h.portal.tm !== to && danger(h.portal.tm)).map((h) => h.portal.tm);
+      if (!bad.length) return r;
+      for (const m of bad) skip.add(m);
+    }
+    return null;
+  }
+  /**
+   * For one with too few potions to heal on the way: a map with monsters above its level (three or more) that could
+   * take it down in a handful of touches (eight, or six where they are few: passing through a busy one, a bot takes ten
+   * blows and more), or ten levels above it, besides the risky ones. (Its own level's are no danger: its defence
+   * takes the most off theirs.)
+   */
+  deadly(id) {
+    const m = mapInfo(id), s = this.bot.stats;
+    if (!m || m.town) return false;
+    const hp = s.maxHp || 1, n = m.n >= 10 ? 8 : 6, own = s.level || 1;
+    return this.risky(id) || m.th.some(([level, pad]) => level >= own + 10 || (level >= own + 3 && pad * pad * 0.0085 * n >= hp));
+  }
+  /** The test a way is held to: the stricter one (deadly) with too few potions to heal through monsters, else risky. */
+  dangerFor() { return (this.bot.combat?.potionCount?.() ?? 99) < 20 ? (id) => this.deadly(id) : (id) => this.risky(id); }
   /** A map whose monsters could take it down in a few touches (or far above its level), for one passing through. */
   risky(id) {
     const m = mapInfo(id), s = this.bot.stats;

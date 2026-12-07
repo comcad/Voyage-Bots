@@ -5,6 +5,7 @@
  */
 import { apTarget, spTarget, skillName } from '../world/jobs.mjs';
 import { attackSkills } from './combat.mjs';
+import { keptBuffs } from './buffs.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -36,7 +37,7 @@ export class Growth {
         await sleep(120 + Math.random() * 380);
       }
       for (let n = 0; n < 300 && live(); n++) {
-        const id = spTarget(bot, attackSkills());
+        const id = spTarget(bot, attackSkills(), keptBuffs(bot.buffs?.weaponType || 0));
         if (!id) break;
         const before = bot.skills?.[id] || 0;
         bot.ch.distributeSp(id);

@@ -1,0 +1,132 @@
+/**
+ * The buffs a bot keeps up where it fights, as a player does: its weapon's booster, its job's guards and stat buffs,
+ * and the party ones, which reach whoever of its party stands near. Each is cast by the game's own request (the
+ * skill and its level), one at a time, and again when it is about to run out. Only those worth their mana: lasting
+ * half a minute or more at the level it has, and leaving MP enough for its attacks.
+ */
+import { readAsset } from '../world/maps.mjs';
+
+/**
+ * The skills kept up: `weapons` the weapon types one goes with (none: any weapon), `booster` one that quickens the
+ * attack (the swing's speed while it is on). Not here: what is cast at monsters (Threaten, Slow, Seal), what takes an
+ * item or has a wait after it, summons, Dark Sight and the like, and the fourth job's.
+ */
+const KEPT = [
+  { id: 1101004, weapons: [130, 140], booster: true },   // Sword Booster (Fighter)
+  { id: 1101005, weapons: [131, 141], booster: true },   // Axe Booster
+  { id: 1101006 },                                       // Rage
+  { id: 1101007 },                                       // Power Guard
+  { id: 1201004, weapons: [130, 140], booster: true },   // Sword Booster (Page)
+  { id: 1201005, weapons: [132, 142], booster: true },   // BW Booster
+  { id: 1201007 },                                       // Power Guard
+  { id: 1301004, weapons: [143], booster: true },        // Spear Booster
+  { id: 1301005, weapons: [144], booster: true },        // Pole Arm Booster
+  { id: 1301006 },                                       // Iron Will
+  { id: 1301007 },                                       // Hyper Body
+  { id: 1001003 },                                       // Iron Body
+  { id: 2001002 },                                       // Magic Guard
+  { id: 2001003 },                                       // Magic Armor
+  { id: 2101001 },                                       // Meditation (Fire/Poison)
+  { id: 2201001 },                                       // Meditation (Ice/Lightning)
+  { id: 2111005, booster: true },                        // Spell Booster (Fire/Poison)
+  { id: 2211005, booster: true },                        // Spell Booster (Ice/Lightning)
+  { id: 2301003 },                                       // Invincible
+  { id: 2301004 },                                       // Bless
+  { id: 2311003 },                                       // Holy Symbol
+  { id: 3001003 },                                       // Focus
+  { id: 3101002, weapons: [145], booster: true },        // Bow Booster
+  { id: 3101004, weapons: [145] },                       // Soul Arrow : Bow
+  { id: 3201002, weapons: [146], booster: true },        // Crossbow Booster
+  { id: 3201004, weapons: [146] },                       // Soul Arrow : Crossbow
+  { id: 4101003, weapons: [147], booster: true },        // Claw Booster
+  { id: 4101004 },                                       // Haste (Assassin)
+  { id: 4111001 },                                       // Meso Up
+  { id: 4201002, weapons: [133], booster: true },        // Dagger Booster
+  { id: 4201003 },                                       // Haste (Bandit)
+  { id: 5101006, weapons: [148], booster: true },        // Knuckler Booster
+  { id: 5201003, weapons: [149], booster: true },        // Gun Booster
+];
+const KEPT_BY_ID = new Map(KEPT.map((k) => [k.id, k]));
+/** Shortest a buff has to last, at the level it has, to be worth keeping up (s). */
+const WORTH = 30;
+
+const levels = new Map(), poses = new Map();
+/** A buff's numbers at a level, from the skill data: how long it lasts (s), its MP and HP, a booster's speed, its pose. */
+function buffLevel(id, lv) {
+  const key = `${id}:${lv}`;
+  if (!levels.has(key)) {
+    const book = String(Math.floor(id / 10000)).padStart(3, '0'), node = readAsset(`Skill/${book}.img.json`)?.skill?.[String(id)], l = node?.level?.[String(lv)];
+    const a = node?.action, pose = a ? String(typeof a === 'object' ? a['0'] ?? Object.values(a)[0] : a) : null;
+    levels.set(key, l ? { time: Number(l.time) || 0, mp: Number(l.mpCon) || 0, hp: Number(l.hpCon) || 0, x: Number(l.x) || 0, pose } : null);
+  }
+  return levels.get(key);
+}
+/** How long a pose plays (ms), from the body's frames. */
+function poseMs(pose) {
+  if (!poses.has(pose)) {
+    const p = pose ? readAsset('Character/00002000.img.json')?.[pose] : null;
+    let ms = 0;
+    if (p && typeof p === 'object') for (const [k, f] of Object.entries(p)) if (/^\d+$/.test(k)) ms += Math.abs(Number(f?.delay) || 0);
+    poses.set(pose, ms || 600);
+  }
+  return poses.get(pose);
+}
+
+/** The buffs a bot with this weapon (its type) would keep up, of the skills it could learn: their ids. */
+export function keptBuffs(weaponType) { return KEPT.filter((k) => !k.weapons || k.weapons.includes(weaponType)).map((k) => k.id); }
+
+export class Buffs {
+  constructor(bot) {
+    this.bot = bot;
+    this.until = new Map();   // skill -> when its buff runs out, by its own count
+    this.pending = null;      // the cast the server has yet to answer: { id, at }
+    this.retryAt = new Map(); // skill -> not tried again before (a cast the server gave nothing for)
+  }
+  get weaponType() { const w = this.bot.inventory?.equipped?.[-11]; return w ? Math.floor(w.id / 10000) : 0; }
+  /** A death takes them all. */
+  cleared() { this.until.clear(); this.pending = null; }
+  /** The server gave a buff: the cast it was waiting on took. */
+  given() { this.pending = null; }
+  on(id) { return (this.until.get(id) || 0) > Date.now(); }
+  /** What a booster that is on adds to the attack's speed (its skill's x, -2: two steps quicker), else 0. */
+  boost() {
+    const skills = this.bot.skills || {}, now = Date.now();
+    for (const [id, until] of this.until) {
+      const k = KEPT_BY_ID.get(id);
+      if (until > now && k?.booster) return buffLevel(id, skills[id] || 1)?.x || -2;
+    }
+    return 0;
+  }
+  /**
+   * The next buff to cast, or null: one it has, that goes with its weapon and lasts long enough at its level, off or
+   * in its last ten seconds, with the HP and MP for it (a third of its mana, and two of its attacks' worth, left
+   * after). { id, level, d }.
+   */
+  due() {
+    const bot = this.bot, skills = bot.skills || {}, s = bot.stats || {}, now = Date.now(), wt = this.weaponType;
+    // (a cast the server never answered: it didn't take, and that skill waits a while)
+    if (this.pending && now - this.pending.at > 2500) { this.until.delete(this.pending.id); this.retryAt.set(this.pending.id, now + 30000); this.pending = null; }
+    if (this.pending || !wt) return null;
+    const need = bot.combat?.skillMp?.() || 0;
+    for (const k of KEPT) {
+      const lv = skills[k.id];
+      if (!lv || (k.weapons && !k.weapons.includes(wt)) || (this.until.get(k.id) || 0) - now > 10000 || now < (this.retryAt.get(k.id) || 0)) continue;
+      const d = buffLevel(k.id, lv);
+      if (!d || d.time < WORTH) continue;
+      if ((s.mp || 0) - d.mp < Math.max(need * 2, (s.maxMp || 0) * 0.3) || (d.hp && (s.hp || 0) < Math.max(d.hp * 5, (s.maxHp || 0) * 0.4))) continue;
+      return { id: k.id, level: lv, d };
+    }
+    return null;
+  }
+  /** Casts one: the request sent, its MP and HP gone, its time counted from now. How long its pose keeps it (ms). */
+  cast({ id, level, d }) {
+    const bot = this.bot, now = Date.now();
+    this.until.set(id, now + d.time * 1000);
+    this.pending = { id, at: now };
+    bot.ch?.specialMove(id, level);
+    bot.stats.mp = Math.max(0, (bot.stats.mp || 0) - d.mp);
+    const ms = poseMs(d.pose);
+    if (bot.combat && bot.body) bot.combat.busyUntil = Math.max(bot.combat.busyUntil || 0, bot.body.now + ms);
+    return ms;
+  }
+}

@@ -201,7 +201,7 @@ export function jobBooks(job) {
 /** First-job orders, by the branch it is going for (what it fights with first). */
 const FIRST_PLANS = {
   100: [[1001004, 20], [1000000, 5], [1000001, 10], [1001005, 20], [1000000, 16], [1000002, 8], [1001003, 20]],
-  200: [[2001004, 1], [2001005, 20], [2000000, 5], [2000001, 10], [2000000, 16], [2001004, 20], [2001002, 20], [2001003, 20]],
+  200: [[2001004, 1], [2001005, 20], [2000000, 5], [2000001, 10], [2000000, 16], [2001002, 20], [2001004, 20], [2001003, 20]],
   300: [[3001004, 1], [3001005, 20], [3000001, 20], [3000000, 3], [3000002, 8], [3000000, 16], [3001004, 20], [3001003, 20]],
   410: [[4001344, 20], [4000000, 3], [4000001, 8], [4000000, 20], [4001334, 20], [4001002, 20], [4001003, 20]],
   420: [[4001334, 20], [4000000, 3], [4000001, 8], [4000000, 20], [4001344, 20], [4001002, 20], [4001003, 20]],
@@ -213,7 +213,7 @@ const FIRST_PLANS = {
  * the book, then what helps without casting, then its other attacks, then the buffs, each with what it asks for
  * first. [[id, level], ...].
  */
-export function bookPlan(book, attacks = [], masters = {}) {
+export function bookPlan(book, attacks = [], masters = {}, buffs = []) {
   const sk = skillBook(book), plan = [];
   const usable = (s) => !s.invisible && (book % 10 !== 2 || (masters[s.id] || 0) > 0);
   const top = (s) => (book % 10 === 2 ? Math.min(s.max, masters[s.id] || 0) : s.max);
@@ -225,8 +225,13 @@ export function bookPlan(book, attacks = [], masters = {}) {
     plan.push([id, lv]);
   };
   const list = [...sk.values()].filter(usable);
+  const used = attacks.map((id) => sk.get(id)).filter((s) => s && usable(s));
+  // (as players build: the attack it fights with to a working level, then a first few points in each buff it keeps
+  // up - about a third of it, a minute's worth - with what that asks for, and only then everything to the top)
+  if (used[0]) add(used[0].id, Math.min(top(used[0]), 10));
+  for (const id of buffs) { const s = sk.get(id); if (s && usable(s)) add(id, Math.min(top(s), Math.ceil(s.max * 0.3))); }
   const order = [
-    ...attacks.map((id) => sk.get(id)).filter((s) => s && usable(s)),
+    ...used,
     ...list.filter((s) => s.passive), ...list.filter((s) => s.attack), ...list.filter((s) => s.buff), ...list,
   ];
   const done = new Set();
@@ -234,23 +239,23 @@ export function bookPlan(book, attacks = [], masters = {}) {
   return plan;
 }
 /** Its whole SP order for its job now: its own book's, then the earlier books' (the first job's from FIRST_PLANS). */
-export function spPlan(job, want, attacks = [], masters = {}) {
+export function spPlan(job, want, attacks = [], masters = {}, buffs = []) {
   const out = [];
   for (const book of jobBooks(job)) {
     if (book % 100 === 0) {
       const key = FIRST_PLANS[book] ? book : (want?.branch && FIRST_PLANS[want.branch]) ? want.branch : FIRST_PLANS[book + 10] ? book + 10 : null;
       if (key) { out.push(...FIRST_PLANS[key]); continue; }
     }
-    out.push(...bookPlan(book, attacks, masters));
+    out.push(...bookPlan(book, attacks, masters, buffs));
   }
   return out;
 }
 /** The next skill to put a point in, by the plan and what it has: its id, or null. */
-export function spTarget(bot, attacks = []) {
+export function spTarget(bot, attacks = [], buffs = []) {
   const s = bot.stats || {}, job = s.job || 0;
   if (!(s.sp > 0) || !job) return null;
   const have = bot.skills || {};
-  for (const [id, lv] of spPlan(job, bot.def?.wantJob, attacks, bot.masters || {})) {
+  for (const [id, lv] of spPlan(job, bot.def?.wantJob, attacks, bot.masters || {}, buffs)) {
     if ((have[id] || 0) >= lv) continue;
     const book = Math.floor(id / 10000), info = skillBook(book).get(id);
     if (!info) continue;

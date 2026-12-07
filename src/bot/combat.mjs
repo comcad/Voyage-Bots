@@ -204,7 +204,9 @@ export class Combat {
     const ranged = RANGED.has(cat) && !!ammo;
     const poses = (ranged ? SHOOT_POSES[type] : ATTACK_POSES[type]) || ATTACK_POSES[1];
     const pose = poses[Math.floor(Math.random() * poses.length)];
-    const plain = { kind: ranged ? 'ranged' : 'melee', pose, speed: Number(info.attackSpeed) || 6, cat, ammo, attackType: type };
+    // (its speed: the weapon's, and a booster's two steps quicker while one is on; 2 the quickest, 10 the slowest)
+    const boost = this.bot.buffs?.boost() || 0, fast = (v) => Math.max(2, Math.min(10, v + boost));
+    const plain = { kind: ranged ? 'ranged' : 'melee', pose, speed: fast(Number(info.attackSpeed) || 6), cat, ammo, attackType: type, spell: fast(6) };
     const usable = this.usableSkills(wt, !!ammo).map((u) => this.withSkill(plain, u, wt));
     // (one skill and no other where only that one works: a pirate's test room)
     if (this.only) return usable.find((x) => x.skill === this.only) || plain;
@@ -248,7 +250,7 @@ export class Combat {
     if (!pose) pose = plain.pose;
     if (sk.kind === 'ranged' && plain.cat === 47 && CLAW_THROW[pose] === undefined) pose = pick2('swingO1', 'swingO3');
     return { ...plain, kind: sk.kind, skill: sk.id, level: lv, data: { ...d, range: Math.max(d.range || 0, reachOf(sk)) }, sk, luck: sk.luck, pose, stance,
-      lines: d.lines, speed: sk.kind === 'magic' ? 6 : plain.speed };
+      lines: d.lines, speed: sk.kind === 'magic' ? plain.spell ?? 6 : plain.speed };
   }
   /** The game's maximum damage for the plain attack with this weapon and pose. */
   maxDamage(cat, pose) {

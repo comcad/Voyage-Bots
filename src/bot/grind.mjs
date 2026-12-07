@@ -10,6 +10,7 @@ import { Questing } from './questing.mjs';
 import { Shopping } from './shop.mjs';
 import { HiredMerchanting } from './hired.mjs';
 import { pqFor } from '../pq/index.mjs';
+import { skillName } from '../world/jobs.mjs';
 
 /** Fighting, shared by every role that fights (the grinder, the party-quest helper). */
 export const Fighting = (Base) => class extends Base {
@@ -193,6 +194,24 @@ export const Fighting = (Base) => class extends Base {
     if (seated) bot.ch?.cancelChair(-1);
   }
 
+  /**
+   * Its buffs seen to before it goes at a monster, as a player rebuffs between two: standing on a floor, each one's
+   * pose played out, one after another (Buffs.due says which, if any).
+   */
+  *buffUp() {
+    const bot = this.bot, bf = bot.buffs, b = this.body;
+    if (!bf || !b || b.dead || !b.fh || b.ladder) return;
+    for (let n = 0; n < 4; n++) {
+      const due = bf.due();
+      if (!due) return;
+      while (b.now < bot.combat.busyUntil) yield {};
+      if (!b.fh || b.ladder || b.dead) return;
+      bot.walker?.stop();
+      const ms = bf.cast(due);
+      if (!this.buffSaid?.has(due.id)) { (this.buffSaid ??= new Set()).add(due.id); bot.log(`keeps ${skillName(due.id)} up (level ${due.level}, ${due.d.time} s)`); }
+      yield* this.wait(ms / 1000 + rand(0.15, 0.4));
+    }
+  }
   /** Goes at one monster until it is gone (or the time runs out): close in, face it, attack while it is in reach. */
   /**
    * Fights a monster until it falls or `most` seconds pass. One it could do nothing about at once (no way to it, no
@@ -200,6 +219,7 @@ export const Fighting = (Base) => class extends Base {
    * then never spins.
    */
   *fight(m, most = 40) {
+    yield* this.buffUp();
     const t0 = this.body.now, r = yield* this.fightOn(m, most);
     if (this.body.now === t0) {
       const now = Date.now();

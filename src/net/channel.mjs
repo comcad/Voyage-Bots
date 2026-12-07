@@ -260,6 +260,7 @@ export class ChannelSession {
       else if (type === 1 || type === 2) this.emit('gameBox', { owner, ...readGameBox(r, type) });
       else { this.emit('shopBox', { owner, oid: 0 }); this.emit('gameBox', { owner, oid: 0 }); }
     });
+    on(S.GIVE_BUFF, () => this.emit('buffGiven'));
     on(S.DAMAGE_PLAYER, (r) => { const id = r.int(), from = r.byte(), damage = r.int(); this.emit('playerDamaged', { id, from, damage }); });
     // social
     on(S.WHISPER, (r) => { const flag = r.ubyte(); if (flag === 0x12) this.emit('whisper', { from: r.string(), channel: r.ubyte(), gm: r.bool(), text: r.string() }); });
@@ -360,6 +361,8 @@ export class ChannelSession {
   partyInvite(name) { this.send(new Writer(C.PARTY_OPERATION).byte(4).string(name)); }
   partyDeny(inviter, me, why) { this.send(new Writer(C.DENY_PARTY_REQUEST).byte(why).string(inviter).string(me)); }
   faceExpression(n) { this.send(new Writer(C.FACE_EXPRESSION).int(n)); }
+  /** A buff or other skill that is no attack, cast: the skill and the level it is at. */
+  specialMove(skill, level) { this.send(new Writer(C.SPECIAL_MOVE).int(Date.now() | 0).int(skill).byte(level)); }
   /** Sit on the map's seat `id`, or -1 to stand up. */
   cancelChair(id) { this.send(new Writer(C.CANCEL_CHAIR).short(id)); }
   useChair(itemId) { this.send(new Writer(C.USE_CHAIR).int(itemId)); }

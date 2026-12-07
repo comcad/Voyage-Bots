@@ -10,6 +10,7 @@ import { openLogin, characterList, createCharacter, enterGame, enterChannel, Log
 import { serverApi } from '../serverapi.mjs';
 import { MobField } from '../world/mobs.mjs';
 import { Combat } from './combat.mjs';
+import { Buffs } from './buffs.mjs';
 import { reactorKind } from '../world/reactors.mjs';
 import { pqFor } from '../pq/index.mjs';
 import { TradeDesk } from './trade.mjs';
@@ -43,6 +44,7 @@ export class Bot {
     this.nx = null;              // NX: { credit, points, prepaid }, when last asked
     this.mobs = new MobField(this);   // the monsters on the map (some controlled by this bot)
     this.combat = new Combat(this);
+    this.buffs = new Buffs(this);       // the buffs it keeps up where it fights
     this.drops = new Map();      // oid -> { oid, id, meso, x, y, owner }
     this.npcs = new Map();       // oid -> { oid, id, x, y }
     this.reactors = new Map();   // oid -> { oid, id, state, x, y, kind }
@@ -333,6 +335,7 @@ export class Bot {
     // dead: the death notice's OK after a person's moment, back to town
     if (s.hp === 0 && wasAlive && this.body) {
       this.body.dead = true;
+      this.buffs.cleared();
       this.log(`died: ${this.combat?.deathNote?.() || ''} (level ${this.stats.level}, ${this.stats.maxHp} HP at most, on ${this.map?.name})`, 'warn');
       this.diedHere();
       this.setActivity('dead');
@@ -359,6 +362,7 @@ export class Bot {
     if (this.snapTimer) return;
     this.snapTimer = setTimeout(() => { this.snapTimer = null; if (this.inventory) this.memory.snapshot(); }, 3000);
   }
+  on_buffGiven() { this.buffs.given(); }
   /** The server's answer to sitting on a map seat (its id) or standing up (-1), as the client takes it. */
   on_cancelChair(seat) {
     const b = this.body;

@@ -9,7 +9,8 @@ import { readAsset } from '../world/maps.mjs';
 /**
  * The skills kept up: `weapons` the weapon types one goes with (none: any weapon), `booster` one that quickens the
  * attack (the swing's speed while it is on). Not here: what is cast at monsters (Threaten, Slow, Seal), what takes an
- * item or has a wait after it, summons, Dark Sight and the like, and the fourth job's.
+ * item or has a wait after it, summons, Dark Sight and the like. `move`: one that quickens its steps and jumps (its
+ * speed and jump while it is on).
  */
 const KEPT = [
   { id: 1101004, weapons: [130, 140], booster: true },   // Sword Booster (Fighter)
@@ -39,13 +40,22 @@ const KEPT = [
   { id: 3201002, weapons: [146], booster: true },        // Crossbow Booster
   { id: 3201004, weapons: [146] },                       // Soul Arrow : Crossbow
   { id: 4101003, weapons: [147], booster: true },        // Claw Booster
-  { id: 4101004 },                                       // Haste (Assassin)
+  { id: 4101004, move: true },                           // Haste (Assassin)
   { id: 4111001 },                                       // Meso Up
   { id: 4201002, weapons: [133], booster: true },        // Dagger Booster
-  { id: 4201003 },                                       // Haste (Bandit)
+  { id: 4201003, move: true },                           // Haste (Bandit)
+  { id: 4111002 },                                       // Shadow Partner (Hermit)
+  { id: 4211008 },                                       // Shadow Partner (Chief Bandit)
   { id: 5101006, weapons: [148], booster: true },        // Knuckler Booster
   { id: 5201003, weapons: [149], booster: true },        // Gun Booster
+  // the fourth job's: Maple Warrior for every branch, Sharp Eyes, Holy Shield
+  ...[1121000, 1221000, 1321000, 2121000, 2221000, 2321000, 3121000, 3221000, 4121000, 4221000, 5121000, 5221000].map((id) => ({ id })),
+  { id: 3121002 },                                       // Sharp Eyes (Bowmaster)
+  { id: 3221002 },                                       // Sharp Eyes (Marksman)
+  { id: 2321005 },                                       // Holy Shield
 ];
+/** Teleport, the magicians' blink: a skill's range at a time along the floor, a while apart. */
+export const TELEPORTS = [2101002, 2201002, 2301001];
 const KEPT_BY_ID = new Map(KEPT.map((k) => [k.id, k]));
 /** Shortest a buff has to last, at the level it has, to be worth keeping up (s). */
 const WORTH = 30;
@@ -60,6 +70,7 @@ function buffLevel(id, lv) {
     const book = String(Math.floor(id / 10000)).padStart(3, '0'), node = readAsset(`Skill/${book}.img.json`)?.skill?.[String(id)], l = node?.level?.[String(lv)];
     const a = node?.action, pose = a ? String(typeof a === 'object' ? a['0'] ?? Object.values(a)[0] : a) : null;
     levels.set(key, l ? { time: Number(l.time) || 0, mp: Number(l.mpCon) || 0, hp: Number(l.hpCon) || 0, x: Number(l.x) || 0, pose,
+      speed: Number(l.speed) || 0, jump: Number(l.jump) || 0, range: Number(l.range) || 0,
       heals: Number(l.hp) || 0, lt: Array.isArray(l.lt) ? l.lt.map(Number) : null, rb: Array.isArray(l.rb) ? l.rb.map(Number) : null } : null);
   }
   return levels.get(key);
@@ -75,6 +86,14 @@ function poseMs(pose) {
   return poses.get(pose);
 }
 
+/** Its Teleport, when it has one: { id, level, range (px), mp }, or null. */
+export function teleportOf(bot) {
+  const sk = bot.skills || {}, id = TELEPORTS.find((i) => sk[i] > 0);
+  if (!id) return null;
+  const d = buffLevel(id, sk[id]);
+  return d ? { id, level: sk[id], range: d.range || 130, mp: d.mp } : null;
+}
+
 /** The buffs a bot with this weapon (its type) would keep up, of the skills it could learn: their ids. */
 export function keptBuffs(weaponType) { return KEPT.filter((k) => !k.weapons || k.weapons.includes(weaponType)).map((k) => k.id); }
 
@@ -87,9 +106,25 @@ export class Buffs {
   }
   get weaponType() { const w = this.bot.inventory?.equipped?.[-11]; return w ? Math.floor(w.id / 10000) : 0; }
   /** A death takes them all. */
-  cleared() { this.until.clear(); this.pending = null; }
+  cleared() { this.until.clear(); this.pending = null; this.moved(); }
   /** The server gave a buff: the cast it was waiting on took. */
-  given() { this.pending = null; }
+  given() { this.pending = null; this.moved(); }
+  /**
+   * Its steps and jumps as its buffs make them (Haste's speed and jump while it is on): handed to the body, which
+   * plans its ways with the ones that fit (found in the background when it has none yet for them).
+   */
+  moved() {
+    const bot = this.bot, skills = bot.skills || {}, now = Date.now();
+    let speed = 0, jump = 0;
+    for (const [id, until] of this.until) {
+      if (until <= now || !KEPT_BY_ID.get(id)?.move) continue;
+      const d = buffLevel(id, skills[id] || 1);
+      speed += d?.speed || 0; jump += d?.jump || 0;
+    }
+    if (speed === (bot.buffSpeed || 0) && jump === (bot.buffJump || 0)) return;
+    bot.buffSpeed = speed; bot.buffJump = jump;
+    bot.applyMoveStats?.();
+  }
   /**
    * The server took a buff off. One of its own running out about now is that; anything else, out on its own, is
    * something that stripped it (a monster's dispel takes them all), so all are seen to again. In a party the others'
@@ -102,6 +137,7 @@ export class Buffs {
     if (this.bot.party || now - (this.strippedAt || 0) < 60000) return;
     this.strippedAt = now;
     this.until.clear();
+    this.moved();
   }
   on(id) { return (this.until.get(id) || 0) > Date.now(); }
   /** What a booster that is on adds to the attack's speed (its skill's x, -2: two steps quicker), else 0. */
@@ -121,7 +157,7 @@ export class Buffs {
   due() {
     const bot = this.bot, skills = bot.skills || {}, s = bot.stats || {}, now = Date.now(), wt = this.weaponType;
     // (a cast the server never answered: it didn't take, and that skill waits a while)
-    if (this.pending && now - this.pending.at > 2500) { this.until.delete(this.pending.id); this.retryAt.set(this.pending.id, now + 30000); this.pending = null; }
+    if (this.pending && now - this.pending.at > 2500) { this.until.delete(this.pending.id); this.retryAt.set(this.pending.id, now + 30000); this.pending = null; this.moved(); }
     if (this.pending || !wt) return null;
     const need = bot.combat?.skillMp?.() || 0;
     for (const k of KEPT) {
@@ -175,6 +211,8 @@ export class Buffs {
     const bot = this.bot, now = Date.now();
     this.until.set(id, now + d.time * 1000);
     this.pending = { id, at: now };
+    // (one that quickens it: its steps back to plain when it runs out)
+    if (KEPT_BY_ID.get(id)?.move) setTimeout(() => this.moved(), d.time * 1000 + 250);
     bot.ch?.specialMove(id, level);
     bot.stats.mp = Math.max(0, (bot.stats.mp || 0) - d.mp);
     const ms = poseMs(d.pose);

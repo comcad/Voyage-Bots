@@ -83,6 +83,22 @@ export class Walker {
    * jump, drop or rope (or the spot it is walking to), the floor going on level ahead for the length of a hop, and
    * nothing overhead to land on instead.
    */
+  /**
+   * Where a Teleport of `range` px would land it on its way, or null: from a floor, walking up to a turn of its way (or
+   * the end) more than the range ahead on the same platform, the floor running on at the same height there, no wall in
+   * between. { x, y }.
+   */
+  canBlink(range) {
+    const b = this.body, f = b.fh;
+    if (this.state !== 'walking' || !f || b.ladder || !this.goal || !this.path) return false;
+    const e = this.path[this.i], stopX = e ? (this.phase === 'approach' ? e.fx : null) : this.goal.x;
+    if (stopX === null || stopX === undefined || Math.abs(stopX - b.x) < range + 40) return null;
+    const dir = Math.sign(stopX - b.x), x = Math.round(b.x + dir * range), fhs = b.map.fh;
+    if (x <= fhs.wallL + 30 || x >= fhs.wallR - 30) return null;
+    const under = fhs.below(x, b.y - 8, 40);
+    if (!under || Math.abs(Footholds.yAt(under, x) - b.y) > 14 || this.nav.platformAt(under) !== this.nav.platformAt(f)) return null;
+    return { x, y: Math.round(Footholds.yAt(under, x)) };
+  }
   canHop() {
     const b = this.body, f = b.fh;
     if (this.state !== 'walking' || !f || b.ladder || !this.goal || !this.path || Math.abs(b.vx) < 60) return false;

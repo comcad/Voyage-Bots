@@ -16,6 +16,7 @@ import { useScroll } from './upgrade.mjs';
 import { nextRole, stintFor, WHY, marketFull, hangoutsShort } from './day.mjs';
 import { routeBetween, inFm, portalIndex, wayFailed, wayWorked, wayDead, wayCut } from '../world/route.mjs';
 import { pqFor, pqByKey } from '../pq/index.mjs';
+import { teleportOf } from './buffs.mjs';
 import { an } from './runs.mjs';
 import { jobStep } from '../world/jobs.mjs';
 import { TOWN_SCROLLS, scrollTakes } from '../world/scrolls.mjs';
@@ -121,13 +122,15 @@ export class Brain {
     let t = 0, dt = 1 / 30, paused = this.pausedAt || 0, lookAt = 0, fights = 0;
     // (one whose habit it is hops along as it walks, about town: on a long level stretch, now and then)
     const habit = this.hopHabit ?? habitsOf(this.bot).hop, hops = habit && !this.onField() && !pqFor(map.id) && !AFLOAT.has(map.id);
-    let hopAt = hops ? rand(...habit) * 0.5 : Infinity, hopDir = 0;
+    let hopAt = hops ? rand(...habit) * 0.5 : Infinity, hopDir = 0, blinkAt = rand(0.5, 1.5);
     // (on again after a stop only on the same map: one that died meanwhile is back in town, where the point means nothing)
     const goOn = () => this.bot.walker === w && this.map === map && this.body && !this.body.dead && w.goTo(x, y, near);
     for (;;) {
       let foe = null, tired = false;
       while (w.state === 'walking' && t < most && this.map === map) {
         let keys = w.tick(dt);
+        // (a magician with Teleport blinks along a long stretch, a step of its range at a time, as players do)
+        if (!hopDir && t >= blinkAt) { blinkAt = t + 0.3; if (this.blink(w)) { blinkAt = t + rand(0.75, 1.6); keys = {}; } }
         // (in the air off a hop, carried on the way it was going; back on a floor, the walk as it was)
         if (hopDir) { if (this.body.fh || this.body.ladder) hopDir = 0; else keys = { dir: hopDir }; }
         else if (t >= hopAt && w.canHop()) { hopDir = Math.sign(this.body.vx); hopAt = t + rand(...habit); keys = { dir: hopDir, jump: true }; }
@@ -555,6 +558,26 @@ export class Brain {
     for (let t = 0; t < 6 && this.map.id !== g.to; t++) yield* this.wait(1);
     if (this.map.id !== g.to) bot.log(`${g.name} didn't take it on`, 'warn');
     return this.map.id === g.to;
+  }
+  /**
+   * Teleport, for a magician that has it: from the floor toward where it walks, its range at a time, when the floor
+   * there runs on (Walker.canBlink); MP enough for it with its attacks' kept back; not where the map forbids movement
+   * skills, nor on a party quest's maps. Recorded for those watching as the game's client records it (a teleport where
+   * it stood, then a jump to where it lands), and SPECIAL_MOVE for its MP. True when it blinked.
+   */
+  blink(w) {
+    const bot = this.bot, b = this.body, s = bot.stats;
+    if (!b?.fh || b.ladder || (this.map?.fieldLimit || 0) & 0x2 || pqFor(this.map?.id) || !chance(0.7)) return false;
+    const tp = teleportOf(bot);
+    if (!tp || (s.mp || 0) < tp.mp + Math.max(30, (bot.combat?.skillMp?.() || 0) * 2)) return false;
+    const land = w.canBlink(tp.range);
+    if (!land) return false;
+    b.teleportTo({ x: land.x, y: land.y });
+    bot.ch?.specialMove(tp.id, tp.level);
+    s.mp = Math.max(0, (s.mp || 0) - tp.mp);
+    w.path = null;   // (its way planned again from where it landed)
+    if (this.blinkedOn !== this.map.id) { this.blinkedOn = this.map.id; bot.log(`teleported along on ${this.map.name}`); }
+    return true;
   }
   /** The maps it keeps dying on, kept away from for now (Bot.diedHere). */
   shyOf() { const now = Date.now(); return Object.entries(this.bot.def.avoidMaps || {}).filter(([, until]) => until > now).map(([m]) => Number(m)); }

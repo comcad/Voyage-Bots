@@ -18,7 +18,7 @@ import { writeWhole } from '../files.mjs';
 
 const MIN = 60000;
 /** How many bots (of this thread) stand at one party quest's NPC calling J> of their own accord, at most. */
-const SEEKERS = 3;
+const SEEKERS = 6;
 /** Broke and out of potions: no party quest for it (no store inside one, and nothing to buy with) until it has hunted. */
 export const brokeForPq = (bot) => (bot.meso || 0) < 5000 && (bot.combat?.potionCount?.() ?? 99) < 20;
 /**
@@ -245,7 +245,8 @@ export class RunBoard {
   }
   /**
    * A party quest of its level whose NPC could use more people looking for a party - fewer there than about one in
-   * six of the bots in the game of its levels (three at least, two parties' worth at most) -, for a bot that hasn't
+   * four of the bots in the game of its levels (four at least, four parties' worth at most: a crowd calling J>, as at a
+   * party quest's NPC in a busy game, counting those still on their way) -, for a bot that hasn't
    * looked for a party or run a party quest lately: so an NPC is never empty and never the same faces. The one
    * shortest of people; or null.
    */
@@ -256,7 +257,7 @@ export class RunBoard {
     for (const q of allPqs()) {
       const { levels, party, key } = q.info;
       if (lv < levels[0] || lv > levels[1]) continue;
-      const t = this.pqTotals(key), want = Math.max(3, Math.min(party[1] * 2, Math.round(t.eligible / 6)));
+      const t = this.pqTotals(key), want = Math.max(4, Math.min(party[1] * 4, Math.round(t.eligible / 4)));
       if (want - t.seekers > short) { short = want - t.seekers; best = key; }
     }
     return best;

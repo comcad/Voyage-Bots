@@ -11,7 +11,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.mjs';
 import { routeBetween } from '../world/route.mjs';
-import { allPqs, pqByKey } from '../pq/index.mjs';
+import { allPqs, pqByKey, pqFor } from '../pq/index.mjs';
+import { AFLOAT } from '../world/ships.mjs';
 import { BOSSES, bossByKey } from '../world/bosses.mjs';
 import { itemName } from '../world/items.mjs';
 import { writeWhole } from '../files.mjs';
@@ -261,6 +262,29 @@ export class RunBoard {
       if (want - t.seekers > short) { short = want - t.seekers; best = key; }
     }
     return best;
+  }
+  /**
+   * Party quests short of people looking for a party (pqWanted), one more sent from this thread's bots every so often
+   * (the service's half-minute beat): one of a quest's levels who is free drops what it was doing to go and look for
+   * a party there, as players do now and then - hunting, about town, hanging out a while, or in the market with no
+   * shop open; not one in a chat, a trade, a store, a game room, a party or a run, on a boat, or just come to hang
+   * out. Bots looked at their roles only between stretches of hunting, and most never got as far as the quests.
+   */
+  draft() {
+    if (!this.on) return null;
+    const now = Date.now(), free = [];
+    for (const bot of this.service.bots.values()) {
+      const d = bot.def, br = bot.brain;
+      if (bot.state !== 'online' || !br || !bot.map || d.manualRole || !['grinder', 'townsperson', 'hangout', 'merchant'].includes(d.role)) continue;
+      if (pqFor(bot.map.id) || AFLOAT.has(bot.map.id) || bot.party || d.joinRun || br.following || br.conversing) continue;
+      if (br.shopOpen || br.pshopRoom || br.shop || bot.trade?.room || bot.table || bot.body?.dead) continue;
+      if (d.role === 'hangout' && now - (d.roleSince || 0) < 25 * MIN) continue;
+      const key = this.pqWanted(bot);
+      if (key) free.push([bot, key]);
+    }
+    if (!free.length) return null;
+    const [bot, key] = free[Math.floor(Math.random() * free.length)];
+    return this.seek(bot, key, 25 + Math.random() * 20, `${an(pqByKey(key).info.short)} could use more people: off to look for a party`) ? bot : null;
   }
   /** Is the bot looking for a party for this party quest (at its NPC or on its way), and in none yet? */
   seeking(bot, key) { const l = bot.def.lookingFor; return !!(l && l.key === key && Date.now() < l.until && !bot.party && bot.def.role === 'helper'); }

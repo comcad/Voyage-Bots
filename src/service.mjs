@@ -283,7 +283,8 @@ export class BotService {
         if (this.changed?.size) { const ids = [...this.changed]; this.changed.clear(); this.emit('bots', ids.map((id) => this.bots.get(id)?.summary()).filter(Boolean)); }
       }
     }, 10);
-    this.lifeTimer = setInterval(() => this.dailyLife(), 30000);
+    // (daily life, and a party quest short of people looking for a party sent one more: runs.mjs, draft)
+    this.lifeTimer = setInterval(() => { this.dailyLife(); try { this.runs?.draft?.(); } catch (e) { console.warn(`[draft] ${e.message}`); } }, 30000);
   }
   /**
    * Logs everyone out, a moment apart as people leave (the server copes badly with many on one map leaving in the

@@ -6,6 +6,7 @@
  * lifeCheck): in the Free Market it is a merchant, out hunting a grinder, about town a townsperson.
  */
 import { stockValue } from './market.mjs';
+import { MATCH_CARDS, MONSTER_CARD } from './minigame.mjs';
 
 /** The roles a bot can be made with or given. */
 export const ROLES = ['townsperson', 'grinder', 'helper', 'merchant', 'leader', 'hangout'];
@@ -48,8 +49,9 @@ export function nextRole(bot) {
   const w = {
     grinder: 3 + (meso < 20000 ? 2 : 0),
     townsperson: 2,
-    // (hanging out: one with mesos enough to take a break, likelier; a broke one seldom)
-    hangout: meso < 5000 ? 0.3 : meso >= 50000 ? 1.5 : 1,
+    // (hanging out: one with mesos enough to take a break, likelier; a broke one seldom; one with a game set, or the
+    // cards for one, likelier still)
+    hangout: (meso < 5000 ? 0.3 : meso >= 50000 ? 1.5 : 1) + (bot.count?.(MATCH_CARDS) > 0 || bot.count?.(MONSTER_CARD) >= 15 ? 1.5 : 0),
     // (the market with something to sell, or mesos to buy with; one with neither would only turn round again; not
     // while it is as full as it gets)
     merchant: marketFull(bot) ? 0 : value >= 50000 ? 4 : value >= 15000 ? 1.5 : base === 'merchant' && meso >= 50000 ? 1 : 0,

@@ -1239,6 +1239,33 @@ export class Brain {
     }
   }
 
+  /**
+   * Someone close by pulls a face: one back now and then, as players trade them (a person's sooner than another
+   * bot's; not again for a while, so two never go on at each other). Not out hunting, nor on a party quest's maps.
+   */
+  sawFace(id, n) {
+    const bot = this.bot, b = this.body, o = bot.others.get(id), now = Date.now();
+    if (!o || !b || b.dead || id === bot.charId || this.onField() || (this.map && pqFor(this.map.id)) || now < (this.faceAt || 0)) return;
+    if (Math.abs(o.x - b.x) > 160 || Math.abs(o.y - b.y) > 80) return;
+    // (another bot's face just after this one's own is its answer: left at that)
+    if (o.bot ? now - (this.facedAt || 0) < 8000 || !chance(0.25) : !chance(0.7)) return;
+    this.faceAt = now + 15000;
+    const svc = bot.service;
+    Promise.resolve(svc?.claimLine ? svc.claimLine(`face:${id}:${Math.floor(now / 4000)}`, bot.id, 4000) : true).then((mine) => {
+      if (mine) setTimeout(() => { if (bot.state === 'online') bot.emote(n >= 1 && n <= 7 && chance(0.7) ? n : 2); }, rand(700, 2000));
+    }, () => {});
+  }
+  /** It died: a word to its party now and then (nothing to nobody). */
+  died() {
+    if (this.bot.party?.members?.length > 1 && chance(0.5)) this.speak(pick(['omg', 'rip', 'oops', 'ugh died', 'noo', 'lag...', 'brb dead lol']), { party: true, now: true });
+  }
+  /** A level of its own: told to its party, or to whoever it is talking with; else a smile now and then. */
+  leveled() {
+    const bot = this.bot;
+    if (bot.party?.members?.length > 1) { if (chance(0.7)) this.speak(line('selfLevel', {}, bot.name), { party: true }); return; }
+    if (this.conversing || bot.service?.social?.inChat?.(bot.id)) { if (chance(0.7)) this.speak(line('selfLevel', {}, bot.name)); return; }
+    if (chance(0.4)) setTimeout(() => { if (bot.state === 'online') bot.emote(2); }, rand(800, 2500));
+  }
   /** Whether it can stop what it is doing to talk with someone who walked up to it (a role's choice). */
   stopsToTalk() { return false; }
   /** Does what it agreed to in chat (roles that take orders do; see roles.mjs). */
@@ -1409,6 +1436,8 @@ export class Brain {
       this.invited(a[0]);
     } else if (name === 'party') {
       this.partyChanged(a[0]);
+    } else if (name === 'expression') {
+      this.sawFace(a[0], a[1]);
     } else if (name === 'foreignEffect') {
       // a level-up (effect 0) of someone it is with - one of its party, or someone it has been talking or keeping
       // with: a "gz" (in party chat to a party mate). Nothing to a passer-by: a bot talks only with someone.
@@ -1416,7 +1445,8 @@ export class Brain {
       const who = bot.others.get(id);
       if (kind !== 0 || id === bot.charId || !who || !this.body) return;
       const mate = !!bot.party?.members?.some((m) => m.id === id);
-      const known = mate || this.keepingWith(who.name) || Date.now() - (this.talkedTo.get(who.name) || 0) < 5 * 60000;
+      const known = mate || this.keepingWith(who.name) || Date.now() - (this.talkedTo.get(who.name) || 0) < 5 * 60000
+        || (!!bot.friends?.is(who.name) && Math.abs(who.x - this.body.x) < 500 && Math.abs(who.y - this.body.y) < 250);
       if (known && chance(mate ? 0.7 : 0.5)) setTimeout(() => { if (bot.state === 'online') this.speak(line('levelUp', { name: who.name }, bot.name), { now: true, party: mate }); }, rand(1500, 5000));
     }
   }

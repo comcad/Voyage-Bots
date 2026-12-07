@@ -352,10 +352,11 @@ export class Bot {
       this.log(`died: ${this.combat?.deathNote?.() || ''} (level ${this.stats.level}, ${this.stats.maxHp} HP at most, on ${this.map?.name})`, 'warn');
       this.diedHere();
       this.setActivity('dead');
+      this.brain?.died?.();
       this.reviveSoon(3000 + Math.random() * 4000);
     }
     if (s.hp > 0 && this.body?.dead) { this.body.dead = false; this.setActivity('back on its feet'); }
-    if (s.level !== undefined && s.level > (this.def.level || 0)) this.log(`reached level ${s.level}`);
+    if (s.level !== undefined && s.level > (this.def.level || 0)) { this.log(`reached level ${s.level}`); if (this.def.level) this.brain?.leveled?.(s.level); }
     if (s.level !== undefined) this.def.level = s.level;
     if (s.job !== undefined) { this.def.job = s.job; if (s.job) this.def.cls = classOf(s.job); }
     if (s.meso !== undefined) this.meso = s.meso;
@@ -629,12 +630,18 @@ export class Bot {
   say(text) {
     if (!this.ch || !text) return;
     this.ch.chat(text.slice(0, 70)); this.log(`said: ${text}`);
+    this.faceFor(text);
     // (its own lines too, so a language model answering for it knows what it said)
     (this.heardLines ??= []).push({ name: this.name, text: text.slice(0, 70), at: Date.now() });
     if (this.heardLines.length > 20) this.heardLines.shift();
   }
   whisper(to, text) { if (this.ch && text) { this.ch.whisper(to, text.slice(0, 70)); this.log(`whispered to ${to}: ${text}`); } }
-  emote(n) { this.ch?.faceExpression(n); }
+  emote(n) { this.ch?.faceExpression(n); if (this.brain) this.brain.facedAt = Date.now(); }
+  /** A face with a line now and then, as players hit one after a "lol" or a ":(". */
+  faceFor(text) {
+    const n = /\b(lol|lmao|haha+|hehe|xd)\b|:D|\^\^/i.test(text) ? 2 : /:\(|\b(noo+|ugh)\b|T_T|;_;/i.test(text) ? 4 : 0;
+    if (n && Math.random() < 0.3) setTimeout(() => { if (this.state === 'online') this.emote(n); }, 300 + Math.random() * 700);
+  }
 
   /** Takes a portal by name (as Up in it does), once standing in it. */
   usePortal(p) {

@@ -1032,7 +1032,7 @@ export class Brain {
     this.talkedTo.set(from, now);
     // (with a language model its answer says what it agrees to; without one the role's own requests come first)
     // (a person's line about guilds: joining its guild, it joining theirs, which it is in - its guild answers that)
-    if (!fromBot && bot.guildMind?.asked(from, text, kind)) return;
+    if (!fromBot && bot.guildMind?.personAsked?.(from, text, kind)) return;
     // (a person asking what something costs, or answering its quote or counter: the trade desk answers that)
     if (!fromBot && bot.trade?.talk?.(from, text, kind, (l) => this.speak(l, { whisper: kind === 'whisper' ? from : null }))) return;
     const model = !!bot.service?.llm?.cfg?.enabled;

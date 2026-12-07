@@ -10,6 +10,18 @@ import { WorkerStore } from '../store.mjs';
 import { HubClient } from './client.mjs';
 
 const post = (m) => parentPort.postMessage(m);
+// (a mistake in one bot's handling of something - a chat line, a packet - is written to the log, not the end of the
+// thread and of every bot on it; the same one again within a minute is counted, not written out each time)
+const seen = new Map();
+const oops = (kind) => (e) => {
+  const key = String(e?.stack || e).split('\n').slice(0, 2).join(' '), now = Date.now(), s = seen.get(key);
+  if (s && now - s.at < 60000) { s.n++; return; }
+  seen.set(key, { at: now, n: 0 });
+  if (seen.size > 200) seen.delete(seen.keys().next().value);
+  console.error(`[error] thread ${(workerData.index ?? 0) + 1}: ${kind}${s?.n ? ` (and ${s.n} more like it in the last minute)` : ''}: ${e?.stack || e}`);
+};
+process.on('unhandledRejection', oops('unhandled rejection'));
+process.on('uncaughtException', oops('uncaught exception'));
 const hub = new HubClient(parentPort);
 const store = new WorkerStore(workerData, post);
 const svc = new BotService({ store, hub });

@@ -171,8 +171,9 @@ export class GuildMind {
   /**
    * A person's line about guilds (from the brain's requests): asking to join (invited when it may invite, else told who
    * can), asking it to join theirs (their invitation is expected), asking whether it has one. True when answered.
+   * (Not called `asked`: that is the founding's list of who was asked, and the list hid the method.)
    */
-  asked(from, text, kind) {
+  personAsked(from, text, kind) {
     const bot = this.bot, t = String(text || '');
     if (!/\bguild\b/i.test(t)) return false;
     const speak = (l) => bot.brain?.speak?.(l, { whisper: kind === 'whisper' ? from : null });

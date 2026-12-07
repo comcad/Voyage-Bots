@@ -295,10 +295,10 @@ export const Leading = (Base) => class extends Base {
         }
         if (!this.bossHere(boss)) {
           bot.log(`${boss.name} is not up on ${mapName(map)}`);
-          this.speak(pick([`${boss.name.toLowerCase()} not here`, 'not up :(', 'someone got it already', 'not spawned yet']), { party: bot.party?.members?.length > 1 });
+          if (bot.party?.members?.length > 1) this.speak(pick([`${boss.name.toLowerCase()} not here`, 'not up :(', 'someone got it already', 'not spawned yet']), { party: true });
           continue;
         }
-        this.speak(pick(['there it is', `${boss.name.toLowerCase()}!`, 'found it', 'here']), { party: bot.party?.members?.length > 1 });
+        if (bot.party?.members?.length > 1) this.speak(pick(['there it is', `${boss.name.toLowerCase()}!`, 'found it', 'here']), { party: true });
         const fell = yield* this.fightBoss(boss);
         return { ok: fell, reached: boss.name, why: fell ? `${boss.name} down` : `${boss.name} not killed` };
       }

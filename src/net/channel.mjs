@@ -288,6 +288,19 @@ export class ChannelSession {
     on(S.MOVE_MONSTER_RESPONSE, (r) => { const oid = r.int(); r.short(); const aggro = r.bool(), mp = r.short(); this.emit('mobMoveResponse', oid, { aggro, mp }); });
     on(S.KILL_MONSTER, (r) => this.emit('killMob', r.int(), r.ubyte()));
     on(S.SHOW_MONSTER_HP, (r) => this.emit('mobHp', r.int(), r.ubyte()));
+    // another player's attack (a swing, a shot or a spell: the same up to the monsters hit): who, and which monsters.
+    // (how many monsters and lines each in one byte; the skill's id only with a skill level; five bytes of how it looks
+    // and the projectile; then each monster with its damage lines, Meso Explosion's with their own count)
+    const attack = (r) => {
+      const id = r.int(), n = r.ubyte();
+      r.ubyte();
+      const skill = r.ubyte() > 0 ? r.int() : 0;
+      r.skip(5 + 4);
+      const mobs = [];
+      for (let i = n >> 4; i > 0 && r.available >= 5; i--) { mobs.push(r.int()); r.ubyte(); r.skip(4 * (skill === 4211006 ? r.ubyte() : n & 15)); }
+      this.emit('playerAttack', id, mobs);
+    };
+    on(S.CLOSE_RANGE_ATTACK, attack); on(S.RANGED_ATTACK, attack); on(S.MAGIC_ATTACK, attack);
     // drops
     on(S.DROP_ITEM_FROM_MAPOBJECT, (r) => {
       const mod = r.ubyte(), oid = r.int(), meso = r.bool(), id = r.int(), owner = r.int(), type = r.ubyte(), to = r.pos2();

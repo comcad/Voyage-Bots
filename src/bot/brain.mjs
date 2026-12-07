@@ -9,7 +9,7 @@ import { getMap, mapName } from '../world/maps.mjs';
 import { mapInfo } from '../world/mapinfo.mjs';
 import { voyage, canWalk, gateTo, AFLOAT } from '../world/ships.mjs';
 import { mobKind } from '../world/mobs.mjs';
-import { line, answer, asks, proposes, typingDelay, nameIn, TALK_X } from './chat.mjs';
+import { line, answer, asks, proposes, nameIn, shout, TALK_X } from './chat.mjs';
 import { stockValue } from './market.mjs';
 import { nextRole, stintFor, WHY, marketFull } from './day.mjs';
 import { routeBetween, inFm, portalIndex, wayFailed, wayWorked, wayDead, wayCut } from '../world/route.mjs';
@@ -48,6 +48,9 @@ export class Brain {
     // (a person walking by looked at a few times a second at most)
     const now = Date.now();
     if (now > (this.noticeAt || 0)) { this.noticeAt = now + rand(1200, 1800); this.noticePeople(now); }
+    // (a line it is typing: it stands where it is until it is sent, its plan waiting, as a player's keys go to the
+    // chat box meanwhile)
+    if (this.saying?.length && this.typing(now)) return {};
     // (the first plan after logging in: what it was doing when it logged out, if its role takes that up again)
     if (!this.gen && !this.resumed) { this.resumed = true; this.gen = this.resume?.() || null; }
     if (!this.gen) this.gen = this.main();
@@ -774,9 +777,31 @@ export class Brain {
     }
     return null;
   }
+  /** Whether someone is on a seat (or standing right at it), as far as it can see. */
+  seatTaken(seat) {
+    for (const o of this.bot.others.values()) if (Math.abs(o.x - seat.x) < 14 && Math.abs(o.y - seat.y) < 24) return true;
+    return false;
+  }
+  /**
+   * A seat to sit on, within `within` px: nobody on it as far as it can see, and no other bot on its way to it (claimed
+   * for the while it means to sit); one near people mostly. Null when none.
+   */
+  *freeSeat(within = 1500) {
+    const bot = this.bot, b = this.body, others = [...bot.others.values()];
+    const seats = this.map.seats.filter((s) => Math.hypot(s.x - b.x, s.y - b.y) < within && !this.seatTaken(s));
+    if (!seats.length) return null;
+    const near = (s) => Math.min(400, ...others.map((o) => Math.hypot(o.x - s.x, o.y - s.y)));
+    const seat = seats.map((s) => ({ s, v: near(s) + rand(0, 250) })).sort((a, c) => a.v - c.v)[0].s;
+    let mine;
+    Promise.resolve(bot.service?.claimLine ? bot.service.claimLine(`seat:${bot.channel}:${this.map.id}:${seat.id}`, bot.id, 180000) : true).then((v) => { mine = v; }, () => { mine = false; });
+    for (let t = 0; mine === undefined && t < 3;) t += yield {};
+    return mine ? seat : null;
+  }
   /** Sits on a map seat (the server answers before you sit) and stays there `sec` seconds. */
   *sit(seat, sec) {
     if (!(yield* this.walk(seat.x, seat.y, 3))) return;
+    // (someone sat down on it meanwhile: not on top of them)
+    if (this.seatTaken(seat)) return;
     yield* this.wait(rand(0.3, 1));
     this.bot.ch?.cancelChair(seat.id);
     yield* this.wait(sec);
@@ -784,15 +809,59 @@ export class Brain {
   }
 
   // ---------------------------------------------------------------- talking
-  /** Says something after a person's pause; whisper or party chat when `how` says so. */
+  /**
+   * Says something as a person does: a moment to read and think, then the line typed out standing still (`typing`),
+   * one line after another in the order it thought of them. A whisper or party chat when `how` says so; `how.now`: a
+   * quick word; `how.then`: what it goes on to do once it has said it.
+   */
   speak(text, how = {}) {
     if (!text) return;
-    setTimeout(() => {
-      if (this.bot.state !== 'online') return;
-      if (how.whisper) this.bot.whisper(how.whisper, text);
-      else if (how.party) { if (this.bot.party) { this.bot.ch?.groupChat(1, text, this.bot.party.members?.filter((m) => m.id !== this.bot.charId).map((m) => m.id) || []); this.bot.log(`said in party: ${text}`); } }   // (no party any more: not said)
-      else this.bot.say(text);
-    }, how.now ? rand(300, 900) : typingDelay(text));
+    const len = String(text).length;
+    const s = { text, how, at: Date.now() + (how.now ? rand(300, 900) : rand(1200, 3700)), type: Math.min(8000, len * (how.now ? rand(40, 70) : rand(90, 160))) };
+    (this.saying ??= []).push(s);
+    // (said anyway a little after its time when its turn never came: no step is taken in a trade window, nor between
+    // maps)
+    setTimeout(() => this.utter(s), s.at - Date.now() + s.type + 3000);
+  }
+  /**
+   * The line whose turn it is, typed: once its time has come the bot stops where it stands, on a floor (in the air or
+   * on its way up a rope it gets down first, a few seconds at most), for as long as the line takes to type, and then
+   * sends it. True while it types (the step holds no keys and the plan waits). On a party quest's maps, where a
+   * stage's steps are timed, the line is said as it goes.
+   */
+  typing(now) {
+    const s = this.saying[0], b = this.body;
+    if (now < s.at) return false;
+    if (!s.until) {
+      const walking = this.bot.walker?.state === 'walking';
+      const still = !b || b.dead || !!b.seat, onMove = !still && walking && (!b.fh || !!b.ladder);
+      if (still || (this.map && pqFor(this.map.id)) || (onMove && now - s.at > 4000)) { if (now >= s.at + s.type) this.utter(s); return false; }
+      if (onMove || (!b.fh && !b.ladder && now - s.at < 2000)) return false;
+      s.until = now + s.type;
+      if (walking) { this.bot.walker.stop(); this.pausedAt = now; }
+    }
+    if (now < s.until) return true;
+    this.utter(s);
+    return false;
+  }
+  /** Sends a line (once), and goes on to what was to follow it. */
+  utter(s) {
+    if (s.said) return;
+    s.said = true;
+    const i = this.saying ? this.saying.indexOf(s) : -1;
+    if (i >= 0) this.saying.splice(i, 1);
+    const bot = this.bot, how = s.how || {};
+    if (bot.state !== 'online') return;
+    if (how.whisper) bot.whisper(how.whisper, s.text);
+    else if (how.party) { if (bot.party) { bot.ch?.groupChat(1, s.text, bot.party.members?.filter((m) => m.id !== bot.charId).map((m) => m.id) || []); bot.log(`said in party: ${s.text}`); } }   // (no party any more: not said)
+    else bot.say(s.text);
+    if (how.then) setTimeout(() => { if (bot.state === 'online') how.then(); }, 800);
+  }
+  /** Says a line as a step of its plan: stopped where it is, a moment's thought, the line typed out and sent. */
+  *typeOut(text, how = {}) {
+    this.bot.walker?.stop();
+    yield* this.wait(rand(0.4, 1.2) + Math.min(6, String(text).length * rand(0.09, 0.16)));
+    this.utter({ text, how });
   }
 
   /**
@@ -811,6 +880,9 @@ export class Brain {
       if (bot.service?.social?.inChat(bot.id)) return;
       if (!nameIn(text, me) || now - (this.talkedTo.get(from) || 0) < 60000 || !chance(0.3)) return;
     } else if (kind === 'map') {
+      // (an ad or a call to the room - "S>...", "B>...", "J>KPQ@@@" - is for nobody in particular: nothing to answer,
+      // unless it names this bot)
+      if (shout(text) && !nameIn(text, me)) return;
       if (!bot.service?.listenerFor || (await bot.service.listenerFor(bot, id, from, text)) !== bot.id) return;
       bot.service.talkingWith?.(from, bot.id);
       // (in the middle of talking with them: the line waits its turn there)
@@ -838,8 +910,7 @@ export class Brain {
     if (!out && !fromBot && kind !== 'party') out = { line: line(kind === 'whisper' ? 'whisperReply' : 'greetBack', { name: from }, me), do: 'nothing' };
     if (!out) return;
     if (proposes(out.line) && ['follow', 'train', 'go', 'party'].includes(out.do)) out.do = 'nothing';
-    this.speak(out.line, { whisper: kind === 'whisper' ? from : null, party: kind === 'party' });
-    if (out.do && out.do !== 'nothing' && !fromBot) setTimeout(() => { if (bot.state === 'online') this.act(out, from); }, typingDelay(out.line) + 800);
+    this.speak(out.line, { whisper: kind === 'whisper' ? from : null, party: kind === 'party', then: out.do && out.do !== 'nothing' && !fromBot ? () => this.act(out, from) : null });
   }
 
   /** On a map with monsters, away from town and the market. */
@@ -910,9 +981,64 @@ export class Brain {
     if (!chance(0.35)) return false;
     const to = this.roomierChannel(map.id);
     if (!to) return bot.others.size + 1 > roomOn(map) + 2 && this.fullEverywhere(map.id) && chance(0.4) ? 'full' : false;
-    const say = chance(0.3) ? pick(['too crowded', 'so many ppl here', 'cc', 'crowded lol', 'too many ppl, cc']) : null;
-    return (yield* this.toChannel(to.c, `${map.name} is crowded on channel ${bot.channel + 1} (${to.here} for room for ${to.room}; ${to.n - 1} on channel ${to.c + 1})`, say)) ? 'moved' : false;
+    return (yield* this.toChannel(to.c, `${map.name} is crowded on channel ${bot.channel + 1} (${to.here} for room for ${to.room}; ${to.n - 1} on channel ${to.c + 1})`)) ? 'moved' : false;
   }
+  /**
+   * A person telling it to move on, out where it hunts - "cc pls", "ks", "map taken": for this bot when they name it,
+   * or when it is hunting near them (not on its way through, nor one of their party, whose "cc" is a plan). It does
+   * as a player mostly does: a word ("k", "sry") from one of those told, and off to another channel a few seconds on.
+   * One that was there well before them may say so and stay, the first time; asked again, it goes. True when the line
+   * was this (nothing more to answer).
+   */
+  toldOff(who, text) {
+    const bot = this.bot, b = this.body, map = this.map, now = Date.now();
+    if (who.bot || !b || b.dead || !map || !this.onField() || pqFor(map.id) || !asks.moveOn(text)) return false;
+    if (bot.party?.members?.some((m) => m.id === who.id)) return false;
+    // (in the middle of a plan that goes from map to map - on its way somewhere, following someone: not dropped for it)
+    if (this.keepPlan || this.following) return false;
+    if (!nameIn(text, bot.name)) {
+      // (said to another by name; or this one isn't hunting here, or is far from them)
+      for (const o of bot.others.values()) if (o.id !== who.id && nameIn(text, o.name)) return false;
+      const hunting = b.now - (bot.combat?.busyUntil || -1e9) < 30000 || /^(fighting|waiting for monsters|resting)/.test(bot.activity || '');
+      if (!hunting || Math.abs(who.x - b.x) > 900 || Math.abs(who.y - b.y) > 450) return false;
+    }
+    if (now < (this.movingOff || 0)) return true;
+    const svc = bot.service, key = `off:${bot.channel}:${map.id}:${who.id}`;
+    const stood = this.stoodUpTo?.id === who.id && now < this.stoodUpTo.until;
+    // (there a good while before they came: now and then it says so and stays, once)
+    if (!stood && (who.since || 0) - (bot.fieldAt || 0) > 90000 && chance(0.3)) {
+      this.stoodUpTo = { id: who.id, until: now + 10 * 60000 };
+      bot.log(`${who.name} said "${text}": it was on ${map.name} first, and stays`);
+      Promise.resolve(svc?.claimLine ? svc.claimLine(key, bot.id, 8000) : true).then((mine) => { if (mine) this.speak(pick(['i was here first', 'was here first lol', 'i was here first tho', 'i got here first', 'u cc, i was here first'])); }, () => {});
+      return true;
+    }
+    this.movingOff = now + 30000;
+    bot.log(`${who.name} said "${text}": moving on from ${map.name}`);
+    // (the first of those told to claim it says the word; the others just go, one now and then with a "k")
+    let word = null, asked = false;
+    Promise.resolve(svc?.claimLine ? svc.claimLine(key, bot.id, 8000) : true).then((mine) => { word = mine ? pick(stood ? ['fine', 'ok ok', 'k w/e', 'ugh fine', 'k'] : ['k', 'ok', 'sry', 'oh sry', 'k sry', 'ok np', 'kk', 'oh ok', 'my bad', 'sorry']) : chance(0.2) ? pick(['k', 'ok', 'kk']) : null; }, () => {}).finally(() => { asked = true; });
+    // (a moment to see the line; whatever it was at is dropped for it)
+    setTimeout(() => {
+      if (bot.state !== 'online' || bot.brain !== this || this.map !== map || !asked) { this.movingOff = 0; return; }
+      this.switchTo(this.moveOn(who, word));
+    }, rand(1500, 4500));
+    return true;
+  }
+  /** Off to another channel (one of the quietest for this map); with no other to go to, off the map for a while. */
+  *moveOn(who, word) {
+    const bot = this.bot, map = this.map, svc = bot.service;
+    if (word) yield* this.typeOut(word); else yield* this.wait(rand(0.5, 2));
+    const others = (svc?.channelCount || 1) > 1 && svc?.channels && svc?.crowdOn ? svc.channels().filter((c) => c !== bot.channel).map((c) => ({ c, n: svc.crowdOn(map.id, c) })).sort((x, y) => x.n - y.n) : [];
+    // (the quietest for this map, or one about as quiet: those told off together don't all land on the same one)
+    const to = others.length ? pick(others.filter((o) => o.n <= others[0].n + 1)) : null;
+    if (to && (yield* this.toChannel(to.c, `${who.name} asked for ${map.name}`))) return;
+    if (this.map !== map) return;
+    (this.askedOff ??= new Map()).set(map.id, Date.now() + 20 * 60000);
+    bot.log(`no other channel to go to: leaving ${map.name} for a while`);
+    yield* this.travel(map.returnMap);
+  }
+  /** Whether it was asked off a map not long ago (and found no other channel to go to): not trained on for now. */
+  askedOffOf(mapId) { return (this.askedOff?.get(mapId) || 0) > Date.now(); }
   /**
    * Whether to take up another role, as a player's day goes (day.mjs). Where it is first: in the Free Market it is a
    * merchant, out on a hunting map a grinder. Then what it needs: a merchant with next to nothing to sell and few
@@ -1223,6 +1349,8 @@ export class Brain {
         (bot.heardLines ??= []).push({ name: who.name, text: m.text, at: Date.now() });
         if (bot.heardLines.length > 20) bot.heardLines.shift();
         bot.service?.heardAd?.(bot, m.id, m.text);
+        // (told to move on, out hunting: it does, and there is nothing more to answer)
+        if (this.toldOff(who, m.text)) return;
         this.heard(who.name, m.text, 'map', m.id);
       }
     } else if (name === 'whisper') {
@@ -1235,12 +1363,14 @@ export class Brain {
     } else if (name === 'party') {
       this.partyChanged(a[0]);
     } else if (name === 'foreignEffect') {
-      // another player's level-up (effect 0): a "gz" now and then from those close by, not the whole map at once
+      // a level-up (effect 0) of someone it is with - one of its party, or someone it has been talking or keeping
+      // with: a "gz" (in party chat to a party mate). Nothing to a passer-by: a bot talks only with someone.
       const [id, kind] = a;
       const who = bot.others.get(id);
-      if (kind === 0 && id !== bot.charId && who && this.body && Math.abs(who.x - this.body.x) < 350 && Math.abs(who.y - this.body.y) < 200 && chance(0.3 * this.busy)) {
-        setTimeout(() => { if (bot.state === 'online') this.speak(line('levelUp', { name: who.name }, bot.name), { now: true }); }, rand(5000, 9000));
-      }
+      if (kind !== 0 || id === bot.charId || !who || !this.body) return;
+      const mate = !!bot.party?.members?.some((m) => m.id === id);
+      const known = mate || this.keepingWith(who.name) || Date.now() - (this.talkedTo.get(who.name) || 0) < 5 * 60000;
+      if (known && chance(mate ? 0.7 : 0.5)) setTimeout(() => { if (bot.state === 'online') this.speak(line('levelUp', { name: who.name }, bot.name), { now: true, party: mate }); }, rand(1500, 5000));
     }
   }
 
@@ -1350,11 +1480,9 @@ export class TownBrain extends Brain {
         if (spot) yield* this.walk(spot.x, spot.y);
         yield* this.idle(rand(2, 8));
       } else if (r < 0.52 && this.map.seats.length) {
-        const seat = this.nearestSeat();
-        if (seat && Math.hypot(seat.x - this.body.x, seat.y - this.body.y) < 900) {
-          bot.setActivity('sitting');
-          yield* this.sit(seat, rand(15, 70));
-        }
+        const seat = yield* this.freeSeat(900);
+        if (seat) { bot.setActivity('sitting'); yield* this.sit(seat, rand(15, 70)); }
+        else yield* this.idle(rand(3, 8));
       } else if (r < 0.58) {
         bot.setActivity('afk');
         yield* this.wait(rand(30, 120) / this.busy);
@@ -1387,11 +1515,5 @@ export class TownBrain extends Brain {
       else if (r < 0.26 && free) { yield { jump: true }; yield* this.wait(0.8); }
       else if (r < 0.29 && free) { for (let c = 0, d = rand(1, 2.5); c < d;) c += yield { down: true }; }
     }
-  }
-
-  nearestSeat() {
-    let best = null, bd = Infinity;
-    for (const s of this.map.seats) { const d = Math.hypot(s.x - this.body.x, s.y - this.body.y); if (d < bd) { bd = d; best = s; } }
-    return best;
   }
 }

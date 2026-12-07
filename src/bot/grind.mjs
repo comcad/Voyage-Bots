@@ -9,6 +9,7 @@ import { reactorDone } from '../world/reactors.mjs';
 import { Questing } from './questing.mjs';
 import { Shopping } from './shop.mjs';
 import { HiredMerchanting } from './hired.mjs';
+import { pqFor } from '../pq/index.mjs';
 
 /** Fighting, shared by every role that fights (the grinder, the party-quest helper). */
 export const Fighting = (Base) => class extends Base {
@@ -23,12 +24,43 @@ export const Fighting = (Base) => class extends Base {
     let best = null, bd = Infinity;
     const now = Date.now();
     for (const m of this.bot.mobs.values()) {
-      if (!filter(m) || this.bot.combat.deadly(m) || this.passOver?.get(m.oid) > now) continue;
+      if (!filter(m) || this.bot.combat.deadly(m) || this.passOver?.get(m.oid) > now || this.taken(m, now)) continue;
       let d = Math.hypot(m.x - b.x, (m.y - b.y) * 2);
       if (!this.walkable(m, nav, reach)) { if (!shoots || !this.firingSpot(m)) continue; d += 150; }
       if (d < bd) { bd = d; best = m; }
     }
     return best;
+  }
+
+  /**
+   * Whether a monster is someone else's just now: hit within the last few seconds by a player not of its party (a
+   * person or another bot) who was at it first, as players leave each other's monsters alone. Not on a party quest's
+   * maps, nor a boss: those are everyone's who came for them.
+   */
+  taken(m, now = Date.now()) {
+    const f = m.foughtBy, bot = this.bot;
+    if (!f || now - f.at > 5000 || m.kind.boss || pqFor(this.map.id)) return false;
+    // (its own, when it was at it before they were and still is)
+    if (m.mineAt && now - m.mineAt < 6000 && m.mineSince <= f.since) return false;
+    if (bot.party?.members?.some((p) => p.id === f.id)) return false;
+    return bot.others.has(f.id);
+  }
+  /** A swing of its own at a monster: its since then, while it keeps at it. */
+  swingAt(m) {
+    if (!this.bot.combat.swing()) return;
+    const now = Date.now();
+    if (!m.mineAt || now - m.mineAt > 6000) m.mineSince = now;
+    m.mineAt = now;
+  }
+  /**
+   * A drop that is someone else's (not this bot's, its party's or anyone's) with other players on the map: left for
+   * them however long it lies, as players don't pick up after each other.
+   */
+  othersDrop(d) {
+    const bot = this.bot;
+    if (d.type >= 2 || d.owner === bot.charId || !bot.others.size) return false;
+    if (d.type === 1) return d.owner !== bot.party?.id && !bot.party?.members?.some((p) => p.id === d.owner);
+    return !bot.party?.members?.some((p) => p.id === d.owner) && bot.others.has(d.owner);
   }
 
   /** Is the monster on a floor we can get to? */
@@ -182,6 +214,8 @@ export const Fighting = (Base) => class extends Base {
     if (this.lowAndDry()) { yield* this.rest(); return false; }
     while (t < most && bot.mobs.get(m.oid)) {
       if (this.lowAndDry()) { yield* this.rest(); return false; }
+      // (someone else got to it first: theirs, and another one for this bot)
+      if (this.taken(m)) { if (!t) t += yield {}; return false; }
       const s = c.style();
       if (!s) return false;
       // one on a ledge it can't walk to: shot at from a floor level with it
@@ -195,7 +229,7 @@ export const Fighting = (Base) => class extends Base {
           continue;
         }
         if ((m.x > this.body.x) !== this.body.facingRight) { yield* this.face(m.x); t += 0.07; }
-        if (c.ready && c.targets(s.kind, 6).includes(m)) c.swing();
+        if (c.ready && c.targets(s.kind, 6).includes(m)) this.swingAt(m);
         t += yield {};
         continue;
       }
@@ -240,7 +274,7 @@ export const Fighting = (Base) => class extends Base {
       if (c.ready) {
         // a person's hand isn't a machine's: a little wait between swings now and then
         if (chance(0.15)) { const w = rand(0.1, 0.5); yield* this.wait(w); t += w; }
-        c.swing();
+        this.swingAt(m);
       }
       t += yield {};
     }
@@ -360,7 +394,7 @@ export const Fighting = (Base) => class extends Base {
     const c = this.bot.combat, b = this.body;
     let t = 0;
     for (const d of c.drops(range, dy)) {
-      if (t > most || (d.tried || 0) > 2 || (only && !only(d))) continue;
+      if (t > most || (d.tried || 0) > 2 || (only && !only(d)) || this.othersDrop(d)) continue;
       // (a far one gets the time a walk there takes; one it can't get to counts as a try)
       const far = Math.abs(d.x - b.x) + Math.abs(d.y - b.y) > 300, t0 = b.now;
       const there = yield* this.walk(d.x, d.y, 6, far ? 30 : 4);
@@ -386,10 +420,9 @@ export const Fighting = (Base) => class extends Base {
       if (!rested && t > restAt) {
         rested = true;
         bot.setActivity('resting');
-        // (somewhere no monster is near first, as a player takes a break on a quiet ledge; a word if anyone is about)
+        // (somewhere no monster is near first, as a player takes a break on a quiet ledge)
         const quiet = this.quietSpot();
         if (quiet) yield* this.walk(quiet.x, quiet.y, 20, 25);
-        if (bot.watched && chance(0.25)) this.speak(pick(['brb', 'taking a break', 'afk a sec', 'brb water']));
         const chair = bot.combat.find(3, (id) => Math.floor(id / 10000) === 301);
         if (chair && this.body.fh && !this.body.vx) { bot.ch?.useChair(chair.id); yield* this.wait(rand(40, 90)); bot.ch?.cancelChair(-1); }
         else yield* this.wait(rand(30, 60));
@@ -436,7 +469,8 @@ export class GrindBrain extends HiredMerchanting(Questing(Shopping(Fighting(Town
       // (broke with no potions: somewhere well under its level, earning its potion money back before going where it hurts)
       const broke = bot.combat.potionCount() === 0 && (bot.meso || 0) < 2000 + 200 * (bot.stats.level || 1);
       const level = Math.max(1, (bot.stats.level || bot.def.level || 1) - (broke ? 8 : 0));
-      const maps = trainingSpots(level, this.map.id, this.keepAway(), bot.def.fmFrom);
+      // (not a map it was asked off a little while ago)
+      const maps = trainingSpots(level, this.map.id, this.keepAway(), bot.def.fmFrom).filter((m) => !this.askedOffOf(m.id));
       // (nowhere to train from here: about where it is a while, until its day moves it on)
       if (!maps.length) { bot.setActivity('no map fits its level'); yield* this.idle(rand(60, 180)); continue; }
       // (not one full on every channel, when there are others)

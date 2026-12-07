@@ -279,7 +279,7 @@ export class Bot {
   }
   on_disconnected() { if (this.state !== 'offline') { this.ch = null; this.stop('the server closed the connection'); } }
   on_changeChannel(addr) { this.pendingChannel?.(addr); }
-  on_spawnPlayer(p) { this.others.set(p.id, { id: p.id, name: p.name, level: p.level, job: p.job, x: p.x, y: p.y, fh: p.fh, bot: this.service?.isBot?.(p.id) ?? false, seen: Date.now(), shop: p.shop || null, game: p.game ? { ...p.game, since: Date.now() } : null }); }
+  on_spawnPlayer(p) { this.others.set(p.id, { id: p.id, name: p.name, level: p.level, job: p.job, x: p.x, y: p.y, fh: p.fh, bot: this.service?.isBot?.(p.id) ?? false, seen: Date.now(), since: Date.now(), shop: p.shop || null, game: p.game ? { ...p.game, since: Date.now() } : null }); }
   /** A game room's box over someone on the map: put up, changed (someone sat down, a game on) or taken down. */
   on_gameBox(b) {
     const o = this.others.get(b.owner);
@@ -365,9 +365,24 @@ export class Bot {
     if (!b) return;
     if (seat < 0) { b.seat = null; return; }
     const s = this.map.seats.find((q) => q.id === seat);
-    if (s && b.x >= s.x - 10 && b.x < s.x + 10 && b.y >= s.y - 30 && b.y < s.y + 30) { b.seat = seat; b.x = s.x; b.y = s.y; b.vx = 0; return; }
+    // (the seat itself kept, not its number: the first seat on a map is number 0, which would read as no seat)
+    if (s && b.x >= s.x - 10 && b.x < s.x + 10 && b.y >= s.y - 30 && b.y < s.y + 30) { b.seat = s; b.x = s.x; b.y = s.y; b.vx = 0; return; }
     b.seat = null;
     this.ch?.cancelChair(-1);
+  }
+  /**
+   * Someone else's attack and the monsters it hit: those are theirs for the moment (who has been at one, and since
+   * when), which a bot picking a monster to fight goes by (Fighting.taken).
+   */
+  on_playerAttack(id, oids) {
+    if (id === this.charId) return;
+    const now = Date.now();
+    for (const oid of oids) {
+      const m = this.mobs.get(oid);
+      if (!m) continue;
+      const f = m.foughtBy;
+      if (f && f.id === id && now - f.at < 6000) f.at = now; else m.foughtBy = { id, at: now, since: now };
+    }
   }
   on_spawnMob(d) {
     this.mobs.spawn(d);
@@ -507,6 +522,8 @@ export class Bot {
     const dt = Math.min(0.25, (now - (this.lastTick || now)) / 1000) || 0.03;
     this.lastTick = now;
     if (this.body.dead && this.stats.hp > 0) this.body.dead = false;
+    // (on a seat and its plan walks off: up from it first, as a player stands up to walk; the server's answer frees it)
+    if (this.body.seat && this.walker?.state === 'walking' && now - (this.stoodAt || 0) > 1000) { this.stoodAt = now; this.ch?.cancelChair(-1); }
     // in steps no longer than a game frame's (1/30 s), whatever the beat: the bot decides (and the physics runs) as
     // often as a player's game does, so a takeoff point is hit where it was planned
     let left = dt;

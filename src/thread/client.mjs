@@ -40,7 +40,7 @@ export class HubClient {
   /** Which bot (id) a line a person said near `heard` (a bot of this thread that heard it) is for, or null. */
   listenerFor(heard, speakerId, speaker, text) {
     const who = heard.others?.get(speakerId);
-    const people = [...(heard.others?.values() || [])].filter((o) => !o.bot && o.id !== speakerId).map((o) => ({ id: o.id, x: o.x, y: o.y }));
+    const people = [...(heard.others?.values() || [])].filter((o) => !o.bot && o.id !== speakerId).map((o) => ({ id: o.id, name: o.name, x: o.x, y: o.y }));
     return this.ask('listener', { channel: heard.channel, map: heard.map?.id, speakerId, speaker, text, at: who ? { x: who.x, y: who.y } : null, people });
   }
   /** Whether this bot is the one to answer a line (the first to claim it does). */

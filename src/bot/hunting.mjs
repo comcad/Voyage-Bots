@@ -36,7 +36,7 @@ export const BossFighting = (Base) => class extends Base {
     const fell = saw && this.map.id === map && !this.bossHere(boss) && Date.now() - (bot.bossKilledAt || 0) < 15000;
     if (fell) {
       bot.log(`${boss.name} is down`);
-      if (chance(0.6)) this.speak(pick(['gg', 'gg!', 'nice', 'ez', 'yay', 'finally lol']), { party: !!bot.party });
+      if (bot.party?.members?.length > 1 && chance(0.6)) this.speak(pick(['gg', 'gg!', 'nice', 'ez', 'yay', 'finally lol']), { party: true });
       yield* this.wait(rand(0.8, 1.6));
       // what it dropped: everything worth having, a few times over (it spreads wide)
       for (let i = 0; i < 4 && this.map.id === map; i++) { if (!bot.combat.drops(900, 300).length) break; yield* this.loot(900, 25, 300); }

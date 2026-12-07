@@ -12,7 +12,7 @@ import { Llm } from '../llm.mjs';
 import { publicDef } from '../service.mjs';
 import { mapName } from '../world/maps.mjs';
 import { mergeTrouble } from '../world/trouble.mjs';
-import { nameIn, TALK_X, TALK_Y } from '../bot/chat.mjs';
+import { listenerOf } from '../bot/chat.mjs';
 import { makeName } from '../bot/looks.mjs';
 
 const SERVICE_LOG = 500;
@@ -240,20 +240,11 @@ export class Hub {
       const e = this.bots.get(id);
       if (e && e.sum.state === 'online' && w.map === q.map && w.ch === q.channel && w.charId !== q.speakerId && now - w.at < 3000) here.push({ id, name: e.def.name, x: w.x, y: w.y });
     }
-    const named = here.find((b) => nameIn(q.text, b.name));
-    if (named) return named.id;
-    const who = q.at;
-    if (!who) return null;
-    const near = (x, y, r = 1) => Math.abs(x - who.x) <= TALK_X * r && Math.abs(y - who.y) <= TALK_Y * r;
-    const dist = (x, y) => Math.hypot(x - who.x, (y - who.y) * 2);
+    // (the other people on the map: whether each spoke there in the last while, or is talking with a bot of their own)
+    const withBot = (name) => { const c = name && this.convos.get(String(name).toLowerCase()); return !!c && c.until > now; };
+    const people = (q.people || []).map((o) => ({ ...o, chatting: now - (this.saidAt.get(`${q.channel}:${q.map}:${o.id}`) || 0) < 45000, withBot: withBot(o.name) }));
     const talk = this.convos.get(String(q.speaker).toLowerCase());
-    if (talk && talk.until > now) { const b = here.find((x) => x.id === talk.id); if (b && near(b.x, b.y, 2)) return b.id; }
-    let best = null, bd = Infinity;
-    for (const b of here) if (near(b.x, b.y)) { const d = dist(b.x, b.y); if (d < bd) { bd = d; best = b; } }
-    if (!best) return null;
-    const chatting = (id) => now - (this.saidAt.get(`${q.channel}:${q.map}:${id}`) || 0) < 30000;
-    for (const o of q.people || []) if (near(o.x, o.y) && dist(o.x, o.y) < bd && chatting(o.id)) return null;
-    return best.id;
+    return listenerOf({ text: q.text, at: q.at, bots: here, people, talking: talk && talk.until > now ? talk.id : null })?.id ?? null;
   }
   /** A run's claim on a party quest's lobby or a boss on a channel, first come (see HubClient.claimRun). */
   claimRun({ kind, key, channel, botId }) {

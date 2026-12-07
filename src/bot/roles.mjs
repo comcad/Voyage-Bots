@@ -529,24 +529,9 @@ export class Hangout extends Gaming(Orders(Shopping(Fighting(TownBrain)))) {
     for (let i = 0; i < people.length; i++) if ((r -= w[i]) <= 0) { o = people[i]; break; }
     return this.spotNear(o.x + (chance(0.5) ? -1 : 1) * rand(40, 120), o.y, 40);
   }
-  /**
-   * A seat to sit on: nobody on it as far as it can see, and no other bot on its way to it (claimed for the while it
-   * means to sit); one near people mostly. Null when none.
-   */
-  *freeSeat() {
-    const bot = this.bot, b = this.body, others = [...bot.others.values()];
-    const seats = this.map.seats.filter((s) => Math.hypot(s.x - b.x, s.y - b.y) < 1500 && !others.some((o) => Math.abs(o.x - s.x) < 14 && Math.abs(o.y - s.y) < 24));
-    if (!seats.length) return null;
-    const near = (s) => Math.min(400, ...others.map((o) => Math.hypot(o.x - s.x, o.y - s.y)));
-    const seat = seats.map((s) => ({ s, v: near(s) + rand(0, 250) })).sort((a, c) => a.v - c.v)[0].s;
-    let mine;
-    Promise.resolve(bot.service?.claimLine ? bot.service.claimLine(`seat:${bot.channel}:${this.map.id}:${seat.id}`, bot.id, 180000) : true).then((v) => { mine = v; }, () => { mine = false; });
-    for (let t = 0; mine === undefined && t < 3;) t += yield {};
-    return mine ? seat : null;
-  }
   /** Sitting a while, free to chat with whoever is about meanwhile; up again after. */
   *sitAround(seat, sec) {
-    if (!(yield* this.walk(seat.x, seat.y, 3))) return;
+    if (!(yield* this.walk(seat.x, seat.y, 3)) || this.seatTaken(seat)) return;
     yield* this.wait(rand(0.3, 1));
     this.bot.ch?.cancelChair(seat.id);
     yield* this.idle(sec);

@@ -8,7 +8,7 @@ import { valueOf, priceOf, notePrice } from '../world/prices.mjs';
 import { itemInfo, itemName, findItem } from '../world/items.mjs';
 import { botQuests } from '../world/quests.mjs';
 import { TOWN_SCROLLS } from '../world/scrolls.mjs';
-import { equipInfo, posOf, canWear, worth } from './gear.mjs';
+import { equipInfo, posOf, canWear, worth, shootsAmmo } from './gear.mjs';
 import { gameKeeps } from './minigame.mjs';
 
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -113,7 +113,8 @@ export function keeps(bot) {
   for (const id of TOWN_SCROLLS) add(id, 3);
   for (const tab of [1, 2, 4]) for (const [slot, it] of Object.entries(bot.inventory?.[tab] || {})) {
     if (!it || Number(slot) <= 0) continue;
-    if (isAmmoId(it.id) || recently(bot.def.lastBought, it.id)) add(it.id, 1e9);
+    // (ammunition: what its weapons shoot, all of it; arrows a thief picked up go, as a player's would)
+    if ((isAmmoId(it.id) && shootsAmmo(bot, it.id)) || recently(bot.def.lastBought, it.id)) add(it.id, 1e9);
     if (tab === 1 && willWear(bot, it)) add(it.id, 1);
   }
   // (game sets, and what makes one while it has none)

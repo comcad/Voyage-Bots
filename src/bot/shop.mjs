@@ -36,6 +36,11 @@ const MP_KINDS = new Set([2000003, 2000006]);
 /** The weapon's ammunition in the stores, by weapon kind (bow, crossbow, claw, gun). */
 const AMMO_FOR = { 45: 2060000, 46: 2061000, 47: 2070000, 49: 2330000 };
 const isStarOrBullet = (id) => [207, 233].includes(Math.floor(id / 10000));
+const isAmmoKind = (id) => [206, 207, 233].includes(Math.floor(id / 10000));
+/** How many sets of stars (three) or bullets (two) a player carries; arrows: two stacks. */
+const setsOf = (id) => (Math.floor(id / 10000) === 207 ? 3 : 2);
+/** A full load of this ammunition, as a player carries it: two stacks of arrows, three sets of stars, two of bullets. */
+const loadOf = (id) => setsOf(id) * (itemInfo(id).slotMax || 500);
 
 export const Shopping = (Base) => class extends Base {
   /** The potion of its level: Red to 14, Orange to 34, White after. */
@@ -45,6 +50,8 @@ export const Shopping = (Base) => class extends Base {
   wantMana() { return Math.floor((this.bot.stats.job || 0) / 100) % 10 === 2 ? 50 : this.bot.combat?.skillMp?.() ? 30 : 0; }
   isMage() { return Math.floor((this.bot.stats.job || 0) / 100) % 10 === 2; }
   ammoKind() { const w = this.bot.combat.weapon; return w ? AMMO_FOR[Math.floor(w.id / 10000) % 100] || null : null; }
+  /** A full load of what its weapon shoots (0 for one that shoots nothing). */
+  fullAmmo() { const a = this.ammoKind(); return a ? loadOf(a) : 0; }
 
   /**
    * Time to shop: potions or ammunition running low (or the bag nearly full of drops), with mesos to spend; not for a
@@ -56,7 +63,8 @@ export const Shopping = (Base) => class extends Base {
     const ammo = c.ammoCount();
     // (a magician out of mana potions too: with none, it has nothing to fight with; another with attack skills when it
     // has none left and the mesos for a few, as a player tired of plain swings goes for more)
-    return c.potionCount() < this.wantPotions() * 0.25 || (ammo !== null && ammo < 200) || bot.freeSlots(4) < 3 || (this.isMage() && c.manaCount() < 5)
+    // (ammunition under a third of a full load: a player keeps it topped up, not shooting down to the last few)
+    return c.potionCount() < this.wantPotions() * 0.25 || (ammo !== null && ammo < this.fullAmmo() * 0.3) || bot.freeSlots(4) < 3 || (this.isMage() && c.manaCount() < 5)
       || (this.wantMana() > 0 && c.manaCount() === 0 && purse(bot) >= 2000 && Date.now() - (bot.manaTripAt || 0) > 20 * 60000);
   }
   /**
@@ -66,7 +74,7 @@ export const Shopping = (Base) => class extends Base {
   lowForPq() {
     const bot = this.bot, c = bot.combat, ammo = c.ammoCount();
     if ((bot.meso || 0) < 300 || !bot.inventory || Date.now() < (bot.noShopUntil || 0)) return false;
-    return c.potionCount() < this.wantPotions() * 0.5 || (ammo !== null && ammo < 400) || this.needsShopping();
+    return c.potionCount() < this.wantPotions() * 0.5 || (ammo !== null && ammo < this.fullAmmo() * 0.6) || this.needsShopping();
   }
   /** So low it should stop hunting and go now (a magician with no mana potions and too little MP for a spell too). */
   outOfSupplies() {
@@ -158,15 +166,17 @@ export const Shopping = (Base) => class extends Base {
     let sold = 0, bought = 0;
     yield* this.wait(rand(1, 2.5));   // (looking it over)
 
-    // selling: drops and gear in the bag it has no use for (what it keeps, up to what it keeps of it, stays: what its
-    // quests ask for, gear it works toward or will wear soon, anything it bought in the last day)
+    // selling: drops, gear and ammunition in the bag it has no use for (what it keeps, up to what it keeps of it, stays:
+    // what its quests ask for, gear it works toward or will wear soon, what its weapons shoot, anything it bought in
+    // the last day)
     const keep = marketKeeps(bot), kept = new Map();
-    for (const tab of [4, 1]) {
+    for (const tab of [4, 1, 2]) {
       for (const [slot, it] of Object.entries(bot.inventory?.[tab] || {})) {
         if (!it || Number(slot) <= 0) continue;
         const info = itemInfo(it.id);
         if (!info.price || info.quest || info.cash) continue;
         if (tab === 4 && Math.floor(it.id / 1000) !== 4000) continue;   // (monster drops only, not ores or quest items)
+        if (tab === 2 && !isAmmoKind(it.id)) continue;   // (of its use items, only stars and bullets it doesn't shoot)
         const have = it.qty || 1, room = Math.max(0, (keep.get(it.id) || 0) - (kept.get(it.id) || 0));
         const qty = have - Math.min(have, room);
         kept.set(it.id, (kept.get(it.id) || 0) + Math.min(have, room));
@@ -198,13 +208,20 @@ export const Shopping = (Base) => class extends Base {
     const ammo = this.ammoKind();
     if (ammo) {
       if (isStarOrBullet(ammo)) {
-        // stars and bullets: the stacks it has refilled, and a new set when it has few
-        for (const s of bot.slotsOf(ammo)) if ((yield* this.shopDo(() => bot.ch?.shopRecharge(s.slot))) === 8) bought++;
-        if ((bot.combat.ammoCount() || 0) < 400) {
-          const row = rows.find((r) => r.id === ammo && r.price > 0);
-          if (row && bot.meso > row.price + 200 && bot.freeSlots(2) > 0 && (yield* this.shopDo(() => bot.ch?.shopBuy(row.row, ammo, 1, row.price))) === 0) bought++;
+        // stars and bullets: every set it has that isn't full refilled (any kind its weapon throws or fires), and new
+        // sets to a full load
+        const kind = Math.floor(ammo / 10000), sets = [];
+        for (const [slot, it] of Object.entries(bot.inventory?.[2] || {})) if (it && Number(slot) > 0 && Math.floor(it.id / 10000) === kind) sets.push({ slot: Number(slot), it });
+        for (const s of sets) {
+          if ((s.it.qty ?? 0) >= (itemInfo(s.it.id).slotMax || 500)) continue;
+          if ((yield* this.shopDo(() => bot.ch?.shopRecharge(s.slot))) === 8) bought++;
         }
-      } else bought += yield* buy(this, ammo, Math.max(0, 2000 - (bot.combat.ammoCount() || 0)));
+        const row = rows.find((r) => r.id === ammo && r.price > 0);
+        for (let n = sets.length; row && n < setsOf(ammo) && bot.meso > row.price + 200 && bot.freeSlots(2) > 0; n++) {
+          if ((yield* this.shopDo(() => bot.ch?.shopBuy(row.row, ammo, 1, row.price))) !== 0) break;
+          bought++;
+        }
+      } else bought += yield* buy(this, ammo, Math.max(0, loadOf(ammo) - (bot.combat.ammoCount() || 0)));
     }
     // mana potions for its attack skills: a magician's spells, and a few for another's skills (a share of its mesos, after its ammunition)
     const mana = this.wantMana();

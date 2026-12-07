@@ -57,6 +57,33 @@ export function canWear(bot, e, level = bot.stats.level || 1, stats = bot.stats)
 }
 
 /**
+ * Whether a weapon takes both hands, as the server goes by when one is put on (a shield worn comes off then, and a
+ * shield put on takes such a weapon off): every kind from two-handed swords to guns, spears, claws and knuckles too.
+ */
+export const twoHanded = (id) => isWeapon(id) && kindOf(id) >= 140 && kindOf(id) <= 149;
+/** Whether a weapon is one its job fights with (one from before its job, a beginner's club say, is not). */
+export function ownWeapon(bot, id) {
+  return isWeapon(id) && jobFacts(bot.stats.job || 0, bot.def?.wantJob?.branch).weapons.includes(kindOf(id));
+}
+/** What each ranged weapon kind shoots, as a test of an item id: arrows for bows, their own for crossbows, stars, bullets. */
+const SHOOTS = { 145: (id) => Math.floor(id / 1000) === 2060, 146: (id) => Math.floor(id / 1000) === 2061, 147: (id) => Math.floor(id / 10000) === 207, 149: (id) => Math.floor(id / 10000) === 233 };
+/**
+ * Whether this is ammunition it has a use for: what its job's weapons shoot (a beginner's, the job it is going for),
+ * or the weapon it holds.
+ */
+export function shootsAmmo(bot, id) {
+  const want = bot.def?.wantJob?.branch, kinds = new Set(jobFacts(bot.stats.job || 0, want).weapons);
+  if (!bot.stats.job && want) for (const k of jobFacts(want).weapons) kinds.add(k);
+  const w = bot.inventory?.equipped?.[-11];
+  if (w && isWeapon(w.id)) kinds.add(kindOf(w.id));
+  return [...kinds].some((k) => SHOOTS[k]?.(id));
+}
+/** Whether every weapon its job uses takes both hands (a bowman's, a claw thief's, a pirate's): no shield for it. */
+const noShield = (bot) => jobFacts(bot.stats.job || 0, bot.def?.wantJob?.branch).weapons.every((k) => k >= 140 && k <= 149);
+/** A worn piece's worth to it: one it could never have put on, or a weapon not of its job, counts for nothing. */
+const wornWorth = (bot, w, pos) => (w && genderFits(bot, w.id) && (Number(pos) !== -11 || ownWeapon(bot, w.id)) ? worth(bot, w) : 0);
+
+/**
  * How good a piece is for this bot: its attack (magic for a magician) first, then the stats its job lives on, then
  * accuracy, defence, speed and the rest. `it`: an item it has (its own stats, scrolled or not) or a catalogue entry.
  */
@@ -85,13 +112,15 @@ export function bestSwap(bot, skip = () => false) {
     if (!it || Number(slot) <= 0 || skip(Number(slot), it.id)) continue;
     const e = equipInfo(it.id), pos = posOf(it.id);
     if (pos === null || !canWear(bot, e)) continue;
-    // (a worn piece it could never have put on counts for nothing: anything that fits beats it)
-    const cur = worn[pos], val = (w) => (w && genderFits(bot, w.id) ? worth(bot, w) : 0);
-    let gain = worth(bot, it, e) - val(cur);
-    if (e.kind === 105 && worn[-6]) { if (free < 1) continue; gain -= val(worn[-6]); }
+    // (a worn piece it could never have put on, or a weapon not of its job, counts for nothing: anything that fits
+    // beats it)
+    const cur = worn[pos];
+    let gain = worth(bot, it, e) - wornWorth(bot, cur, pos);
+    if (e.kind === 105 && worn[-6]) { if (free < 1) continue; gain -= wornWorth(bot, worn[-6], -6); }
     if (e.kind === 104 && cur && kindOf(cur.id) === 105) continue;   // (a top in place of an overall leaves it bare-legged)
-    if (pos === -11 && e.two && worn[-10]) { if (free < 1) continue; gain -= val(worn[-10]); }
-    if (pos === -10 && worn[-11] && equipInfo(worn[-11].id)?.two) continue;
+    if (pos === -11 && twoHanded(it.id) && worn[-10]) { if (free < 1) continue; gain -= wornWorth(bot, worn[-10], -10); }
+    // (no shield over a weapon that takes both hands: the server would take the weapon off, and round it would go)
+    if (pos === -10 && (noShield(bot) || (worn[-11] && twoHanded(worn[-11].id)))) continue;
     if (gain > 1 && (!best || gain > best.gain)) best = { slot: Number(slot), pos, it, worn: cur || null, gain };
   }
   return best;
@@ -117,16 +146,19 @@ function source(e, level, towns) {
  */
 export function pickGoal(bot, skip = []) {
   const level = bot.stats.level || 1, f = jobFacts(bot.stats.job || 0), worn = bot.inventory?.equipped || {};
+  // (no weapon of its job yet: that first, before anything else)
+  const armed = !!worn[-11] && ownWeapon(bot, worn[-11].id);
   const towns = bot.map ? new Set(townsFrom(bot.map.id, bot.service?.settings?.keepOut || [], bot.def.fmFrom).map((t) => t.id)) : null;
   const out = [];
   for (const e of equipIndex()) {
     if (e.cash || e.lv < level - 3 || e.lv > level + 10 || skip.includes(e.id) || posOf(e.id) === null) continue;
     // (rings and the like aside: the pieces everyone works toward)
     if (![-1, -5, -6, -7, -8, -9, -10, -11].includes(posOf(e.id))) continue;
+    if ((!armed && posOf(e.id) !== -11) || (posOf(e.id) === -10 && noShield(bot))) continue;
     const later = { ...bot.stats, [f.main]: (bot.stats[f.main] || 0) + 5 * Math.max(0, e.lv - level) };
     if (!canWear(bot, e, Math.max(level, e.lv), later)) continue;
     const cur = worn[posOf(e.id)];
-    let gain = worth(bot, e, e) - (cur && genderFits(bot, cur.id) ? worth(bot, cur) : 0);
+    let gain = worth(bot, e, e) - wornWorth(bot, cur, posOf(e.id));
     if (posOf(e.id) === -11) gain *= 1.4;
     if (gain < 4) continue;
     const from = source(e, Math.max(level, e.lv), towns);
@@ -136,7 +168,10 @@ export function pickGoal(bot, skip = []) {
   }
   if (!out.length) return null;
   out.sort((a, b) => b.gain - a.gain);
-  const { e, from } = out[Math.floor(Math.random() * Math.min(3, out.length))];
+  // (one with no weapon of its job wants one now: one it can wear already, at a price it has, where there is one)
+  const now = armed ? out : out.filter((o) => o.e.lv <= level && (!o.from.store || o.from.store.price <= (bot.meso || 0)));
+  const pool = now.length ? now : out;
+  const { e, from } = pool[Math.floor(Math.random() * Math.min(3, pool.length))];
   return {
     id: e.id, name: itemName(e.id), slot: slotName(posOf(e.id)), lv: e.lv, since: Date.now(),
     why: e.lv > level ? `a ${slotName(posOf(e.id))} for level ${e.lv}` : `a better ${slotName(posOf(e.id))}`,
@@ -208,8 +243,12 @@ export class Wardrobe {
       mem.touch();
       return;
     }
-    // (one given up on after a long while: something else to work toward)
-    if (goal && Date.now() - goal.since > 3 * 86400000) { goal.got = -1; goal.gaveUp = Date.now(); mem.touch(); }
+    // (one given up on after a long while: something else to work toward; and one that isn't a weapon, for one with no
+    // weapon of its job, or a shield for a job whose weapons take both hands: a weapon comes first, a shield never)
+    const w = b.inventory?.equipped?.[-11], armed = !!w && ownWeapon(b, w.id);
+    if (goal && (Date.now() - goal.since > 3 * 86400000 || (b.inventory && !armed && goal.slot !== 'weapon') || (goal.slot === 'shield' && noShield(b)))) {
+      goal.got = -1; goal.gaveUp = Date.now(); mem.touch();
+    }
     if (!mem.goals.find((g) => !g.got)) {
       const next = pickGoal(b, mem.goals.slice(-10).map((g) => g.id));
       if (next) {
@@ -229,7 +268,9 @@ export class Wardrobe {
     if (Date.now() - (goal.tripFailed || 0) < 30 * 60000) return null;
     const town = goal.store.town ?? storeKeepers().find((k) => k.map === goal.store.map && k.npc === goal.store.npc)?.town;
     if (b.map && town && !townsFrom(b.map.id, b.service?.settings?.keepOut || [], b.def.fmFrom).some((t) => t.id === town)) return null;
-    const spare = 2000 + 200 * (b.stats.level || 1);
+    // (a weapon of its job, for one without: worth all it has, nothing kept back)
+    const w = b.inventory?.equipped?.[-11];
+    const spare = goal.slot === 'weapon' && !(w && ownWeapon(b, w.id)) ? 0 : 2000 + 200 * (b.stats.level || 1);
     return (b.meso || 0) >= goal.store.price + spare ? goal : null;
   }
 }

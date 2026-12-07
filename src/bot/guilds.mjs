@@ -276,16 +276,20 @@ export class GuildMind {
     // (short of friends to ask: a call in town, where a few are standing about, for whoever wants in)
     const crowd = bot.map?.town ? [...bot.others.values()].filter((o) => o.bot && !o.guild).length : 0;
     const recruiting = crew.length < 2 && crowd >= 3;
-    if (!crew.length && !recruiting) return;
+    // (nobody about to call to: off to Henesys first, where people are, to call there)
+    const goRecruit = crew.length < 2 && !recruiting;
     d.guildTry = now;
     const name = guildName();
     this.asked = new Map(crew.map((n) => [n.toLowerCase(), 'asked']));
-    this.task = { kind: 'found', name, crew: [...crew], asking: true, recruiting, until: now + FOUNDING_MS };
+    this.task = { kind: 'found', name, crew: [...crew], asking: !goRecruit, recruiting, goRecruit, until: now + FOUNDING_MS };
     this.log(`wants to found a guild, "${name}": ${crew.length ? `asking ${crew.join(', ')}` : ''}${recruiting ? `${crew.length ? ', and ' : ''}calling for members on ${bot.map.name}` : ''}`);
     if (recruiting) setTimeout(() => { if (bot.state === 'online') bot.say(pick(RECRUIT)); }, rand(1500, 4000));
+    if (goRecruit) this.log('off to Henesys to find people to found it with');
     bot.memory?.noteDid?.(`set out to found a guild, ${name}`);
     crew.forEach((n, i) => setTimeout(() => this.whisperTo(n, pick(ASK_FOUND).replace('{name}', n)), 2000 + i * rand(3000, 7000)));
-    // (their answers, a minute and a half to come; then off, with whoever said yes)
+    // (their answers, a minute and a half to come; then off, with whoever said yes; one off to call in Henesys sees to
+    // that there)
+    if (goRecruit) { setTimeout(() => this.go(), rand(3000, 8000)); return; }
     setTimeout(() => {
       const task = this.task;
       if (!task || task.kind !== 'found') return;
@@ -356,6 +360,23 @@ export class GuildMind {
     const bot = this.bot, t = this.task;
     const here = () => t.crew.filter((n) => [...bot.others.values()].some((o) => o.name.toLowerCase() === n.toLowerCase()));
     try {
+      if (t.goRecruit) {
+        bot.setActivity('off to Henesys to find people for a guild');
+        if (brain.map.id !== 100000000 && !(yield* brain.travel(100000000))) { this.giveUp('could not get to Henesys'); return; }
+        const s = brain.crowdSpot?.() || brain.townSpot?.();
+        if (s) yield* brain.walk(s.x, s.y, 12, 40);
+        yield* brain.wait(rand(2, 5));
+        t.recruiting = true; t.asking = true; this.task = t;
+        bot.setActivity('calling for guild members');
+        bot.say(pick(RECRUIT));
+        this.log(`called for guild members on ${brain.map.name}`);
+        yield* this.loiter(brain, rand(60, 90));
+        if (t.crew.filter((n) => this.asked.get(n.toLowerCase()) === 'yes').length < 2) { bot.say(pick(RECRUIT)); yield* this.loiter(brain, rand(30, 60)); }
+        t.crew = t.crew.filter((n) => this.asked.get(n.toLowerCase()) === 'yes');
+        t.asking = false; t.goRecruit = false; this.task = t;
+        if (!t.crew.length) { this.giveUp('nobody wanted in'); return; }
+        this.log(`off to found ${t.name} with ${t.crew.join(', ')}`);
+      }
       bot.setActivity('off to the Guild Headquarters in Orbis to found a guild');
       yield* this.leaveParty(brain);
       if (brain.map.id !== GUILD_HQ && !(yield* brain.travel(GUILD_HQ))) { this.giveUp('could not get to the Guild Headquarters'); return; }

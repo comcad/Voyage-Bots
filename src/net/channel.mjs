@@ -405,6 +405,8 @@ export class ChannelSession {
   partyLeave() { this.send(new Writer(C.PARTY_OPERATION).byte(2).byte(0)); }
   partyJoin(partyId) { this.send(new Writer(C.PARTY_OPERATION).byte(3).int(partyId).byte(0)); }
   partyInvite(name) { this.send(new Writer(C.PARTY_OPERATION).byte(4).string(name)); }
+  /** A member of the party it leads asked to leave (expelled), by character id. */
+  partyExpel(charId) { this.send(new Writer(C.PARTY_OPERATION).byte(5).int(charId)); }
   partyDeny(inviter, me, why) { this.send(new Writer(C.DENY_PARTY_REQUEST).byte(why).string(inviter).string(me)); }
   faceExpression(n) { this.send(new Writer(C.FACE_EXPRESSION).int(n)); }
   /** Someone's fame raised (or lowered), by their character id: they have to be on the map. */

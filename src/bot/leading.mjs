@@ -117,10 +117,12 @@ export const Leading = (Base) => class extends Base {
     if (!bot.party) { bot.ch?.partyCreate(); for (let t = 0; t < 5 && !bot.party;) t += yield* this.waitFor(0.5); }
     if (!bot.party) return false;
     const invited = new Map(), seen = new Map();
+    this.joinedAt = new Map();   // (when each member came in: the last to join goes if the party is over size)
     let lastAsk = -Infinity, lastCall = -Infinity, here = [];
     bot.setActivity(`getting ${an(run.short)} party together`);
     while ((Date.now() - t0) / 1000 < most) {
       const party = bot.party?.members || [];
+      for (const m of party) if (!this.joinedAt.has(m.id)) this.joinedAt.set(m.id, Date.now());
       here = party.filter((m) => m.id !== bot.charId && [...bot.others.values()].some((o) => o.id === m.id));
       if (here.length >= want) break;
       if (here.length >= min && (Date.now() - t0) / 1000 > settle) break;
@@ -167,6 +169,24 @@ export const Leading = (Base) => class extends Base {
     }
     bot.log(`the party: ${bot.party.members.map((m) => m.name).join(', ')}`);
     return true;
+  }
+
+  /**
+   * A party over the quest's size (someone took an old invite late, as a person may): the last to join asked to
+   * leave, with a word, as a leader would - the quest won't start for it as it is.
+   */
+  *trimParty(run) {
+    const bot = this.bot, want = run.party[1] - 1, at = this.joinedAt || new Map(), late = Date.now() + 1;
+    const others = (bot.party?.members || []).filter((m) => m.id !== bot.charId);
+    if (others.length <= want) return;
+    const extra = others.sort((a, b) => (at.get(b.id) ?? late) - (at.get(a.id) ?? late)).slice(0, others.length - want);
+    for (const m of extra) {
+      this.speak(pick([`sorry ${m.name} party full`, `${m.name} sry too many, next one`, `oops one too many, sorry ${m.name}`]), { party: true });
+      yield* this.wait(rand(1, 2));
+      bot.ch?.partyExpel(m.id);
+      bot.log(`asked ${m.name} to leave the party: one over the ${run.short}'s size`);
+    }
+    for (let t = 0; t < 4 && (bot.party?.members || []).filter((m) => m.id !== bot.charId).length > want;) t += yield* this.waitFor(0.5);
   }
 
   // ---------------------------------------------------------------- another channel
@@ -231,6 +251,7 @@ export const Leading = (Base) => class extends Base {
     yield* this.wait(rand(2, 4));
     let said = '';
     for (let tries = 0; tries < 3 && this.map.id === info.recruit; tries++) {
+      yield* this.trimParty(run);
       const page = yield* this.talkTo(info.npc, 120);
       if (page) { const next = yield* this.answer(page, 1, 0); said = clean(next?.text || page.text); }
       for (let t = 0; t < 15 && this.map.id === info.recruit;) t += yield* this.waitFor(1);

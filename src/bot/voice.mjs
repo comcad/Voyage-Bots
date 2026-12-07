@@ -61,7 +61,14 @@ export function styled(bot, text) {
   t = words.filter(Boolean).join(' ');
   const last = words[words.length - 1] || '';
   if (v.tail && r() < v.tailRate && t.length < 48 && !FACE.test(last) && !/\b(lol|haha|lmao|xd)\b/i.test(t)) t += (v.tail === '~' ? '' : ' ') + v.tail;
-  return t.slice(0, 70);
+  return fit(t);
+}
+/** A line held to the 70 characters the game takes, cut after a whole word, not in the middle of one. */
+export function fit(t, most = 70) {
+  t = String(t || '');
+  if (t.length <= most) return t;
+  const cut = t.slice(0, most + 1), sp = cut.lastIndexOf(' ');
+  return (sp > most * 0.5 ? cut.slice(0, sp) : t.slice(0, most)).replace(/[\s,;:-]+$/, '');
 }
 const habits = new Map();
 /**

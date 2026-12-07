@@ -10,7 +10,7 @@
 import { setChatHook } from './bot/chat.mjs';
 import { jobName } from './bot/looks.mjs';
 import { mapName } from './world/maps.mjs';
-import { voiceWords } from './bot/voice.mjs';
+import { fit, voiceWords } from './bot/voice.mjs';
 
 export const PROVIDERS = {
   anthropic: { name: 'Claude API', url: '', model: 'claude-opus-5-5', key: true },
@@ -105,7 +105,7 @@ function persona(bot, extra) {
     bot.memory?.brief() ? `What you remember:\n${bot.memory.brief()}` : '',
   ].filter(Boolean).join('\n');
   const rules = [
-    'You are typing in the game\'s chat box. Write ONE short line, like a real player in 2008: usually lowercase, under 60 characters, casual, simple words, game slang is fine (lol, gz, ty, brb, kk, omw). No emoji (":)" and "xD" are fine), no hashtags, no quotes, never your own name as a prefix.',
+    'You are typing in the game\'s chat box. Write ONE short line, like a real player in 2008: usually lowercase, under 50 characters (the chat box cuts long lines off), casual, simple words, game slang is fine (lol, gz, ty, brb, kk, omw). No emoji (":)" and "xD" are fine), no hashtags, no quotes, never your own name as a prefix.',
     'Stay in character as a player. Players talk about what happens to them in the game (drops, levels, deaths, quests, prices, plans) and about their lives outside it (school, work, food, music, shows, pets, the weekend); they tell little stories, have opinions and ask each other things. Your life outside the game is the made-up one above.',
     'Keep it friendly and clean. Never ask for or give identifying details (real names, addresses, phone numbers, social media, which town or school), passwords or account information, and do not take part in anything hateful, sexual or harmful.',
     'If someone sincerely asks whether you are a bot or an AI, do not claim to be human: answer lightly and honestly (for example "lol yeah im a bot").',
@@ -140,7 +140,7 @@ export function cleanLine(text, botName) {
   let t = String(text).split('\n').map((l) => l.trim()).find((l) => l) || '';
   t = t.replace(new RegExp(`^${botName}\\s*[:>-]\\s*`, 'i'), '').replace(/^["'“”]+|["'“”]+$/g, '').replace(/\s+/g, ' ');
   t = t.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-').replace(/[^\x20-\x7e\xa0-\xff]/g, '');
-  t = t.trim().slice(0, 70);
+  t = fit(t.trim());
   return t.length ? t : null;
 }
 

@@ -12,6 +12,7 @@
 import { mapName } from '../world/maps.mjs';
 import { answer, typingDelay } from './chat.mjs';
 import { pqFor } from '../pq/index.mjs';
+import { canWalk } from '../world/ships.mjs';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
@@ -20,8 +21,13 @@ const chance = (p) => Math.random() < p;
 export const GUILD_HQ = 200000301, HERACLE = 2010007, FEE = 1500000;
 /** Who sets out to found one: its level, and the fee with something left over. */
 const FOUNDER = { level: 30, meso: FEE + 300000 };
-/** How long a founding may take from the first whisper, and how long between tries. */
-const FOUNDING_MS = 40 * 60000, RETRY_MS = 3 * 3600000;
+/**
+ * How long a founding may take from the first whisper (a call for members, a ship to Orbis and the wait for it, the
+ * crew's own voyages), and how long between tries.
+ */
+const FOUNDING_MS = 90 * 60000, RETRY_MS = 3 * 3600000;
+/** Where a founder with nobody about calls for members: Henesys on its own side of the sea, else Orbis by the hall. */
+const CALL_TOWNS = [100000000, 200000000];
 
 const A = ['Maple', 'Sun', 'Moon', 'Star', 'Night', 'Leaf', 'Snow', 'Storm', 'Dream', 'Cozy', 'Lucky', 'Wild', 'Silver', 'Golden', 'Blue', 'Red',
   'Shadow', 'Mystic', 'Happy', 'Chill', 'Sky', 'Ocean', 'Forest', 'Crystal', 'Ember', 'Frost', 'Spirit', 'Sweet', 'Lazy', 'Brave'];
@@ -286,7 +292,7 @@ export class GuildMind {
     this.task = { kind: 'found', name, crew: [...crew], asking: !goRecruit, recruiting, goRecruit, until: now + FOUNDING_MS };
     this.log(`wants to found a guild, "${name}": ${crew.length ? `asking ${crew.join(', ')}` : ''}${recruiting ? `${crew.length ? ', and ' : ''}calling for members on ${bot.map.name}` : ''}`);
     if (recruiting) setTimeout(() => { if (bot.state === 'online') bot.say(pick(RECRUIT)); }, rand(1500, 4000));
-    if (goRecruit) this.log('off to Henesys to find people to found it with');
+    if (goRecruit) this.log('off to call for people to found it with');
     bot.memory?.noteDid?.(`set out to found a guild, ${name}`);
     crew.forEach((n, i) => setTimeout(() => this.whisperTo(n, pick(ASK_FOUND).replace('{name}', n)), 2000 + i * rand(3000, 7000)));
     // (their answers, a minute and a half to come; then off, with whoever said yes; one off to call in Henesys sees to
@@ -359,7 +365,7 @@ export class GuildMind {
   }
 
   /**
-   * Founding its own: to the hall, out of any party, its friends waited for (all of them, or whoever came in twelve
+   * Founding its own: to the hall, out of any party, its friends waited for (all of them, or whoever came in twenty-five
    * minutes), then Heracle: create, yes to the fee, the name typed; the friends sign; a name already taken gets
    * another. Then a word in guild chat, a while together, and the party left.
    */
@@ -368,8 +374,9 @@ export class GuildMind {
     const here = () => t.crew.filter((n) => [...bot.others.values()].some((o) => o.name.toLowerCase() === n.toLowerCase()));
     try {
       if (t.goRecruit) {
-        bot.setActivity('off to Henesys to find people for a guild');
-        if (brain.map.id !== 100000000 && !(yield* brain.travel(100000000))) { this.giveUp('could not get to Henesys'); return; }
+        const town = CALL_TOWNS.find((m) => canWalk(brain.map.id, m, brain.keepAway?.() || [], bot.def.fmFrom)) ?? CALL_TOWNS[0];
+        bot.setActivity(`off to ${mapName(town)} to find people for a guild`);
+        if (brain.map.id !== town && !(yield* brain.travel(town))) { this.giveUp(`could not get to ${mapName(town)}`); return; }
         const s = brain.crowdSpot?.() || brain.townSpot?.();
         if (s) yield* brain.walk(s.x, s.y, 12, 40);
         yield* brain.wait(rand(2, 5));
@@ -389,7 +396,8 @@ export class GuildMind {
       if (brain.map.id !== GUILD_HQ && !(yield* brain.travel(GUILD_HQ))) { this.giveUp('could not get to the Guild Headquarters'); return; }
       yield* this.standNear(brain);
       bot.setActivity(`waiting for ${t.crew.join(', ')} at the Guild Headquarters`);
-      for (const end = Date.now() + 12 * 60000; Date.now() < end && here().length < t.crew.length && this.task === t;) yield* this.loiter(brain, rand(4, 8));
+      // (the crew's ships take a while: a long wait for them, all of them or whoever came)
+      for (const end = Date.now() + 25 * 60000; Date.now() < end && here().length < t.crew.length && this.task === t;) yield* this.loiter(brain, rand(4, 8));
       if (this.task !== t) return;
       if (!here().length) { this.giveUp('nobody came'); return; }
       if ((bot.meso || 0) < FEE) { this.giveUp('short of the fee'); return; }

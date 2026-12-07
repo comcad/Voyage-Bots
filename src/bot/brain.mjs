@@ -11,7 +11,7 @@ import { voyage, canWalk, gateTo, AFLOAT } from '../world/ships.mjs';
 import { mobKind } from '../world/mobs.mjs';
 import { line, answer, asks, proposes, nameIn, shout, TALK_X } from './chat.mjs';
 import { stockValue } from './market.mjs';
-import { styled, voiceOf } from './voice.mjs';
+import { styled, voiceOf, habitsOf } from './voice.mjs';
 import { nextRole, stintFor, WHY, marketFull, hangoutsShort } from './day.mjs';
 import { routeBetween, inFm, portalIndex, wayFailed, wayWorked, wayDead, wayCut } from '../world/route.mjs';
 import { pqFor, pqByKey } from '../pq/index.mjs';
@@ -95,18 +95,41 @@ export class Brain {
 
   // ---------------------------------------------------------------- plan pieces
   *wait(sec) { let t = 0; while (t < sec) t += yield {}; }
+  /**
+   * Waiting about where it is, as a player does on a deck or at a gate: mostly still; now and then a turn, a hop, a
+   * crouch, or a few steps along the floor.
+   */
+  *linger(sec) {
+    const map = this.map;
+    for (let t = 0; t < sec && this.map === map;) {
+      const step = Math.min(sec - t, rand(2, 6));
+      yield* this.wait(step); t += step;
+      const b = this.body, r = Math.random();
+      if (!b || b.dead || !b.fh || b.ladder || b.seat || this.map !== map) continue;
+      if (r < 0.12) yield* this.face(b.x + (b.facingRight ? -1 : 1));
+      else if (r < 0.2) { yield { jump: true }; yield* this.wait(0.8); t += 0.8; }
+      else if (r < 0.25) { for (let c = 0, d = rand(0.8, 2); c < d;) c += yield { down: true }; }
+      else if (r < 0.33) { const s = this.spotNear(b.x, b.y, 120); if (s) { const t0 = b.now; yield* this.walk(s.x, s.y, 10, 5); t += (b.now - t0) / 1000; } }
+    }
+  }
   /** Walks to (x, y); true once there, false when there is no way. */
   *walk(x, y, near = 8, most = 90) {
     const w = this.bot.walker, map = this.map;
     this.walkingTo = { x: Math.round(x), y: Math.round(y), at: Date.now() };
     if (!w.goTo(x, y, near)) return false;
     let t = 0, dt = 1 / 30, paused = this.pausedAt || 0, lookAt = 0, fights = 0;
+    // (one whose habit it is hops along as it walks, about town: on a long level stretch, now and then)
+    const habit = this.hopHabit ?? habitsOf(this.bot).hop, hops = habit && !this.onField() && !pqFor(map.id) && !AFLOAT.has(map.id);
+    let hopAt = hops ? rand(...habit) * 0.5 : Infinity, hopDir = 0;
     // (on again after a stop only on the same map: one that died meanwhile is back in town, where the point means nothing)
     const goOn = () => this.bot.walker === w && this.map === map && this.body && !this.body.dead && w.goTo(x, y, near);
     for (;;) {
       let foe = null, tired = false;
       while (w.state === 'walking' && t < most && this.map === map) {
-        const keys = w.tick(dt);
+        let keys = w.tick(dt);
+        // (in the air off a hop, carried on the way it was going; back on a floor, the walk as it was)
+        if (hopDir) { if (this.body.fh || this.body.ladder) hopDir = 0; else keys = { dir: hopDir }; }
+        else if (t >= hopAt && w.canHop()) { hopDir = Math.sign(this.body.vx); hopAt = t + rand(...habit); keys = { dir: hopDir, jump: true }; }
         // (a few times a second: a monster in the way is fought off, not walked through; low with no potions, a stop
         // to get its HP back)
         if (t >= lookAt) {
@@ -467,7 +490,7 @@ export class Brain {
       bot.setActivity(`waiting for ${s.name}`);
       yield* this.talkThrough(s.board[1], s.board[2]);
       for (let t = 0; t < 4 && this.map.id === station; t++) yield* this.wait(1);
-      if (this.map.id === station) yield* this.wait(rand(25, 35));
+      if (this.map.id === station) yield* this.linger(rand(25, 35));
     }
     if (this.map.id === station) { bot.log(`couldn't get on ${s.name}`, 'warn'); return false; }
     bot.log(`on ${s.name}`);
@@ -477,7 +500,8 @@ export class Brain {
       // (into the cabin off the deck, once: through its door here, not a trip that would wait for the ship to land)
       const cabin = s.cabins?.[this.map.id], door = cabin && portalIndex().get(this.map.id)?.find((p) => p.tm === cabin);
       if (door && toCabin) { toCabin = false; yield* this.takePortal(door.pn); }
-      yield* this.wait(2); t += 2;
+      // (the ride: not stood stock still the whole way)
+      const w = rand(4, 9); yield* this.linger(w); t += w;
     }
     if (this.map.id !== s.to) bot.log(`${s.name} didn't get it there`, 'warn');
     return this.map.id === s.to;
@@ -549,7 +573,8 @@ export class Brain {
       // (a big map takes minutes to cross; standing within the portal's reach is as good as on it; one hanging over
       // nothing with a ladder or rope up to it is climbed into)
       const rope = this.ropeTo(p);
-      const there = rope ? yield* this.climbTo(rope, p) : yield* this.walk(p.x, p.y, 6, 300);
+      // (onto the portal, as near its middle as this one bothers to stand)
+      const there = rope ? yield* this.climbTo(rope, p) : yield* this.walk(p.x, p.y, habitsOf(this.bot).stop, 300);
       // (somewhere else meanwhile, as a ship that lands: that portal is no more)
       if (this.map !== was) return false;
       if (!there && !(this.map.portalAt(this.body.x, this.body.y)?.pn === name)) {

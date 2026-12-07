@@ -79,6 +79,30 @@ export class Walker {
   }
 
   /**
+   * Whether a hop on the way would do no harm just now: walking on a floor, a good way still to go before the next
+   * jump, drop or rope (or the spot it is walking to), the floor going on level ahead for the length of a hop, and
+   * nothing overhead to land on instead.
+   */
+  canHop() {
+    const b = this.body, f = b.fh;
+    if (this.state !== 'walking' || !f || b.ladder || !this.goal || !this.path || Math.abs(b.vx) < 60) return false;
+    const e = this.path[this.i], dir = Math.sign(b.vx);
+    if (e ? this.phase !== 'approach' || Math.abs(e.fx - b.x) < 300 || Math.sign(e.fx - b.x) !== dir : Math.abs(this.goal.x - b.x) < 240 || Math.sign(this.goal.x - b.x) !== dir) return false;
+    const fhs = b.map.fh;
+    if ((fhs.fs ?? 1) < 1) return false;
+    for (const d of [0, 60, 120, 180]) {
+      const x = b.x + dir * d;
+      if (x <= fhs.wallL + 30 || x >= fhs.wallR - 30) return false;
+      // (the same floor level under it there, and no ledge above within a jump's reach)
+      const under = fhs.below(x, b.y - 8, 40);
+      if (!under || Math.abs(Footholds.yAt(under, x) - b.y) > 14) return false;
+      const over = fhs.below(x, b.y - 150, 135);
+      if (over && Footholds.yAt(over, x) < b.y - 14) return false;
+    }
+    return true;
+  }
+
+  /**
    * The keys for this step; dt: how long the steps are (the bot's beat). A way just finished (landed) or a plan made
    * again goes straight on to the next keys in the same step, so the arrow key isn't let go of for a step in between
    * (a stutter on every landing).

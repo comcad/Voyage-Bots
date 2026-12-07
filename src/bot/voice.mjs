@@ -63,6 +63,20 @@ export function styled(bot, text) {
   if (v.tail && r() < v.tailRate && t.length < 48 && !FACE.test(last) && !/\b(lol|haha|lmao|xd)\b/i.test(t)) t += (v.tail === '~' ? '' : ' ') + v.tail;
   return t.slice(0, 70);
 }
+const habits = new Map();
+/**
+ * A bot's ways of moving, fixed for it like its voice: whether it hops along as it walks (and how often, in seconds
+ * of walking), and how close to the middle of a portal it bothers to stand. { hop: [from, to] | null, stop }
+ */
+export function habitsOf(bot) {
+  const name = bot?.name || bot?.def?.name || '';
+  if (!habits.has(name)) {
+    const r = rng(`${name}/moves`), a = r();
+    habits.set(name, { hop: a < 0.45 ? null : a < 0.8 ? [4, 10] : [1.5, 4], stop: 4 + Math.floor(r() * 9) });
+  }
+  return habits.get(name);
+}
+
 /** The voice in words, for the model that plays the bot. */
 export function voiceWords(bot) {
   const v = voiceOf(bot), out = [];

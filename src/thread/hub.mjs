@@ -13,6 +13,8 @@ import { publicDef } from '../service.mjs';
 import { mapName } from '../world/maps.mjs';
 import { mergeTrouble } from '../world/trouble.mjs';
 import { listenerOf } from '../bot/chat.mjs';
+
+const CHAT_X = 300, CHAT_Y = 120;   // close enough for two bots to strike up a chat (as social.mjs has it)
 import { makeName } from '../bot/looks.mjs';
 
 const SERVICE_LOG = 500;
@@ -97,12 +99,16 @@ export class Hub {
       case 'forget': this.drop(m.id); break;
       case 'where': {
         const now = Date.now();
-        for (const [id, map, ch, x, y, charId, people, need] of m.bots) this.where.set(id, { map, ch, x, y, charId, people: people || 0, need: need || null, at: now });
+        for (const [id, map, ch, x, y, charId, people, need, free] of m.bots) this.where.set(id, { map, ch, x, y, charId, people: people || 0, need: need || null, free: !!free, at: now });
         // (each thread's count of those looking for a party for each party quest, and of the bots of its levels)
         (this.pqBy ??= [])[i] = m.pq || {};
         break;
       }
-      case 'ask': w.postMessage({ t: 'answer', id: m.id, value: m.q === 'listener' ? this.listenerFor(m.data) : m.q === 'claim' ? this.claimLine(m.data.key, m.data.botId, m.data.ttl) : m.q === 'runClaim' ? this.claimRun(m.data) : null }); break;
+      case 'ask':
+        // (a call passed on to another thread's bot answers when that thread has)
+        if (m.q === 'remote') { this.remote(m.data).catch(() => null).then((value) => w.postMessage({ t: 'answer', id: m.id, value: value ?? null })); break; }
+        w.postMessage({ t: 'answer', id: m.id, value: m.q === 'listener' ? this.listenerFor(m.data) : m.q === 'claim' ? this.claimLine(m.data.key, m.data.botId, m.data.ttl) : m.q === 'runClaim' ? this.claimRun(m.data) : m.q === 'chatPartners' ? this.chatPartners(m.data) : null });
+        break;
       case 'runRelease': { const k = `${m.kind}:${m.key}:${m.channel}`; if (this.runClaims.get(k)?.botId === m.botId) this.runClaims.delete(k); break; }
       case 'talking': this.talkingWith(m.name, m.botId); break;
       case 'reply': { const c = this.calls.get(m.id); if (c) { this.calls.delete(m.id); if (m.ok) c.resolve(m.value); else c.reject(new Error(m.error)); } break; }
@@ -245,6 +251,26 @@ export class Hub {
     const people = (q.people || []).map((o) => ({ ...o, chatting: now - (this.saidAt.get(`${q.channel}:${q.map}:${o.id}`) || 0) < 45000, withBot: withBot(o.name) }));
     const talk = this.convos.get(String(q.speaker).toLowerCase());
     return listenerOf({ text: q.text, at: q.at, bots: here, people, talking: talk && talk.until > now ? talk.id : null })?.id ?? null;
+  }
+  /**
+   * Bots of other threads free for a chat and standing near one (bots of one thread find each other themselves):
+   * [{ id, name, charId, level, job, role }], nearest first.
+   */
+  chatPartners({ botId, map, ch, x, y }) {
+    const now = Date.now(), mine = this.owner(botId), out = [];
+    for (const [id, w] of this.where) {
+      if (id === botId || !w.free || w.map !== map || w.ch !== ch || now - w.at > 3000 || this.owner(id) === mine) continue;
+      if (Math.abs(w.x - x) > CHAT_X || Math.abs(w.y - y) > CHAT_Y) continue;
+      const e = this.bots.get(id);
+      if (e && e.sum.state === 'online') out.push({ id, name: e.def.name, charId: w.charId, level: e.sum.level || e.def.level || 1, job: e.sum.job ?? e.def.job ?? 0, role: e.def.role, d: Math.abs(w.x - x) });
+    }
+    return out.sort((a, b) => a.d - b.d).slice(0, 6);
+  }
+  /** A thread's call to a bot of another thread (its side of a chat between the two: SocialBoard.remoteCall there). */
+  remote({ botId, fn, args }) {
+    const e = this.bots.get(botId);
+    if (!e || e.sum.state !== 'online') return Promise.resolve(null);
+    return this.callThread(this.owner(botId), 'chatRemote', botId, fn, args || {});
   }
   /** A run's claim on a party quest's lobby or a boss on a channel, first come (see HubClient.claimRun). */
   claimRun({ kind, key, channel, botId }) {

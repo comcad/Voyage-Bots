@@ -205,6 +205,7 @@ async function api(service, req, res, url) {
       if (b.dailyLife !== undefined) s.dailyLife = !!b.dailyLife;
       if (b.runs !== undefined) s.runs = !!b.runs;
       if (b.social !== undefined) s.social = !!b.social;
+      if (b.manners !== undefined) s.manners = !!b.manners;
       if (Array.isArray(b.keepOut)) s.keepOut = [...new Set(b.keepOut.map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 50);
       if (b.threads !== undefined) s.threads = Math.max(1, Math.min(16, Math.round(Number(b.threads) || 1)));
       if (b.quietHours) s.quietHours ={ on: !!b.quietHours.on, from: Math.max(0, Math.min(23, Math.round(Number(b.quietHours.from) || 0))), to: Math.max(0, Math.min(23, Math.round(Number(b.quietHours.to) || 0))) };

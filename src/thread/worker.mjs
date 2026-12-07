@@ -24,6 +24,8 @@ svc.listeners.add((kind, data) => post({ t: 'emit', kind, data }));
 const extra = {
   /** A new bot of this thread (its id given by the main thread): what the page shows of it, and its definition. */
   async createAs(spec, id) { const bot = await svc.create(spec, id); return { summary: bot.summary(), def: bot.def }; },
+  /** Another thread's bot chatting with one of this thread's: this side of it (open, a turn, close). */
+  chatRemote(botId, fn, args) { return svc.social.remoteCall(botId, fn, args); },
 };
 
 parentPort.on('message', async (m) => {
@@ -50,11 +52,11 @@ parentPort.on('message', async (m) => {
 
 // where its bots are, twice a second, for the main thread to tell which bot a person's line is for (and how many
 // people, not bots, each one sees about it: how crowded its map is; and what each still needs on a party quest's
-// stage, for its party's other bots to help with)
+// stage, for its party's other bots to help with; and whether it is free for a chat with another bot)
 setInterval(() => {
   const people = (b) => { let n = 0; for (const o of b.others.values()) if (!o.bot) n++; return n; };
   const need = (b) => { const n = b.brain?.partyNeed; return n ? [n.item, n.need, b.count(n.item)] : 0; };
-  post({ t: 'where', bots: svc.online().filter((b) => b.body && b.map).map((b) => [b.id, b.map.id, b.channel, Math.round(b.body.x), Math.round(b.body.y), b.charId || 0, people(b), need(b)]), pq: svc.runs?.pqCounts?.() || {} });
+  post({ t: 'where', bots: svc.online().filter((b) => b.body && b.map).map((b) => [b.id, b.map.id, b.channel, Math.round(b.body.x), Math.round(b.body.y), b.charId || 0, people(b), need(b), svc.social?.free(b) ? 1 : 0]), pq: svc.runs?.pqCounts?.() || {} });
 }, 500);
 
 svc.start();

@@ -39,7 +39,7 @@ export const Fighting = (Base) => class extends Base {
    */
   taken(m, now = Date.now()) {
     const f = m.foughtBy, bot = this.bot;
-    if (!f || now - f.at > 5000 || m.kind.boss || pqFor(this.map.id)) return false;
+    if (!f || now - f.at > 5000 || m.kind.boss || this.settings.manners === false || pqFor(this.map.id)) return false;
     // (its own, when it was at it before they were and still is; and one that has just hurt it may be hit back)
     if (m.mineAt && now - m.mineAt < 6000 && m.mineSince <= f.since) return false;
     const c = bot.combat;
@@ -60,7 +60,7 @@ export const Fighting = (Base) => class extends Base {
    */
   othersDrop(d) {
     const bot = this.bot;
-    if (d.type >= 2 || d.owner === bot.charId || !bot.others.size) return false;
+    if (d.type >= 2 || d.owner === bot.charId || !bot.others.size || this.settings.manners === false) return false;
     if (d.type === 1) return d.owner !== bot.party?.id && !bot.party?.members?.some((p) => p.id === d.owner);
     return !bot.party?.members?.some((p) => p.id === d.owner) && bot.others.has(d.owner);
   }

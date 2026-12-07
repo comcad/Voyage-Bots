@@ -235,14 +235,14 @@ $('open-settings').addEventListener('click', async () => {
   $('s-quiet').checked = s.quietHours.on; $('s-from').value = s.quietHours.from; $('s-to').value = s.quietHours.to;
   $('s-keepout').value = (s.keepOut || []).join(', ');
   $('s-runs').checked = s.runs !== false;
-  $('s-social').checked = s.social !== false;
+  $('s-social').checked = s.social !== false; $('s-manners').checked = s.manners !== false;
   $('settings').showModal();
 });
 $('s-busy').addEventListener('input', () => { $('s-busy-v').textContent = $('s-busy').value; });
 $('settings').addEventListener('close', async () => {
   if ($('settings').returnValue !== 'save') return;
   try {
-    await api('/settings', { method: 'PUT', body: { maxOnline: Number($('s-max').value), threads: Number($('s-threads').value) || 1, busy: Number($('s-busy').value), dailyLife: $('s-daily').checked, runs: $('s-runs').checked, social: $('s-social').checked, quietHours: { on: $('s-quiet').checked, from: Number($('s-from').value), to: Number($('s-to').value) }, keepOut: $('s-keepout').value.split(/[\s,]+/).filter(Boolean).map(Number).filter((n) => n > 0) } });
+    await api('/settings', { method: 'PUT', body: { maxOnline: Number($('s-max').value), threads: Number($('s-threads').value) || 1, busy: Number($('s-busy').value), dailyLife: $('s-daily').checked, runs: $('s-runs').checked, social: $('s-social').checked, manners: $('s-manners').checked, quietHours: { on: $('s-quiet').checked, from: Number($('s-from').value), to: Number($('s-to').value) }, keepOut: $('s-keepout').value.split(/[\s,]+/).filter(Boolean).map(Number).filter((n) => n > 0) } });
     await api('/llm', { method: 'PUT', body: llmBody() });
     toast('Settings saved.');
   } catch (err) { toast(err.message, true); }

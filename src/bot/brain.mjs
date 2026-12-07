@@ -53,7 +53,7 @@ export class Brain {
     if (this.saying?.length && this.typing(now)) return {};
     // (the first plan after logging in: what it was doing when it logged out, if its role takes that up again)
     if (!this.gen && !this.resumed) { this.resumed = true; this.gen = this.resume?.() || null; }
-    if (!this.gen) this.gen = this.main();
+    if (!this.gen) this.gen = this.offExit() || this.main();
     const g = this.gen, r = g.next(dt);
     // (a plan that ended by handing over to another, as a talk that ends in "omw" does, leaves that one in hand)
     if (r.done) { if (this.gen === g) this.gen = null; return {}; }
@@ -74,6 +74,23 @@ export class Brain {
   mapChanged() { if (!this.keepPlan) this.gen = null; }
 
   *main() { yield* this.wait(1); }
+  /**
+   * Left on a party quest's way-out map with no run to be on (a restart that catches it in the quest brings it back in
+   * there, in whatever role its day has it at, and the map has no portal): out by the quest's own way, its NPC. Null
+   * anywhere else, and for those whose role is the quest.
+   */
+  offExit() {
+    const bot = this.bot, map = this.map, pq = map ? pqFor(map.id) : null;
+    if (!pq || pq.stage !== 'exit' || ['helper', 'leader'].includes(bot.def.role) || bot.def.joinRun) return null;
+    const brain = this;
+    return (function* () {
+      bot.setActivity('leaving the party quest');
+      yield* pq.run(brain, null);
+      // (still there: a while before the next try)
+      if (brain.map === map) yield* brain.wait(rand(20, 40));
+      else bot.log(`left ${map.name} by its NPC`);
+    })();
+  }
 
   // ---------------------------------------------------------------- plan pieces
   *wait(sec) { let t = 0; while (t < sec) t += yield {}; }

@@ -9,6 +9,7 @@
  * its share of requests), the built-in lines below talk and the plan is picked here.
  */
 import { typingDelay } from './chat.mjs';
+import { styled } from './voice.mjs';
 import { jobName } from './looks.mjs';
 import { trainingSpots } from '../world/training.mjs';
 import { mapName, getMap } from '../world/maps.mjs';
@@ -197,11 +198,11 @@ export class SocialBoard {
         const scripted = model ? null : fill(pick(GROUP_TALK[Math.min(turn, GROUP_TALK.length - 1)]), { ...v, lv: m.bot.stats.level || 1 });
         let out = null;
         if (m.remote) out = await hub.remote(m.remote.id, 'turn', scripted ? { say: scripted } : { from: to.bot.name, heard, peer: peer(to.bot), group, talkOnly: true }, 30000);
-        else if (scripted) { await sleep(typingDelay(scripted) * rand(0.6, 0.9)); if (on(m)) { m.bot.say(scripted); out = { line: scripted }; } }
+        else if (scripted) { await sleep(typingDelay(scripted) * rand(0.6, 0.9)); if (on(m)) { m.bot.say(styled(m.bot, scripted)); out = { line: scripted }; } }
         else {
           const asked = Date.now();
           out = await llm.reply(m.bot, { name: to.bot.name, text: heard, near: true, opener: turn === 0, share: 0.5, talkOnly: true, group, peer: peer(to.bot) });
-          if (out?.line) { await sleep(Math.max(400, typingDelay(out.line) * rand(0.5, 0.8) - (Date.now() - asked))); if (on(m)) m.bot.say(out.line); else out = null; }
+          if (out?.line) { await sleep(Math.max(400, typingDelay(out.line) * rand(0.5, 0.8) - (Date.now() - asked))); if (on(m)) m.bot.say(styled(m.bot, out.line)); else out = null; }
         }
         if (!out?.line) { if (turn === 0) break; said.set(m, said.get(m) + 1); continue; }
         said.set(m, said.get(m) + 1); last = m; heard = out.line;
@@ -298,7 +299,7 @@ export class SocialBoard {
             if (!out?.line) break;
             await sleep(Math.max(400, typingDelay(out.line) * rand(0.5, 0.8) - (Date.now() - asked)));
             if (!on()) break;
-            a.say(out.line);
+            a.say(styled(a, out.line));
           } else {
             out = await hub.remote(p.id, 'turn', { from: a.name, heard, peer: peer(a) }, 30000);
             if (!out?.line) break;
@@ -320,7 +321,7 @@ export class SocialBoard {
         for (const [who, lines] of pick(SMALL_TALK)) {
           const text = fill(pick(lines), v);
           if (!on()) break;
-          if (who === 'a') { await sleep(typingDelay(text) * rand(0.6, 0.9)); if (!on()) break; a.say(text); }
+          if (who === 'a') { await sleep(typingDelay(text) * rand(0.6, 0.9)); if (!on()) break; a.say(styled(a, text)); }
           else if (!(await hub.remote(p.id, 'turn', { say: text }, 20000))?.line) break;
         }
       }
@@ -376,7 +377,7 @@ export class SocialBoard {
     }
     if (convo.done || convo.cut || b.state !== 'online') return null;
     convo.at = Date.now();
-    b.say(line);
+    b.say(styled(b, line));
     return { line, end, do: convo.said?.do || 'nothing', place: convo.said?.place || '' };
   }
   remoteClose(botId) {
@@ -446,7 +447,7 @@ export class SocialBoard {
       // reading what they said, then typing (the time the model took counts toward it)
       await sleep(Math.max(400, typingDelay(out.line) * rand(0.5, 0.8) - (Date.now() - asked)));
       if (convo.cut || !this.together(a, b)) break;
-      speaker.say(out.line);
+      speaker.say(styled(speaker, out.line));
       if (out.place) place = out.place;
       if (agreed) break;
       if (turn > 0 && out.do && !['nothing', 'stay'].includes(out.do)) agreed = { who: speaker, to: other, do: out.do, place: out.place, give: out.give, get: out.get };
@@ -468,7 +469,7 @@ export class SocialBoard {
       const bot = who === 'a' ? a : b, text = fill(pick(lines), p.v);
       await sleep(typingDelay(text) * rand(0.6, 0.9));
       if (convo.cut || !this.together(a, b)) return null;
-      bot.say(text);
+      bot.say(styled(bot, text));
     }
     await sleep(rand(1500, 3000));
     return p.agreed || null;

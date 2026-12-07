@@ -10,6 +10,7 @@
 import { setChatHook } from './bot/chat.mjs';
 import { jobName } from './bot/looks.mjs';
 import { mapName } from './world/maps.mjs';
+import { voiceWords } from './bot/voice.mjs';
 
 export const PROVIDERS = {
   anthropic: { name: 'Claude API', url: '', model: 'claude-opus-5-5', key: true },
@@ -46,6 +47,7 @@ function persona(bot, extra) {
   const character = [
     `You are ${d.name}, a ${s.gender === 1 || d.gender === 1 ? 'female' : 'male'} level ${s.level || d.level} ${jobName(s.job ?? d.job)} playing an old-school 2D fantasy MMORPG (MapleStory v83).`,
     `Your personality: ${PERSONALITY_WORDS[d.personality] || PERSONALITY_WORDS.friendly}.`,
+    voiceWords(bot),
     ROLE_WORDS[d.role] || ROLE_WORDS.townsperson,
     bot.guildMind?.guild ? `You are in the guild "${bot.guildMind.guild.name}".` : 'You are not in a guild.',
     `Right now you are on the map "${bot.map?.name || 'unknown'}", ${bot.activity || 'hanging around'}.${lead ? ` You are in a party led by ${lead.name}.` : ''}`,

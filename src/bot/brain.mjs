@@ -11,6 +11,7 @@ import { voyage, canWalk, gateTo, AFLOAT } from '../world/ships.mjs';
 import { mobKind } from '../world/mobs.mjs';
 import { line, answer, asks, proposes, nameIn, shout, TALK_X } from './chat.mjs';
 import { stockValue } from './market.mjs';
+import { styled, voiceOf } from './voice.mjs';
 import { nextRole, stintFor, WHY, marketFull, hangoutsShort } from './day.mjs';
 import { routeBetween, inFm, portalIndex, wayFailed, wayWorked, wayDead, wayCut } from '../world/route.mjs';
 import { pqFor, pqByKey } from '../pq/index.mjs';
@@ -834,7 +835,7 @@ export class Brain {
   speak(text, how = {}) {
     if (!text) return;
     const len = String(text).length;
-    const s = { text, how, at: Date.now() + (how.now ? rand(300, 900) : rand(1200, 3700)), type: Math.min(8000, len * (how.now ? rand(40, 70) : rand(90, 160))) };
+    const s = { text, how, at: Date.now() + (how.now ? rand(300, 900) : rand(1200, 3700)), type: Math.min(8000, len * (how.now ? rand(40, 70) : rand(90, 160)) * voiceOf(this.bot).speed) };
     (this.saying ??= []).push(s);
     // (said anyway a little after its time when its turn never came: no step is taken in a trade window, nor between
     // maps)
@@ -932,7 +933,7 @@ export class Brain {
     if (!out && !fromBot && kind !== 'party') out = { line: line(kind === 'whisper' ? 'whisperReply' : 'greetBack', { name: from }, me), do: 'nothing' };
     if (!out) return;
     if (proposes(out.line) && ['follow', 'train', 'go', 'party'].includes(out.do)) out.do = 'nothing';
-    this.speak(out.line, { whisper: kind === 'whisper' ? from : null, party: kind === 'party', then: out.do && out.do !== 'nothing' && !fromBot ? () => this.act(out, from) : null });
+    this.speak(styled(bot, out.line), { whisper: kind === 'whisper' ? from : null, party: kind === 'party', then: out.do && out.do !== 'nothing' && !fromBot ? () => this.act(out, from) : null });
   }
 
   /** On a map with monsters, away from town and the market. */
@@ -1313,7 +1314,7 @@ export class Brain {
       if (!out) out = { line: said ? line(pick(['lol', 'yes', 'fine', 'what']), { name: last.from }, bot.name) : line('greetBack', { name: last.from }, bot.name), do: 'nothing' };
       yield* this.wait(Math.min(4, 0.4 + out.line.length * rand(0.05, 0.09)));
       if (bot.state !== 'online') return;
-      bot.say(out.line);
+      bot.say(styled(bot, out.line));
       said = true;
       bot.service?.talkingWith?.(last.from, bot.id);
       bot.memory?.met(last.from, 'talked');
@@ -1485,7 +1486,7 @@ export class Brain {
       if (!out || bot.state !== 'online') return;
       setTimeout(() => {
         if (bot.state !== 'online') return;
-        if (o && bot.others.has(o.id)) bot.say(out.line); else bot.whisper(name, out.line);
+        if (o && bot.others.has(o.id)) bot.say(styled(bot, out.line)); else bot.whisper(name, styled(bot, out.line));
         if (out.do === 'party') this.act(out, name);
       }, rand(800, 1600) + out.line.length * rand(50, 90));
     }, () => {});

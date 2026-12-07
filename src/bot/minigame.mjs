@@ -576,13 +576,14 @@ export const Gaming = (Base) => class extends Base {
     const what = recipe >= 0 ? 'an Omok Set' : 'A Set of Match Cards', id = recipe >= 0 ? OMOK_SETS[recipe].id : MATCH_CARDS;
     bot.setActivity(`off to Casey to make ${what}`);
     bot.log(`has the makings of ${what}: off to Casey in Henesys Game Park`);
-    if (this.map.id !== GAME_PARK && !(yield* this.travel(GAME_PARK))) { bot.log('could not get to Henesys Game Park', 'warn'); return true; }
+    // (no way there for now: tried again in a while, not hours)
+    if (this.map.id !== GAME_PARK && !(yield* this.travel(GAME_PARK))) { bot.log('could not get to Henesys Game Park', 'warn'); d.caseyTry = Date.now() + 20 * 60000; return true; }
     const had = bot.count(id);
-    yield* this.talkMenus(CASEY, (opts) => {
+    yield* this.talkMenus(CASEY, (opts, text) => {
       const has = (n) => opts.some((o) => o.n === n);
-      if (has(0) && has(1) && opts.length === 2) return 0;   // make an item, not hear the rules
-      if (has(4) && has(5)) return recipe >= 0 ? 4 : 5;      // which game's item
-      if (recipe >= 0 && has(recipe)) return recipe;         // which Omok Set
+      if (/create a minigame item/i.test(text) && has(0)) return 0;                     // make an item, not hear the rules
+      if (/omok set/i.test(text) && /match cards/i.test(text) && has(4) && has(5)) return recipe >= 0 ? 4 : 5;   // which game's
+      if (recipe >= 0 && opts.length >= 6 && has(recipe)) return recipe;               // which Omok Set
       return null;
     });
     yield* this.wait(rand(1, 2));
@@ -600,7 +601,7 @@ export const Gaming = (Base) => class extends Base {
     for (let i = 0; page && i < 12; i++) {
       if (page.type === 4) {
         const opts = [...String(page.text || '').matchAll(/#L(\d+)#(.*?)(?=#l|#L|\r|\n|$)/g)].map((m) => ({ n: Number(m[1]), text: m[2].replace(/#[a-zA-Z]/g, '').trim() }));
-        const sel = choose(opts);
+        const sel = choose(opts, String(page.text || ''));
         if (sel === null || sel === undefined) { yield* this.answer(page, 0); return true; }
         page = yield* this.answer(page, 1, sel);
       } else page = yield* this.answer(page, 1);

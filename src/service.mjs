@@ -209,6 +209,9 @@ export class BotService {
     d.baseRole ??= d.role;
     if (d.role === role) return;
     if (d.role === 'merchant') d.leftMarket = Date.now();
+    // (one that was looking for a party quest's party and takes up something else is no longer looking: else it counts
+    // as one waiting at the NPC, and nobody else is sent there)
+    if (role !== 'helper' && d.lookingFor) { delete d.lookingFor; d.lastLook = Date.now(); }
     d.role = role;
     d.roleSince = Date.now();
     d.roleUntil = Date.now() + (minutes > 0 ? minutes : stintFor(role)) * 60000;

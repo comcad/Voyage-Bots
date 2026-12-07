@@ -19,6 +19,8 @@ import { writeWhole } from '../files.mjs';
 const MIN = 60000;
 /** How many bots (of this thread) stand at one party quest's NPC calling J> of their own accord, at most. */
 const SEEKERS = 3;
+/** Broke and out of potions: no party quest for it (no store inside one, and nothing to buy with) until it has hunted. */
+export const brokeForPq = (bot) => (bot.meso || 0) < 5000 && (bot.combat?.potionCount?.() ?? 99) < 20;
 /**
  * On an order from the page, on something it agreed to in chat (going somewhere, tagging along, training), or off for
  * its next job: left alone.
@@ -216,7 +218,7 @@ export class RunBoard {
    */
   seek(bot, key, minutes = 40, why = null, channel = null) {
     const svc = this.service, d = bot.def, q = pqByKey(key);
-    if (!q || busyWith(bot)) return false;
+    if (!q || busyWith(bot) || brokeForPq(bot)) return false;
     // (`channel`: a leader's who asked it along, where it should call; else channel 1, where most look - roles.mjs)
     d.lookingFor = { key, until: Date.now() + minutes * MIN, ...(channel !== null && channel !== undefined ? { channel } : {}) };
     const said = why || `wants to do ${an(q.info.short)}: off to stand by its NPC`;
@@ -249,7 +251,7 @@ export class RunBoard {
    */
   pqWanted(bot) {
     const d = bot.def, now = Date.now(), lv = bot.stats.level || d.level || 1;
-    if (busyWith(bot) || bot.party || (d.lookingFor && now < d.lookingFor.until) || now - (d.lastLook || 0) < 60 * MIN || now - (d.lastRun || 0) < 45 * MIN) return null;
+    if (busyWith(bot) || brokeForPq(bot) || bot.party || (d.lookingFor && now < d.lookingFor.until) || now - (d.lastLook || 0) < 60 * MIN || now - (d.lastRun || 0) < 45 * MIN) return null;
     let best = null, short = 0;
     for (const q of allPqs()) {
       const { levels, party, key } = q.info;
@@ -260,7 +262,7 @@ export class RunBoard {
     return best;
   }
   /** Is the bot looking for a party for this party quest (at its NPC or on its way), and in none yet? */
-  seeking(bot, key) { const l = bot.def.lookingFor; return !!(l && l.key === key && Date.now() < l.until && !bot.party); }
+  seeking(bot, key) { const l = bot.def.lookingFor; return !!(l && l.key === key && Date.now() < l.until && !bot.party && bot.def.role === 'helper'); }
   /** The bots on this channel looking for a party for this party quest. */
   seekers(key, channel) { return [...this.service.bots.values()].filter((b) => b.state === 'online' && b.channel === channel && this.seeking(b, key)); }
   recruit(run, want, leader) {

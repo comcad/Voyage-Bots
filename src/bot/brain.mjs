@@ -17,7 +17,7 @@ import { nextRole, stintFor, WHY, marketFull, hangoutsShort } from './day.mjs';
 import { routeBetween, inFm, portalIndex, wayFailed, wayWorked, wayDead, wayCut } from '../world/route.mjs';
 import { pqFor, pqByKey } from '../pq/index.mjs';
 import { teleportOf } from './buffs.mjs';
-import { an } from './runs.mjs';
+import { an, brokeForPq } from './runs.mjs';
 import { jobStep } from '../world/jobs.mjs';
 import { TOWN_SCROLLS, scrollTakes } from '../world/scrolls.mjs';
 import { itemName } from '../world/items.mjs';
@@ -1227,7 +1227,7 @@ export class Brain {
       if (value < 20000 && meso < 50000) return to('grinder', rand(45, 90), 'nothing left to sell and short of mesos: out to hunt and quest');
       if (value < 15000 && base !== 'merchant') return next('sold what it had');
     } else if (role === 'helper') {
-      if (meso < 5000 && (bot.combat?.potionCount?.() ?? 99) < 20) return to('grinder', rand(30, 60), 'broke and out of potions: hunting for a while');
+      if (brokeForPq(bot)) return to('grinder', rand(30, 60), 'broke and out of potions: hunting for a while');
       // (a helper only for a bots' run, or while it looks for a party at a party quest's NPC: on to something else once
       // that is over)
       if (base !== 'helper' && !(d.lookingFor && Date.now() < d.lookingFor.until)) return next('back from the party');

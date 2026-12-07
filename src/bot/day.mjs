@@ -48,8 +48,8 @@ export function nextRole(bot) {
   const w = {
     grinder: 3 + (meso < 20000 ? 2 : 0),
     townsperson: 2,
-    // (hanging out: one with mesos enough to take a break, likelier)
-    hangout: 1 + (meso >= 50000 ? 0.5 : 0),
+    // (hanging out: one with mesos enough to take a break, likelier; a broke one seldom)
+    hangout: meso < 5000 ? 0.3 : meso >= 50000 ? 1.5 : 1,
     // (the market with something to sell, or mesos to buy with; one with neither would only turn round again; not
     // while it is as full as it gets)
     merchant: marketFull(bot) ? 0 : value >= 50000 ? 4 : value >= 15000 ? 1.5 : base === 'merchant' && meso >= 50000 ? 1 : 0,

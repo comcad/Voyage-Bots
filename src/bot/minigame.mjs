@@ -578,7 +578,7 @@ export const Gaming = (Base) => class extends Base {
     bot.log(`has the makings of ${what}: off to Casey in Henesys Game Park`);
     if (this.map.id !== GAME_PARK && !(yield* this.travel(GAME_PARK))) { bot.log('could not get to Henesys Game Park', 'warn'); return true; }
     const had = bot.count(id);
-    yield* this.talkThrough(CASEY, (opts) => {
+    yield* this.talkMenus(CASEY, (opts) => {
       const has = (n) => opts.some((o) => o.n === n);
       if (has(0) && has(1) && opts.length === 2) return 0;   // make an item, not hear the rules
       if (has(4) && has(5)) return recipe >= 0 ? 4 : 5;      // which game's item
@@ -590,8 +590,11 @@ export const Gaming = (Base) => class extends Base {
     else bot.log(`Casey did not make ${what}`, 'warn');
     return true;
   }
-  /** Through an NPC's talk: next, yes, and a menu's choice by `choose` (null ends it). False when it couldn't reach them. */
-  *talkThrough(npcId, choose) {
+  /**
+   * Through an NPC's talk: next, yes, and a menu's choice by `choose` (null ends it). False when it couldn't reach them.
+   * (Not Brain.talkThrough, which ships' ushers and the hotel use: its pick is a number or a pattern.)
+   */
+  *talkMenus(npcId, choose) {
     let page = yield* this.talkTo(npcId, 120);
     if (!page) return false;
     for (let i = 0; page && i < 12; i++) {

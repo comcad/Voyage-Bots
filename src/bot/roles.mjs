@@ -470,14 +470,16 @@ export class Hangout extends Gaming(Orders(Shopping(Fighting(TownBrain)))) {
       // (a room it is in with nobody playing it: left)
       if (bot.table && !this.tableGen) this.leaveTable();
       if (this.lifeCheck()) return;
-      if (!HANGOUTS.includes(this.map.id)) {
+      if (HANGOUTS.includes(this.map.id)) { this.farTries = 0; this.farRetry = 0; }
+      else if (!this.map.town || isFm(this.map.id) || Date.now() > (this.farRetry || 0)) {
         // off to Henesys (or its market), from the Free Market the way it came in
         const to = isFm(this.map.id) ? bot.def.fmFrom || HANGOUTS[0] : chance(0.75) ? HANGOUTS[0] : HANGOUTS[1];
         bot.setActivity(`off to ${mapName(to)} to hang out`);
         if (yield* this.travel(to)) { this.farTries = 0; continue; }
-        // (no way there from here: the town it is in will do, after a few tries)
+        // (no way there from here: after a few tries the town it is in will do, for a while before it tries again)
         this.farTries = (this.farTries || 0) + 1;
-        if (this.farTries < 4 || !this.map.town) { yield* this.idle(rand(20, 60)); continue; }
+        if (this.farTries >= 4 && this.map.town) { this.farRetry = Date.now() + rand(8, 15) * 60000; this.farTries = 0; bot.log(`no way to Henesys for now: hanging out in ${this.map.name} instead`); }
+        else { yield* this.idle(rand(20, 60)); continue; }
       }
       if (this.needsShopping?.() && chance(0.3)) { yield* this.restock(); continue; }
       if (yield* this.makeSet()) continue;

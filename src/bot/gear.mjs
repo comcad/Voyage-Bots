@@ -118,6 +118,8 @@ export function bestSwap(bot, skip = () => false) {
     let gain = worth(bot, it, e) - wornWorth(bot, cur, pos);
     if (e.kind === 105 && worn[-6]) { if (free < 1) continue; gain -= wornWorth(bot, worn[-6], -6); }
     if (e.kind === 104 && cur && kindOf(cur.id) === 105) continue;   // (a top in place of an overall leaves it bare-legged)
+    // (nor bottoms under an overall: the server takes the overall off for them, and round it would go)
+    if (e.kind === 106 && worn[-5] && kindOf(worn[-5].id) === 105) continue;
     if (pos === -11 && twoHanded(it.id) && worn[-10]) { if (free < 1) continue; gain -= wornWorth(bot, worn[-10], -10); }
     // (no shield over a weapon that takes both hands: the server would take the weapon off, and round it would go)
     if (pos === -10 && (noShield(bot) || (worn[-11] && twoHanded(worn[-11].id)))) continue;

@@ -513,7 +513,8 @@ export class Bot {
     while (left > 1e-6 && this.body && this.map) {
       const s = Math.min(left, 1 / 30);
       left -= s;
-      const inp = this.avoidDeadly(this.brain?.tick?.(s) || {});
+      // (a trade window open: it stands where it is, as a player can't move with one open; its plan waits for it)
+      const inp = this.trade?.room ? {} : this.avoidDeadly(this.brain?.tick?.(s) || {});
       // (its plan may have taken it out of the game, or off this map to another being loaded or another channel: no
       // body to move then, nor a plan to step on until it is somewhere)
       if (!this.body || !this.map) break;

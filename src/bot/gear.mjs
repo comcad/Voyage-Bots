@@ -36,15 +36,23 @@ function jobFacts(job, want = null) {
 }
 
 /** Whether the bot can wear this equip now (or by `level`, its stats then given as `stats`). */
+/**
+ * Whether an equip is made for its gender, as the game's client checks before putting one on: the id's thousands digit
+ * (0 male, 1 female, anything else either); a GM wears anything.
+ */
+export function genderFits(bot, id) {
+  const g = Math.floor(id / 1000) % 10, branch = Math.floor(((bot.stats.job || 0) % 1000) / 100);
+  if (Math.floor(id / 1000000) !== 1 || g > 1 || branch === 8 || branch === 9) return true;
+  return g === Number(bot.stats.gender ?? bot.def?.gender ?? 0);
+}
+
 export function canWear(bot, e, level = bot.stats.level || 1, stats = bot.stats) {
   if (!e || e.cash || e.lv > level || posOf(e.id) === null) return false;
   const f = jobFacts(bot.stats.job || 0, bot.def?.wantJob?.branch);
   // reqJob: 0 anyone, else the classes' bits (a beginner only what anyone can wear)
   if (e.job < 0 ? f.mask !== 0 : e.job !== 0 && !(e.job & f.mask)) return false;
   if (isWeapon(e.id) && !f.weapons.includes(e.kind)) return false;
-  // (gear other than weapons may be made for one gender: the id's thousands digit says which)
-  const g = Math.floor(e.id / 1000) % 10, gender = bot.stats.gender ?? bot.def.gender ?? 0;
-  if (e.kind < 130 && (g === 0 || g === 1) && g !== gender) return false;
+  if (!genderFits(bot, e.id)) return false;
   return (e.str || 0) <= (stats.str || 0) && (e.dex || 0) <= (stats.dex || 0) && (e.int || 0) <= (stats.int || 0) && (e.luk || 0) <= (stats.luk || 0);
 }
 
@@ -77,11 +85,12 @@ export function bestSwap(bot, skip = () => false) {
     if (!it || Number(slot) <= 0 || skip(Number(slot), it.id)) continue;
     const e = equipInfo(it.id), pos = posOf(it.id);
     if (pos === null || !canWear(bot, e)) continue;
-    const cur = worn[pos];
-    let gain = worth(bot, it, e) - (cur ? worth(bot, cur) : 0);
-    if (e.kind === 105 && worn[-6]) { if (free < 1) continue; gain -= worth(bot, worn[-6]); }
+    // (a worn piece it could never have put on counts for nothing: anything that fits beats it)
+    const cur = worn[pos], val = (w) => (w && genderFits(bot, w.id) ? worth(bot, w) : 0);
+    let gain = worth(bot, it, e) - val(cur);
+    if (e.kind === 105 && worn[-6]) { if (free < 1) continue; gain -= val(worn[-6]); }
     if (e.kind === 104 && cur && kindOf(cur.id) === 105) continue;   // (a top in place of an overall leaves it bare-legged)
-    if (pos === -11 && e.two && worn[-10]) { if (free < 1) continue; gain -= worth(bot, worn[-10]); }
+    if (pos === -11 && e.two && worn[-10]) { if (free < 1) continue; gain -= val(worn[-10]); }
     if (pos === -10 && worn[-11] && equipInfo(worn[-11].id)?.two) continue;
     if (gain > 1 && (!best || gain > best.gain)) best = { slot: Number(slot), pos, it, worn: cur || null, gain };
   }
@@ -117,7 +126,7 @@ export function pickGoal(bot, skip = []) {
     const later = { ...bot.stats, [f.main]: (bot.stats[f.main] || 0) + 5 * Math.max(0, e.lv - level) };
     if (!canWear(bot, e, Math.max(level, e.lv), later)) continue;
     const cur = worn[posOf(e.id)];
-    let gain = worth(bot, e, e) - (cur ? worth(bot, cur) : 0);
+    let gain = worth(bot, e, e) - (cur && genderFits(bot, cur.id) ? worth(bot, cur) : 0);
     if (posOf(e.id) === -11) gain *= 1.4;
     if (gain < 4) continue;
     const from = source(e, Math.max(level, e.lv), towns);
@@ -168,6 +177,21 @@ export class Wardrobe {
       b.log(`put on ${itemName(swap.it.id)}${swap.worn ? ` instead of ${itemName(swap.worn.id)}` : ''}`);
       this.soon(rand(1500, 3500));   // (the next piece, if there is one)
       return;
+    }
+    // (a piece made for the other gender, from a bot made before that was checked, with nothing in the bag to wear in
+    // its place: taken off all the same, as the game would never have let it on; a goal for that slot follows)
+    const odd = Object.entries(b.inventory.equipped || {}).find(([pos, it]) => it && !genderFits(b, it.id) && (this.tried.get(`off:${pos}`) || 0) < 2);
+    if (odd) {
+      const lim = b.inventory.limits?.[1] || 24, bag = b.inventory[1] || {};
+      let to = 0;
+      for (let s = 1; s <= lim && !to; s++) if (!bag[s]) to = s;
+      if (to) {
+        this.tried.set(`off:${odd[0]}`, (this.tried.get(`off:${odd[0]}`) || 0) + 1);
+        b.ch.moveItem(1, Number(odd[0]), to, 1);
+        b.log(`took off ${itemName(odd[1].id)}: made for the other gender`);
+        this.soon(rand(1500, 3500));
+        return;
+      }
     }
     this.goals();
   }

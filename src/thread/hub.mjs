@@ -14,7 +14,8 @@ import { mapName } from '../world/maps.mjs';
 import { mergeTrouble } from '../world/trouble.mjs';
 import { listenerOf } from '../bot/chat.mjs';
 
-const CHAT_X = 300, CHAT_Y = 120;   // close enough for two bots to strike up a chat (as social.mjs has it)
+const CHAT_X = 400, CHAT_Y = 120;   // close enough for two bots to strike up a chat (as social.mjs has it)
+const FRIEND_X = 2500;              // how far across a map one walks over to a friend it sees there
 import { makeName } from '../bot/looks.mjs';
 
 const SERVICE_LOG = 500;
@@ -256,15 +257,18 @@ export class Hub {
    * Bots of other threads free for a chat and standing near one (bots of one thread find each other themselves):
    * [{ id, name, charId, level, job, role }], nearest first.
    */
-  chatPartners({ botId, map, ch, x, y }) {
-    const now = Date.now(), mine = this.owner(botId), out = [];
+  chatPartners({ botId, map, ch, x, y, friends = [] }) {
+    const now = Date.now(), mine = this.owner(botId), out = [], pals = new Set(friends.map((n) => String(n).toLowerCase()));
     for (const [id, w] of this.where) {
       if (id === botId || !w.free || w.map !== map || w.ch !== ch || now - w.at > 3000 || this.owner(id) === mine) continue;
-      if (Math.abs(w.x - x) > CHAT_X || Math.abs(w.y - y) > CHAT_Y) continue;
       const e = this.bots.get(id);
-      if (e && e.sum.state === 'online') out.push({ id, name: e.def.name, charId: w.charId, level: e.sum.level || e.def.level || 1, job: e.sum.job ?? e.def.job ?? 0, role: e.def.role, d: Math.abs(w.x - x) });
+      if (!e || e.sum.state !== 'online') continue;
+      // (those standing near; and a friend anywhere across the map, `far`)
+      const friend = pals.has(String(e.def.name).toLowerCase()), far = Math.abs(w.x - x) > CHAT_X || Math.abs(w.y - y) > CHAT_Y;
+      if (far && !(friend && Math.abs(w.x - x) < FRIEND_X)) continue;
+      out.push({ id, name: e.def.name, charId: w.charId, level: e.sum.level || e.def.level || 1, job: e.sum.job ?? e.def.job ?? 0, role: e.def.role, d: Math.abs(w.x - x), friend, far });
     }
-    return out.sort((a, b) => a.d - b.d).slice(0, 6);
+    return out.sort((a, b) => a.d - b.d).slice(0, 10);
   }
   /** A thread's call to a bot of another thread (its side of a chat between the two: SocialBoard.remoteCall there). */
   remote({ botId, fn, args }) {

@@ -23,7 +23,9 @@ const chance = (p) => Math.random() < p;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const fill = (text, v) => text.replace(/\{(\w+)\}/g, (_, k) => (v[k] !== undefined ? String(v[k]) : ''));
 
-const NEAR_X = 300, NEAR_Y = 120;           // close enough to strike up a chat
+const NEAR_X = 400, NEAR_Y = 120;           // close enough to strike up a chat
+const FRIEND_X = 2500;                      // how far across a map a bot walks over to a friend it sees there
+const FRIEND_REST = [8, 15];                // minutes before two friends chat again
 const BOT_REST = [10, 25];                  // minutes before a bot starts or joins another bot chat
 const MAP_REST = [2, 5];                    // minutes between two bot chats starting on one map
 const PAIR_REST = 40;                       // minutes before the same two chat again
@@ -54,7 +56,9 @@ const OK_GAME = ['k opening a room', 'ok sec', 'k making a room', 'kk'];
 /** A bot's game set, as the chat sees it: 'omok', 'match cards' or null. */
 const setOf = (bot) => (bot.count?.(MATCH_CARDS) > 0 ? 'match cards' : [...Array(12).keys()].some((i) => bot.count?.(4080000 + i) > 0) ? 'omok' : null);
 /** Hangers-out chat more: a few minutes between chats, not ten or more; and so does anyone where they hang out. */
-const restFor = (bot) => (bot.def.role === 'hangout' ? rand(3, 8) : HANGOUTS.includes(bot.map?.id) ? rand(5, 12) : rand(...BOT_REST)) * 60000;
+const restFor = (bot) => (bot.def.role === 'hangout' ? rand(2, 5) : HANGOUTS.includes(bot.map?.id) ? rand(4, 9) : rand(...BOT_REST)) * 60000;
+/** How long before the same two chat again: friends sooner. */
+const pairWait = (a, name) => (a.friends?.is(name) ? rand(...FRIEND_REST) : PAIR_REST) * 60000;
 /**
  * A bot of another thread, as the chat's own side sees it: where it stands is what this thread's bot sees of it, and
  * it is there while that one sees it.
@@ -98,10 +102,12 @@ export class SocialBoard {
     if (!this.on || !this.free(bot)) return false;
     const now = Date.now(), mapKey = `${bot.channel}:${bot.map.id}`;
     if (now < (this.mapRest.get(mapKey) || 0) || !chance(bot.def.role === 'hangout' ? 0.5 : 0.3)) return false;
+    // (whoever stands near; and a friend anywhere it sees one on the map, whom it walks over to - not from a seat)
+    const pal = (o) => !!bot.friends?.is(o.name), dx = (o) => Math.abs(o.body.x - bot.body.x);
     const near = [...this.service.bots.values()].filter((o) => o !== bot && o.map?.id === bot.map.id && o.channel === bot.channel && this.free(o)
-      && Math.abs(o.body.x - bot.body.x) < NEAR_X && Math.abs(o.body.y - bot.body.y) < NEAR_Y
-      && now > (this.pairRest.get(pairKey(bot, o)) || 0));
-    if (near.length) { this.start(bot, pick(near)); return true; }
+      && now > (this.pairRest.get(pairKey(bot, o)) || 0)
+      && ((dx(o) < NEAR_X && Math.abs(o.body.y - bot.body.y) < NEAR_Y) || (pal(o) && !bot.body.seat && dx(o) < FRIEND_X)));
+    if (near.length) { const pals = near.filter(pal); this.start(bot, pals.length && chance(0.75) ? pick(pals) : pick(near)); return true; }
     // (nobody of its own thread near and free: one of another thread's, found by the main thread, which sees them all;
     // looked for now and then, and the chat starts when the answer comes)
     if (this.service.hub?.chatPartners && now > (this.remoteLook.get(bot.id) || 0)) {
@@ -116,11 +122,48 @@ export class SocialBoard {
     let here = 0;
     for (const o of this.service.bots.values()) if (o.state === 'online' && o.map?.id === a.map.id && o.channel === a.channel) here++;
     here = Math.max(here, this.service.crowdOn?.(a.map.id, a.channel) || 0);
-    this.mapRest.set(`${a.channel}:${a.map.id}`, now + (here >= 8 ? rand(15, 45) * 1000 : rand(...MAP_REST) * 60000));
+    this.mapRest.set(`${a.channel}:${a.map.id}`, now + (here >= 8 ? rand(8, 25) * 1000 : rand(...MAP_REST) * 60000));
+  }
+
+  /** The one who walks over, there (or as near as it gets in half a minute): the chat waits for that. */
+  async arrive(a, b, convo) {
+    for (let t = 0; t < 30000 && !convo.cut && a.state === 'online' && b.state === 'online' && a.body && b.body; t += 300) {
+      if (Math.abs(a.body.x - b.body.x) < NEAR_X * 0.6 && Math.abs(a.body.y - b.body.y) < NEAR_Y) return true;
+      await sleep(300);
+    }
+    return !convo.cut && this.together(a, b);
   }
 
   /**
-   * A chat with a bot of another thread: talk only (what two agree to takes both in one thread to carry out). This
+   * Training together with a bot of another thread: this one leads (a party when both can be in one, the invite
+   * expected over there), the other is told to keep with it; once the time is up each leaves the party.
+   */
+  trainAcross(lead, p, place) {
+    const hub = this.service.hub, keepOut = this.service.settings.keepOut || [];
+    const named = place ? findPlace(place, lead.map.id, keepOut, { training: true }) : null;
+    const spot = named || trainingSpots(Math.min(lead.stats.level || 1, p.level || 1), lead.map.id, keepOut, lead.def.fmFrom)[0]?.id;
+    if (!spot || lead.party) return;
+    const sec = rand(600, 1500), party = (lead.stats.level || 1) >= PARTY_LEVEL && (p.level || 1) >= PARTY_LEVEL;
+    lead.log(`training with ${p.name} at ${mapName(spot)}`);
+    lead.memory?.met(p.name, 'trained together');
+    hub.remote(p.id, 'train', { lead: lead.name, sec, party });
+    if (!party) { lead.brain.orderTrain?.(spot, sec); return; }
+    lead.ch?.partyCreate();
+    setTimeout(() => {
+      if (lead.state !== 'online') return;
+      if (lead.party) lead.ch?.partyInvite(p.name);
+      setTimeout(() => {
+        if (lead.state !== 'online') return;
+        lead.brain.orderTrain?.(spot, sec);
+        const id = lead.party?.id;
+        if (id) setTimeout(() => { if (lead.state === 'online' && lead.party?.id === id) { lead.say(pick(BYE_PARTY)); lead.ch?.partyLeave(); } }, (sec + 30) * 1000);
+      }, rand(4000, 7000));
+    }, rand(1500, 3000));
+  }
+
+  /**
+   * A chat with a bot of another thread: talk, and training together when they agree to it (anything else two agree
+   * to takes both in one thread to carry out). This
    * side leads it: its own bot's lines here, the other's asked of its thread turn by turn, each said by its own bot
    * after the time it takes to type; the model's lines when it is on and has room, else the built-in small talk.
    */
@@ -130,28 +173,32 @@ export class SocialBoard {
     let p = null, convo = null;
     try {
       const now = Date.now();
-      const near = (await hub.chatPartners(a)).filter((o) => now > (this.pairRest.get(pairKey(a, o)) || 0) && a.others?.has(o.charId));
+      const near = (await hub.chatPartners(a)).filter((o) => now > (this.pairRest.get(pairKey(a, o)) || 0) && a.others?.has(o.charId) && !(o.far && a.body.seat));
       if (!near.length || !this.free(a, true)) return;
-      const pickd = pick(near.slice(0, 3));
+      // (a friend it sees there first, most times; else one of the nearest)
+      const pals = near.filter((o) => o.friend), close = near.filter((o) => !o.far);
+      const pickd = pals.length && (chance(0.75) || !close.length) ? pick(pals) : pick(close.slice(0, 3));
+      if (!pickd) return;
       if (!(await hub.remote(pickd.id, 'open', { id: a.id, name: a.name, charId: a.charId }))?.ok) return;
       p = pickd;
       if (!this.free(a, true)) return;
       const b = stubOf(a, p);
       convo = { done: false, cut: false };
       this.restMap(a, Date.now());
-      this.pairRest.set(pairKey(a, p), Date.now() + PAIR_REST * 60000);
+      this.pairRest.set(pairKey(a, p), Date.now() + pairWait(a, p.name));
       a.brain.holdFor?.(b, convo, true);
       a.log(`chatting with ${p.name}`);
+      if (!(await this.arrive(a, b, convo))) return;
       const peer = (x) => ({ level: x.stats.level || x.def.level || 1, job: jobName(x.stats.job ?? x.def.job ?? 0) });
       const on = () => !convo.cut && this.together(a, b);
-      let talked = false;
+      let talked = false, agreed = null, place = '';
       if (this.modelOn()) {
         let heard = '';
         for (let turn = 0, most = Math.round(rand(4, 7)); turn < most && on(); turn++) {
           let out;
           if (turn % 2 === 0) {
             const asked = Date.now();
-            out = await llm.reply(a, { name: p.name, text: heard, near: true, opener: turn === 0, share: 0.5, talkOnly: true, peer: peer(b) });
+            out = await llm.reply(a, { name: p.name, text: heard, near: true, opener: turn === 0, share: 0.5, limited: true, peer: peer(b) });
             if (!out?.line) break;
             await sleep(Math.max(400, typingDelay(out.line) * rand(0.5, 0.8) - (Date.now() - asked)));
             if (!on()) break;
@@ -161,10 +208,15 @@ export class SocialBoard {
             if (!out?.line) break;
           }
           talked = true;
-          if (out.end) break;
+          if (out.place) place = out.place;
+          // (a yes to training together: the other has a last word - where to meet, say - and off they go)
+          if (agreed) break;
+          if (turn > 0 && ['train', 'party'].includes(out.do)) agreed = true;
+          else if (out.end) break;
           heard = out.line;
         }
       }
+      if (agreed && on()) { await sleep(rand(1200, 2500)); this.trainAcross(a, p, place); }
       if (!talked && on()) {
         const la = a.stats.level || 1, spot = trainingSpots(Math.min(la, p.level || la), a.map.id, this.service.settings.keepOut || [], a.def.fmFrom)[0];
         const v = { a: a.name, b: p.name, alv: la, blv: p.level || 1, bjob: jobName(p.job || 0).toLowerCase(), map: (a.map?.name || 'here').toLowerCase(), place: spot ? mapName(spot.id).toLowerCase() : 'the hunting grounds' };
@@ -202,22 +254,34 @@ export class SocialBoard {
       return { ok: true };
     }
     if (fn === 'close') { this.remoteClose(botId); return { ok: true }; }
+    if (fn === 'train') {
+      // agreed in the chat: it keeps with the other, who leads (the invite to their party taken when it comes), and
+      // leaves the party when the time is up
+      if (!b || b.state !== 'online') return null;
+      b.log(`training with ${x.lead}, as agreed`);
+      b.memory?.met(x.lead, 'trained together');
+      if (x.party) b.brain.expectInviteFrom = { name: x.lead, until: Date.now() + 60000 };
+      setTimeout(() => { if (b.state === 'online') b.brain.orderTrainWith?.(x.lead, x.sec); }, rand(6000, 10000));
+      setTimeout(() => { if (b.state === 'online' && b.party?.members?.some((m) => m.name === x.lead)) b.ch?.partyLeave(); }, (x.sec + 40) * 1000);
+      return { ok: true };
+    }
     const convo = this.remote.get(botId);
     if (fn !== 'turn' || !b || !convo || convo.done || convo.cut || b.state !== 'online') return null;
-    convo.at = Date.now();
+    convo.at = Date.now(); convo.said = null;
     let line = x.say || '', end = false;
     if (line) await sleep(typingDelay(line) * rand(0.6, 0.9));
     else {
       const asked = Date.now();
-      const out = await this.service.llm.reply(b, { name: x.from, text: x.heard || '', near: true, share: 0.5, talkOnly: true, peer: x.peer });
+      const out = await this.service.llm.reply(b, { name: x.from, text: x.heard || '', near: true, share: 0.5, limited: true, peer: x.peer });
       if (!out?.line) return null;
       line = out.line; end = !!out.end;
+      convo.said = { do: out.do, place: out.place };
       await sleep(Math.max(400, typingDelay(line) * rand(0.5, 0.8) - (Date.now() - asked)));
     }
     if (convo.done || convo.cut || b.state !== 'online') return null;
     convo.at = Date.now();
     b.say(line);
-    return { line, end };
+    return { line, end, do: convo.said?.do || 'nothing', place: convo.said?.place || '' };
   }
   remoteClose(botId) {
     const convo = this.remote.get(botId), b = this.service.bots.get(botId);
@@ -240,7 +304,7 @@ export class SocialBoard {
     this.busy.add(a.id); this.busy.add(b.id);
     // (a crowded map gets more chats going at once: a new one every half a minute or so where many stand about)
     this.restMap(a, now);
-    this.pairRest.set(pairKey(a, b), now + PAIR_REST * 60000);
+    this.pairRest.set(pairKey(a, b), now + pairWait(a, b.name));
     const convo = { done: false, cut: false };
     a.brain.holdFor?.(b, convo, true);
     b.brain.holdFor?.(a, convo, false);
@@ -255,6 +319,8 @@ export class SocialBoard {
       }
     };
     (async () => {
+      // (the one who started it walks over first)
+      if (!(await this.arrive(a, b, convo))) { finish(null); return; }
       // the model's chat when it is on and has room for it; else the built-in lines
       const byModel = this.modelOn() ? await this.byModel(a, b, convo) : null;
       finish(byModel ? byModel.agreed : await this.byLines(a, b, convo));
@@ -322,8 +388,10 @@ export class SocialBoard {
     v.place = spot ? mapName(spot.id).toLowerCase() : 'the hunting grounds';
     // training together: near in level, neither in a party, both of a role that trains
     const trainers = ['townsperson', 'grinder'];
-    if (spot && Math.abs(la - lb) <= 8 && !a.party && !b.party && trainers.includes(a.def.role) && trainers.includes(b.def.role) && chance(0.4)) {
-      const yes = chance(0.65);
+    // (friends ask each other along more readily, and say yes more often)
+    const pals = !!a.friends?.is(b.name);
+    if (spot && Math.abs(la - lb) <= 8 && !a.party && !b.party && trainers.includes(a.def.role) && trainers.includes(b.def.role) && chance(pals ? 0.7 : 0.4)) {
+      const yes = chance(pals ? 0.85 : 0.65);
       const turns = [['a', ASK_PARTY], ['b', yes ? YES_PARTY : NO_PARTY]];
       if (yes) turns.push(['a', WHERE], ['b', OK_WHERE]);
       return { v, turns, agreed: yes ? { who: b, to: a, do: 'train', spot: spot.id, place: v.place } : null };

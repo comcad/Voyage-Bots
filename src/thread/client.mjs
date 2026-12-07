@@ -44,7 +44,7 @@ export class HubClient {
     return this.ask('listener', { channel: heard.channel, map: heard.map?.id, speakerId, speaker, text, at: who ? { x: who.x, y: who.y } : null, people });
   }
   /** Bots of other threads free for a chat near one of this thread's: [{ id, name, charId, level, job, role }]. */
-  async chatPartners(bot) { return (await this.ask('chatPartners', { botId: bot.id, map: bot.map?.id, ch: bot.channel, x: Math.round(bot.body.x), y: Math.round(bot.body.y) })) || []; }
+  async chatPartners(bot) { return (await this.ask('chatPartners', { botId: bot.id, map: bot.map?.id, ch: bot.channel, x: Math.round(bot.body.x), y: Math.round(bot.body.y), friends: bot.friends?.list().slice(0, 30) || [] })) || []; }
   /** A call to another thread's bot, its side of a chat with one of this thread's; null when no answer came in `ms`. */
   remote(botId, fn, args, ms = 5000) { return this.ask('remote', { botId, fn, args }, ms); }
   /** Whether this bot is the one to answer a line (the first to claim it does). */

@@ -51,7 +51,7 @@ export function nextRole(bot) {
     townsperson: 2,
     // (hanging out costs nothing, so a broke one takes it up as readily as the next; one with mesos enough to take a
     // break likelier, one with a game set, or the cards for one, likelier still)
-    hangout: (meso >= 50000 ? 1.8 : 1.3) + (bot.count?.(MATCH_CARDS) > 0 || bot.count?.(MONSTER_CARD) >= 15 ? 1.5 : 0),
+    hangout: (meso >= 50000 ? 3.5 : 2.5) + (bot.count?.(MATCH_CARDS) > 0 || bot.count?.(MONSTER_CARD) >= 15 ? 1.5 : 0),
     // (the market with something to sell, or mesos to buy with; one with neither would only turn round again; not
     // while it is as full as it gets)
     merchant: marketFull(bot) ? 0 : value >= 50000 ? 4 : value >= 15000 ? 1.5 : base === 'merchant' && meso >= 50000 ? 1 : 0,

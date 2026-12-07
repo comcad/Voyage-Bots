@@ -1160,8 +1160,9 @@ export class Brain {
     bot.setActivity(`chatting with ${partner.name}`);
     const o = them();
     if (approach && o && Math.abs(o.x - this.body.x) > 120 && !this.body.seat) {
-      const spot = this.spotNear(o.x + (o.x > this.body.x ? -70 : 70), o.y, 15);
-      if (spot) yield* this.walk(spot.x, spot.y, 20, 8);
+      // (a step or two up to them; a friend seen across the map is walked over to, for as long as that takes)
+      const far = Math.abs(o.x - this.body.x), spot = this.spotNear(o.x + (o.x > this.body.x ? -70 : 70), o.y, 15);
+      if (spot) yield* this.walk(spot.x, spot.y, 20, Math.min(30, 8 + far / 90));
     }
     for (const end = Date.now() + 240000; !convo.done && Date.now() < end && bot.state === 'online';) {
       const p = them();
@@ -1424,10 +1425,12 @@ export class Brain {
     const bot = this.bot;
     const agreed = () => this.expectInviteFrom && this.expectInviteFrom.name === name && Date.now() < this.expectInviteFrom.until;
     const deny = () => { bot.ch?.partyDeny(name, bot.name, 0x17 /* declined, as the invite window's No */); bot.log(`turned down ${name}'s party invite`); };
-    if (bot.party || bot.service?.isBotName?.(name) || agreed() || this.acceptsInvite(name)) {
+    // (a friend's invite is taken, as one agreed in chat is)
+    const pal = () => !!bot.friends?.is(name);
+    if (bot.party || bot.service?.isBotName?.(name) || agreed() || pal() || this.acceptsInvite(name)) {
       setTimeout(() => {
         if (bot.state !== 'online') return;
-        if (!bot.party && (agreed() || this.acceptsInvite(name))) this.joinParty(id, name);
+        if (!bot.party && (agreed() || pal() || this.acceptsInvite(name))) this.joinParty(id, name);
         else deny();
       }, rand(1200, 4000));
       return;

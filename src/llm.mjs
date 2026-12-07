@@ -150,7 +150,8 @@ export class Llm {
     const history = (bot.heardLines || []).slice(-10).map((l) => `${l.name}: ${l.text}`).join('\n');
     const level = bot.stats.level || bot.def.level || 1;
     const never = (this.service.settings.keepOut || []).map((id) => mapName(id)).filter(Boolean);
-    const peer = [ctx.peer ? `${ctx.name} is a level ${ctx.peer.level} ${ctx.peer.job}.` : '', bot.memory?.about(ctx.name) || ''].filter(Boolean).join(' ');
+    const peer = [ctx.peer ? `${ctx.name} is a level ${ctx.peer.level} ${ctx.peer.job}.` : '', bot.memory?.about(ctx.name) || '',
+      bot.friends?.is(ctx.name) ? `${ctx.name} is a friend of yours: you are glad to see them, and often train together.` : ''].filter(Boolean).join(' ');
     const prompt = [
       history ? `Recent chat around you (yours included):\n${history}\n` : '',
       said,
@@ -162,6 +163,7 @@ export class Llm {
       `You carry: ${bot.trade?.carrying?.() || 'not much'}. Only offer what you carry, at about what it goes for (a bit more when selling, less when buying); never give away much for nothing, and never promise mesos you don't have.`,
       '"place": the map named for "go" or "train", as they called it ("ellinia", "ant tunnel"), else "".',
       `You are level ${level}: turn down hunting spots far too strong or too weak for you.${level < 10 ? ' Under level 10 you cannot be in a party yet (the game won\'t let you), so say so if asked.' : ''}${never.length ? ` You never go to ${never.join(', ')}, nor anywhere you can only get to through it.` : ''}`,
+      ctx.limited ? 'You can agree to train or party together ("train" or "party"). For anything else they ask (a trade, a game, going somewhere else) say maybe later and keep "do" as "nothing".' : '',
       ctx.talkOnly ? 'This is small talk where you stand: you are not going anywhere or trading just now, so "do" stays "nothing"; if they ask you along or to trade, say maybe later.' : '',
       ctx.peer ? '"end": true when the chat is over (you said bye, or there is nothing more to say); a chat between players is a few lines, not long. Say yes or no to what they ask as you really would: you may be busy, or not feel like it.' : '',
     ].filter((l, i) => l || i === 3).join('\n');

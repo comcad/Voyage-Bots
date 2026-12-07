@@ -217,7 +217,12 @@ export const Fighting = (Base) => class extends Base {
     while (t < most && bot.mobs.get(m.oid)) {
       if (this.lowAndDry()) { yield* this.rest(); return false; }
       // (someone else got to it first: theirs, and another one for this bot)
-      if (this.taken(m)) { if (!t) t += yield {}; return false; }
+      if (this.taken(m)) {
+        // (noted now and then, for whoever reads its log)
+        if (Date.now() - (this.leftAt || 0) > 5 * 60000) { this.leftAt = Date.now(); bot.log(`left a monster to ${bot.others.get(m.foughtBy.id)?.name || 'someone'}, who was at it first`); }
+        if (!t) t += yield {};
+        return false;
+      }
       const s = c.style();
       if (!s) return false;
       // one on a ledge it can't walk to: shot at from a floor level with it

@@ -127,10 +127,10 @@ export const Leading = (Base) => class extends Base {
     let lastAsk = -Infinity, lastCall = -Infinity, here = [];
     bot.setActivity(`getting ${an(run.short)} party together`);
     // (past its time with too few yet, but enough on their way - bots of every thread looking for a party for this
-    // quest, a boat or a train away -: a while longer, as a leader does with people coming; an Orbis PQ gave up on
+    // quest, a boat, a train or a tower's climb away -: up to twice as long, as a leader does with people coming; an Orbis PQ gave up on
     // three of four with more drafted and still at sea)
     const onTheWay = () => (run.kind === 'pq' ? svc.runs.pqTotals?.(run.key)?.seekers || 0 : 0);
-    const longer = () => (Date.now() - t0) / 1000 < most * 1.6 && here.length < min && here.length + onTheWay() >= min;
+    const longer = () => (Date.now() - t0) / 1000 < most * 2 && here.length < min && here.length + onTheWay() >= min;
     while ((Date.now() - t0) / 1000 < most || longer()) {
       const party = bot.party?.members || [];
       for (const m of party) if (!this.joinedAt.has(m.id)) this.joinedAt.set(m.id, Date.now());

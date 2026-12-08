@@ -272,19 +272,58 @@ export class RunBoard {
    */
   draft() {
     if (!this.on) return null;
-    const now = Date.now(), free = [];
+    const now = Date.now(), free = [], urgent = [], gathering = this.gathering();
     for (const bot of this.service.bots.values()) {
       const d = bot.def, br = bot.brain;
       if (bot.state !== 'online' || !br || !bot.map || d.manualRole || !['grinder', 'townsperson', 'hangout', 'merchant'].includes(d.role)) continue;
       if (pqFor(bot.map.id) || AFLOAT.has(bot.map.id) || bot.party || d.joinRun || br.following || br.conversing) continue;
       if (br.shopOpen || br.pshopRoom || br.shop || bot.trade?.room || bot.table || bot.body?.dead) continue;
       if (d.role === 'hangout' && now - (d.roleSince || 0) < 25 * MIN) continue;
+      const g = this.gatheringFor(bot, gathering);
+      if (g) { urgent.push([bot, g.key, g.channel]); continue; }
       const key = this.pqWanted(bot);
       if (key) free.push([bot, key]);
+    }
+    // (a party being got up first: off to its leader's channel to be invited)
+    if (urgent.length) {
+      const [bot, key, channel] = urgent[Math.floor(Math.random() * urgent.length)];
+      return this.seek(bot, key, 30 + Math.random() * 15, `${an(pqByKey(key).info.short)} party is being got up: off to join it`, channel) ? bot : null;
     }
     if (!free.length) return null;
     const [bot, key] = free[Math.floor(Math.random() * free.length)];
     return this.seek(bot, key, 25 + Math.random() * 20, `${an(pqByKey(key).info.short)} could use more people: off to look for a party`) ? bot : null;
+  }
+  /**
+   * The party quests a leader holds the lobby of, on whichever thread (the main thread's list of claims, and this
+   * thread's own): key -> its channel. (An Orbis PQ leader waited a quarter of an hour at the Unknown Tower with three
+   * of the four it needed: one bot every half minute went to whichever quest was shortest of people, most to quests
+   * nobody was getting up.)
+   */
+  gathering() {
+    const out = new Map();
+    const now = Date.now(), local = [...this.claims].filter(([, c]) => !c.until || now < c.until).map(([k]) => k);
+    for (const k of [...(this.service.hub?.runClaims?.keys?.() || []), ...local]) {
+      const [kind, key, ch] = String(k).split(':');
+      if (kind === 'pq' && pqByKey(key) && !out.has(key)) out.set(key, Number(ch) || 0);
+    }
+    for (const r of this.runs.values()) if (r.kind === 'pq' && r.state !== 'gathering') out.delete(r.key);
+    return out;
+  }
+  /**
+   * A party quest being got up that this bot is of the levels for, while fewer than twice the places its party still
+   * has are on their way (every thread's): { key, channel }, or null. Not one that ran one a moment ago.
+   */
+  gatheringFor(bot, gathering) {
+    if (!gathering.size) return null;
+    const d = bot.def, lv = bot.stats.level || d.level || 1, now = Date.now();
+    if (busyWith(bot) || brokeForPq(bot) || bot.party || (d.lookingFor && now < d.lookingFor.until) || now - (d.lastRun || 0) < 20 * MIN) return null;
+    for (const [key, channel] of gathering) {
+      const q = pqByKey(key), [lo, hi] = q.info.levels;
+      if (lv < lo || lv > hi) continue;
+      if ((this.pqTotals(key)?.seekers || 0) >= (q.info.party[1] - 1) * 2) continue;
+      return { key, channel };
+    }
+    return null;
   }
   /** Is the bot looking for a party for this party quest (at its NPC or on its way), and in none yet? */
   seeking(bot, key) { const l = bot.def.lookingFor; return !!(l && l.key === key && Date.now() < l.until && !bot.party && bot.def.role === 'helper'); }

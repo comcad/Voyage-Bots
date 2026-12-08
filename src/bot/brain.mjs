@@ -978,6 +978,16 @@ export class Brain {
     return false;
   }
   /** Sends a line (once), and goes on to what was to follow it. */
+  /**
+   * A line of party chat, its own too, kept for the model when it answers there (bot.partyLines): it saw only the map's
+   * chat, so a leader welcomed the same member again and again, never seeing it had. A new party starts it afresh.
+   */
+  partyTalk(name, text) {
+    const bot = this.bot, id = bot.party?.id ?? null;
+    if (bot.partyLinesOf !== id) { bot.partyLines = []; bot.partyLinesOf = id; }
+    bot.partyLines.push({ name, text: String(text).slice(0, 70), at: Date.now() });
+    if (bot.partyLines.length > 16) bot.partyLines.shift();
+  }
   utter(s) {
     if (s.said) return;
     s.said = true;
@@ -986,7 +996,7 @@ export class Brain {
     const bot = this.bot, how = s.how || {};
     if (bot.state !== 'online') return;
     if (how.whisper) bot.whisper(how.whisper, s.text);
-    else if (how.party) { if (bot.party) { bot.ch?.groupChat(1, s.text, bot.party.members?.filter((m) => m.id !== bot.charId).map((m) => m.id) || []); bot.log(`said in party: ${s.text}`); } }   // (no party any more: not said)
+    else if (how.party) { if (bot.party) { bot.ch?.groupChat(1, s.text, bot.party.members?.filter((m) => m.id !== bot.charId).map((m) => m.id) || []); bot.log(`said in party: ${s.text}`); this.partyTalk(bot.name, s.text); } }   // (no party any more: not said)
     else bot.say(s.text);
     if (how.then) setTimeout(() => { if (bot.state === 'online') how.then(); }, 800);
   }
@@ -1568,7 +1578,11 @@ export class Brain {
       this.heard(a[0].from, a[0].text, 'whisper');
     } else if (name === 'groupChat') {
       // (the last few kept: a party quest's stage reads the leader's word on how a try went)
-      if (a[0].mode === 1) { this.partySaid = [...(this.partySaid || []).slice(-9), { name: a[0].name, text: a[0].text, at: Date.now() }]; this.heard(a[0].name, a[0].text, 'party'); }
+      if (a[0].mode === 1) {
+        this.partySaid = [...(this.partySaid || []).slice(-9), { name: a[0].name, text: a[0].text, at: Date.now() }];
+        this.partyTalk(a[0].name, a[0].text);
+        this.heard(a[0].name, a[0].text, 'party');
+      }
     } else if (name === 'partyInvite') {
       this.invited(a[0]);
     } else if (name === 'party') {

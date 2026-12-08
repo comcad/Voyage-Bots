@@ -218,14 +218,16 @@ export class Llm {
               ? `You have some time on your hands and walk up to ${ctx.name} to chat. Say the first thing: a quick hi with something to talk about in the same line, not just a hello.`
               : `You have some time on your hands and walk up to ${ctx.name} to chat. Say the first thing: a hello, something about the game, asking them along to train somewhere that suits you both, or about something you need or have spare. Nothing is agreed yet, so "do" is "nothing" (a place you suggest goes in "place").`
             : `${where}: "${ctx.text}"`;
-    const history = (bot.heardLines || []).slice(-10).map((l) => `${l.name}: ${l.text}`).join('\n');
+    // (in party chat, the party's own talk, its lines too: else it never sees it already said hi to them)
+    const lines = ctx.party ? (bot.partyLines || []).filter((l) => Date.now() - l.at < 30 * 60000) : (bot.heardLines || []);
+    const history = lines.slice(-10).map((l) => `${l.name}: ${l.text}`).join('\n');
     const level = bot.stats.level || bot.def.level || 1;
     const never = (this.service.settings.keepOut || []).map((id) => mapName(id)).filter(Boolean);
     const peer = [ctx.peer ? `${ctx.name} is a level ${ctx.peer.level} ${ctx.peer.job}.` : '', bot.memory?.about(ctx.name) || '',
       bot.friends?.is(ctx.name) ? `${ctx.name} is a friend of yours: you are glad to see them, and often train together.` : ''].filter(Boolean).join(' ');
     const topic = ctx.peer || ctx.group?.length || ctx.opener ? topicFor(bot) : '';
     const prompt = [
-      history ? `Recent chat around you (yours included):\n${history}\n` : '',
+      history ? `${ctx.party ? 'Recent party chat' : 'Recent chat around you'} (yours included):\n${history}\n` : '',
       said,
       peer,
       '',

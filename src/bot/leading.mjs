@@ -295,7 +295,13 @@ export const Leading = (Base) => class extends Base {
     if (!here && (this.needsShopping?.() || bot.freeSlots(4) < 3)) yield* this.restock({ etcRoom: 3 });
     if (bot.freeSlots(4) < 2) yield* this.makeRoom?.(4, 2, `the ${info.name}`);
     bot.setActivity(`off to get ${an(info.short)} up`);
-    if (this.map.id !== info.recruit && !(yield* this.travel(info.recruit))) return { ok: false, why: `no way to ${mapName(info.recruit)}` };
+    // (a way that failed once - a jump missed, a monster in the way - tried again before the run is given up, as a
+    // player tries again: one miss on Orbis Tower's 7th floor ended an Orbis PQ)
+    if (this.map.id !== info.recruit) {
+      let there = false;
+      for (let tries = 0; tries < 3 && !there; tries++) { if (tries) yield* this.wait(rand(2, 4)); there = (yield* this.travel(info.recruit)) || this.map.id === info.recruit; }
+      if (!there) return { ok: false, why: `no way to ${mapName(info.recruit)}` };
+    }
     // (at the quest's NPC, the ones waiting there told where it is getting one up, as a player would, and over it goes)
     if (taken && !forPerson) {
       // (the channel it goes to held for it first: those waiting here hear where it is going, and would get there and

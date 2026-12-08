@@ -690,7 +690,10 @@ export class Helper extends Orders(BossFighting(Shopping(Fighting(TownBrain)))) 
     if (this.map.id !== info.recruit) {
       this.atNpc = null;
       bot.setActivity(`going to ${mapName(info.recruit)} for ${an(info.short)}`);
-      if (!(yield* this.travel(info.recruit))) { this.stopSeeking(`no way to ${mapName(info.recruit)}`); yield* this.wait(5); return; }
+      // (tried again before it gives up, as the leader does: one miss on the way isn't no way)
+      let there = false;
+      for (let tries = 0; tries < 3 && !there; tries++) { if (tries) yield* this.wait(rand(2, 4)); there = (yield* this.travel(info.recruit)) || this.map.id === info.recruit; }
+      if (!there) { this.stopSeeking(`no way to ${mapName(info.recruit)}`); yield* this.wait(5); return; }
     }
     const npc = [...bot.npcs.values()].find((n) => n.id === info.npc);
     if (npc && this.atNpc !== want.key) {

@@ -394,7 +394,20 @@ const opq = {
       if (yield* this.handPieces(brain, lead)) continue;
       const music = reactorsOf(bot, MUSIC)[0];
       if (music && music.state === 0) {
-        const lp = days.map((d) => LP_FIRST + d).find((id) => bot.count(id) > 0 && !mem.lpTried.has(id));
+        // the day's record first (the tower's day as the server counts it, UTC on its machine, then this machine's),
+        // fetched from its box when it isn't in hand; the next day's only once that one has been tried, or isn't to be
+        // had (a party played five other days' records, holding them as they came out of the boxes, before today's)
+        const day = days.find((d) => !mem.lpTried.has(LP_FIRST + d));
+        const lp = day !== undefined && bot.count(LP_FIRST + day) > 0 ? LP_FIRST + day : null;
+        if (day !== undefined && !lp) {
+          const box = reactorsOf(bot, LP_BOX_FIRST + day).find((r) => !reactorDone(r) && !(r.skip > 1));
+          if (box) { bot.setActivity('OPQ: the box with the day\'s record'); if (!(yield* brain.breakReactor(box, 40))) box.skip = (box.skip || 0) + 1; continue; }
+          // (its box broken and the record not lying about: another of the party has it; a while, then the next day)
+          if (!bot.combat.drops(3000, 1500).some((d) => d.id === LP_FIRST + day)) {
+            (mem.lpWait ??= {})[day] ??= Date.now();
+            if (Date.now() - mem.lpWait[day] > 20000) mem.lpTried.add(LP_FIRST + day);
+          }
+        }
         if (lp) {
           bot.setActivity('OPQ: a record on the music player');
           mem.lpTried.add(lp);
@@ -405,9 +418,6 @@ const opq = {
           else bot.log(`the record ${lp} did not play`);
           continue;
         }
-        const day = days.find((d) => !mem.lpTried.has(LP_FIRST + d) && reactorsOf(bot, LP_BOX_FIRST + d).some((r) => !reactorDone(r) && !(r.skip > 1)));
-        const box = day !== undefined && reactorsOf(bot, LP_BOX_FIRST + day).find((r) => !reactorDone(r));
-        if (box) { bot.setActivity('OPQ: the box with the day\'s record'); if (!(yield* brain.breakReactor(box, 40))) box.skip = (box.skip || 0) + 1; continue; }
       }
       yield* brain.follow(lead.name, { leader: true, close: 140, until: () => brain.map.id !== here || reactorsOf(bot, STONE3).some((r) => r.state >= 1 && !reactorDone(r)) || bot.combat.drops(3000, 1500).some(wanted) });
       yield {};
@@ -586,11 +596,12 @@ const opq = {
       const next = left.find((pn) => list.indexOf(pn) % n === me % n) || left.find((pn) => !busy.has(roomOf(pn)));
       if (!next) { yield* brain.follow(lead.name, { leader: true, close: 140, until: () => brain.map.id !== here || clearedSince(brain, since) || bot.count(LOUNGE_PIECE) > 0 }); continue; }
       const door = brain.map.portalByName(next);
-      const nav = navFor(brain.map, brain.body), reach = nav.reachable(nav.platformAt(brain.body.fh));
-      const f = brain.map.fh.below(door.x, door.y - 8, 120);
-      if (!f || !reach.has(nav.platformAt(f))) {
-        const top = brain.map.portalByName('success');
-        if (!(yield* this.portalPuzzle(brain, 'lounge', LOUNGE_ROWS, () => !!top && Math.abs(brain.body.y - top.y) < 60))) { brain.done.add(roomOf(next)); bot.log(`gave up on the room at ${next}`, 'warn'); }
+      const walkable = () => { const nav = navFor(brain.map, brain.body), from = nav.platformAt(brain.body.fh), f = brain.map.fh.below(door.x, door.y - 8, 120); return from !== undefined && !!f && nav.reachable(from).has(nav.platformAt(f)); };
+      if (!walkable()) {
+        // up the portals until its door can be walked to: a wrong one drops you by the lowest upper room's door, the
+        // right two bring you up by the next (it gave up standing by the door, as the drop wasn't the top)
+        yield* this.portalPuzzle(brain, 'lounge', LOUNGE_ROWS, walkable);
+        if (!walkable()) { brain.done.add(roomOf(next)); bot.log(`gave up on the room at ${next}`, 'warn'); }
         continue;
       }
       bot.setActivity(`OPQ: to the room at ${next}`);

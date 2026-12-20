@@ -543,9 +543,18 @@ export class BotService {
           d.nextSession = now + (20 + Math.random() * 160) * 60000;
         }
       } else if (bot.state === 'offline' && !quiet && now > (d.nextSession || 0) && this.onlineCount() < s.maxOnline) {
-        if (Math.random() < 0.15) {
+        // at most two trying at once: the login server and the game server's connection pool take them in turn
+        const busy = [...this.bots.values()].filter((b) => b.state === 'connecting').length;
+        if (Math.random() < 0.15 && busy < 2) {
           d.sessionEnd = now + (20 + Math.random() * 100) * 60000;
-          this.login(d.id).catch((e) => this.log(`${bot.name} could not log in: ${e.message}`, 'warn'));
+          this.login(d.id).then(() => { d.loginFails = 0; }, (e) => {
+            // back off after a failure: without one, a failed bot stayed eligible every 30 s, and a whole fleet
+            // of them kept the game server's connection pool starved while it was already struggling
+            d.loginFails = (d.loginFails || 0) + 1;
+            const wait = Math.min(30 * 60000, 2 * 60000 * 2 ** Math.min(4, d.loginFails - 1));
+            d.nextSession = Date.now() + wait * (0.6 + Math.random() * 0.8);
+            this.log(`${bot.name} could not log in (try ${d.loginFails}, next in ${Math.round(wait / 60000)} min): ${e.message}`, 'warn');
+          });
         }
       }
     }

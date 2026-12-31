@@ -33,7 +33,7 @@ Voyage is made up of five projects that work together, all reading one assets fo
 |---|---|
 | [Voyage-Client](https://github.com/comcad/Voyage-Client) | The web client: serves the game to browsers and relays them to the game server |
 | [Voyage-Server](https://github.com/comcad/Voyage-Server) | The game server: reads the same assets, with an admin page and the bot key's routes |
-| [Voyage-Editor](https://github.com/comcad/Voyage-Editor) | The map, item, NPC and quest editor: publishes what you make into the assets' `customs` folder |
+| [Voyage-Editor](https://github.com/comcad/Voyage-Editor) | The editor for maps, items, NPCs, monsters, quests, classes, skills, looks, the UI and the Cash Shop: publishes what you make into the assets' `customs` folder |
 | [Voyage-Wz-Extractor](https://github.com/comcad/Voyage-Wz-Extractor) | Turns your own `.wz` files into the assets folder the others read |
 | **Voyage-Bots** (this one) | Bots that play on the server like real players |
 
